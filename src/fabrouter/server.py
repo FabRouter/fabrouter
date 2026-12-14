@@ -430,8 +430,11 @@ def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: f
                     material_class: str | None, quantity: int = 1, country: str | None = None,
                     material: str | None = None) -> dict:
     """Check every allowed process; recommend the passing one with the lowest estimated unit price."""
+    from fabrouter.pricing import processes_for
+
     kind = material_class or _material_kind(material)
     allowed = MATERIAL_PROCESSES.get(kind or "", set(checker.PROCESS_RULES))
+    allowed = allowed & (processes_for(material) or allowed)  # e.g. PA12 is never FDM
     table = {}
     for proc in PROCESS_PREFERENCE:
         if proc not in allowed:
@@ -477,7 +480,34 @@ def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, mate
     pdf = out / f"{name}.pdf"
     make_pdf(shape, str(pdf), DrawingInfo(name, material, finish, quantity, tolerance_mm, process))
     files["drawing_pdf"] = str(pdf)
+    if process == "laser_cut_bend":
+        dxf = _flat_plate_dxf(shape, out / f"{name}_flat.dxf",
+                              thickness_mm or report["facts"].get("sheet_thickness_mm"))
+        if dxf:
+            files["flat_dxf"] = dxf
     return files, report
+
+
+def _flat_plate_dxf(shape: cq.Shape, path: pathlib.Path, t: float | None) -> str | None:
+    """Cutting outline for a flat (unbent) plate: its largest face, laid onto XY, as DXF. Bent parts are skipped:
+    unfolding a custom bent part is not supported yet."""
+    from fabrouter.pricing import _bends
+
+    try:
+        faces = [f for f in shape.Faces() if f.geomType() == "PLANE"]
+        if not faces or not t or _bends(shape, t):
+            return None
+        f = max(faces, key=lambda x: x.Area())
+        if abs(shape.Volume() - f.Area() * t) > 0.05 * shape.Volume():  # not a constant-thickness plate
+            return None
+        n = f.normalAt()
+        x = cq.Vector(1, 0, 0) if abs(n.x) < 0.9 else cq.Vector(0, 1, 0)
+        plane = cq.Plane(f.Center(), x.cross(n).cross(n) * -1, n)
+        flat = f.transformShape(plane.fG)
+        exporters.export(cq.Workplane().add(flat), str(path), exporters.ExportTypes.DXF)
+        return str(path)
+    except Exception:
+        return None
 
 
 def _makers_for(process: str, country: str) -> list[dict]:

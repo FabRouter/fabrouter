@@ -150,6 +150,33 @@ KEYWORDS = [
     ("asa", "abs"),
     ("peek", "peek"),
 ]
+# Which processes can actually use a material. Matched like KEYWORDS (first hit wins); unknown = any process.
+MATERIAL_PROCESSES = [
+    ("pa12", {"sls_mjf", "cnc_milling", "cnc_turning"}),  # PA12 is a powder-bed material, not an FDM filament
+    ("pa11", {"sls_mjf", "cnc_milling", "cnc_turning"}),
+    ("tpu", {"sls_mjf", "fdm"}),
+    ("nylon", {"sls_mjf", "fdm", "cnc_milling", "cnc_turning"}),
+    ("petg", {"fdm"}), ("pla", {"fdm"}), ("asa", {"fdm"}),
+    ("abs", {"fdm", "cnc_milling", "cnc_turning"}),
+    ("pom", {"cnc_milling", "cnc_turning"}), ("delrin", {"cnc_milling", "cnc_turning"}),
+    ("acetal", {"cnc_milling", "cnc_turning"}), ("peek", {"cnc_milling", "cnc_turning", "fdm"}),
+    ("titan", {"cnc_milling", "cnc_turning"}),
+    ("7075", {"cnc_milling", "cnc_turning"}),  # too crack-prone to bend
+    ("alumin", {"cnc_milling", "cnc_turning", "laser_cut_bend"}), ("steel", {"cnc_milling", "cnc_turning",
+                                                                             "laser_cut_bend"}),
+    ("brass", {"cnc_milling", "cnc_turning", "laser_cut_bend"}),
+    ("copper", {"cnc_milling", "cnc_turning", "laser_cut_bend"}),
+]
+
+
+def processes_for(material: str | None) -> set[str] | None:
+    m = (material or "").lower()
+    for kw, procs in MATERIAL_PROCESSES:
+        if kw in m:
+            return procs
+    return None
+
+
 DEFAULT_MATERIAL = dict(
     cnc_milling="aluminium",
     cnc_turning="aluminium",
