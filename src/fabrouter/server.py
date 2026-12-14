@@ -239,11 +239,14 @@ def find_makers(
     material: str | None = None,
     bbox_mm: list[float] | None = None,
     template: str | None = None,
+    city: str | None = None,
 ) -> dict:
-    """Find services that make this process and ship to the buyer's country (ISO code, e.g. US, IN).
-    Records one anonymous demand line (no files or personal data)."""
+    """Find services that make this process and reach the buyer: ship to their country (ISO code, e.g. US, IN) or
+    are a local shop there. Give city (e.g. "Mumbai") to list shops in that city first. Each maker has url, kind
+    (online_instant_quote, online_quote, local_shop), city and notes on how to order. Records one anonymous demand
+    line (no files or personal data)."""
     c = country.strip().upper()[:2]
-    hits = _makers_for(process, c)
+    hits = _makers_for(process, c, city)
     _demand_log(
         dict(
             process=process,
@@ -564,11 +567,21 @@ def _flat_plate_dxf(shape: cq.Shape, path: pathlib.Path, t: float | None) -> str
         return None
 
 
-def _makers_for(process: str, country: str) -> list[dict]:
-    hits = [m for m in MAKERS["makers"]
-            if process in m["processes"] and ("*" in m["ships_to"] or country in m["ships_to"])]
-    hits.sort(key=lambda m: (0 if country in m["ships_to"] else 1, m["kind"] != "local_shop"))
-    return hits
+def _makers_for(process: str, country: str, city: str | None = None) -> list[dict]:
+    """Makers that offer the process and reach the buyer: ship to the country, or are a local shop in it.
+    Same-city shops first, then the rest of the country, then services that ship from abroad."""
+    city_l = (city or "").strip().lower()
+
+    def reaches(m: dict) -> bool:
+        return "*" in m["ships_to"] or country in m["ships_to"] or m.get("country") == country
+
+    def rank(m: dict) -> tuple:
+        same_city = bool(city_l) and city_l in (m.get("city") or "").lower()
+        ships_here = country in m["ships_to"] and "*" not in m["ships_to"]  # delivers nationwide
+        local_elsewhere = m.get("country") == country and not ships_here  # a shop in another city
+        return (not same_city, not ships_here, local_elsewhere, m["kind"] != "local_shop", m["name"])
+
+    return sorted((m for m in MAKERS["makers"] if process in m["processes"] and reaches(m)), key=rank)
 
 
 @server.tool()
@@ -711,7 +724,7 @@ def make_drawing(step_path: str | None = None, step_base64: str | None = None, n
 
 @server.tool()
 def plan_project(parts: list[dict], country: str, material_class: str | None = None,
-                 out_dir: str | None = None) -> dict:
+                 out_dir: str | None = None, city: str | None = None) -> dict:
     """Plan a multi-part build in one call. Each part is a dict with a name, quantity and ONE source:
     template (+ parameters), step_path, step_base64, or code (CadQuery/build123d setting `result`, local only).
     Optional per part: process (default: auto), material, material_class, tolerance_mm, thickness_mm.
@@ -811,10 +824,9 @@ def plan_project(parts: list[dict], country: str, material_class: str | None = N
         r["summary"] = _summary(r["name"], r["process"], r["check"], r["estimate"]) if r["status"] != "error" \
             else f"{r['name']}: could not be built ({str(r.get('error'))[:120]})."
     processes = sorted({r["process"] for r in results if r.get("process")})
-    per_process = {p: [m["name"] for m in _makers_for(p, c)] for p in processes}
-    one_stop = [m["name"] for m in MAKERS["makers"]
-                if processes and all(p in m["processes"] for p in processes)
-                and ("*" in m["ships_to"] or c in m["ships_to"])]
+    per_process = {p: [m["name"] for m in _makers_for(p, c, city)] for p in processes}
+    one_stop = [m["name"] for m in (_makers_for(processes[0], c, city) if processes else [])
+                if all(p in m["processes"] for p in processes)]
     blocking = [dict(part=r["name"], code=i["code"], message=i["message"], fix=i["fix"],
                      location_mm=i.get("location_mm"))
                 for r in results if r.get("check") for i in r["check"]["issues"] if i["severity"] == "error"]
