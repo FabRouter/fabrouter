@@ -66,6 +66,7 @@ class DrawingInfo:
     notes: list[str] = field(default_factory=list)
     revision: str = "A"
     key_dims: dict[str, float] = field(default_factory=dict)
+    callouts: list[dict] = field(default_factory=list)
 
 
 def _polylines(shapes: list[cq.Shape]) -> list[Polyline]:
@@ -117,6 +118,18 @@ class Hole:
     center: tuple[float, float, float]
     depth: float = 0.0
     thru: bool = True
+
+
+def _callout_notes(callouts: list[dict]) -> list[str]:
+    from fabrouter.callouts import drawing_notes
+
+    return drawing_notes(callouts)
+
+
+def _spec(diameter: float, callouts: list[dict]) -> str:
+    from fabrouter.callouts import spec_for
+
+    return spec_for(diameter, callouts)
 
 
 def find_holes(shape: cq.Shape) -> list[Hole]:
@@ -280,7 +293,8 @@ def _dim(
 
 
 def _fmt(v: float) -> str:
-    return f"{v:.2f}".rstrip("0").rstrip(".")
+    out = f"{v:.2f}".rstrip("0").rstrip(".")
+    return "0" if out in ("-0", "") else out
 
 
 @dataclass
@@ -363,11 +377,12 @@ def make_pdf(
         "3D STEP MODEL IS THE MASTER GEOMETRY; THIS SHEET IS FOR REFERENCE AND INSPECTION.",
         *(extra_notes or []),
         *info.notes,
+        *_callout_notes(info.callouts),
         "DESIGN RESPONSIBILITY: CUSTOMER. GENERATED WITH FABROUTER (github.com/FabRouter/fabrouter).",
     ]
     key_items = list(info.key_dims.items())
     key_rows = math.ceil(len(key_items) / 3)
-    hole_rows = [("ID", "DIA", "X", "Y", "Z", "AXIS", "DEPTH")] + [
+    hole_rows = [("ID", "DIA", "X", "Y", "Z", "AXIS", "DEPTH", "SPEC")] + [
         (
             f"H{i + 1}",
             "Ø" + _fmt(h.diameter),
@@ -376,6 +391,7 @@ def make_pdf(
             _fmt(h.center[2] - bb.zmin),
             h.axis,
             "THRU" if h.thru else _fmt(h.depth),
+            _spec(h.diameter, info.callouts),
         )
         for i, h in enumerate(holes)
     ]
@@ -483,7 +499,7 @@ def make_pdf(
             if col == 2 or i == len(key_items) - 1:
                 y -= line_h
     y -= line_h / 2
-    cols = [0, 16, 40, 64, 88, 112, 130]
+    cols = [0, 12, 30, 50, 70, 90, 104, 124]
 
     def table(rows: list[tuple[str, ...]]) -> None:
         nonlocal y

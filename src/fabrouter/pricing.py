@@ -317,7 +317,9 @@ def estimate(
             prog_h = (0.3, 0.7)
             handling_min = 4
         removed = max(stock - vol, 0)
-        cutting = removed / mat.mrr + area / mat.finish + 0.5 * _holes(shape)
+        ops = (report or {}).get("facts", {}).get("callout_ops", {})
+        cutting = (removed / mat.mrr + area / mat.finish + 0.5 * _holes(shape)
+                   + 0.6 * ops.get("taps", 0) + 1.0 * ops.get("reams", 0) + 4.0 * ops.get("tight_features", 0))
         # batches: cutting gets faster (tuned toolpaths, fixtures), loading much faster (bar feeder, pallets)
         minutes = cutting * max(q ** -0.1, 0.6) + handling_min * max(q ** -0.35, 0.12)
         setup = tuple(h * r for h, r in zip(prog_h, reg.cnc))  # programming + fixturing
@@ -365,6 +367,13 @@ def estimate(
     else:
         raise ValueError(f"unknown process {process}")
     dlo, dhi, why = _difficulty(report)
+    ops = (report or {}).get("facts", {}).get("callout_ops", {})
+    if ops.get("taps"):
+        why.append(f"{ops['taps']} tapped hole(s)")
+    if ops.get("reams"):
+        why.append(f"{ops['reams']} reamed/fitted bore(s)")
+    if ops.get("tight_features"):
+        why.append(f"{ops['tight_features']} feature(s) with a tight tolerance (inspection)")
     per_part = (
         material_cost[0] + machine[0] + extras[0],
         material_cost[1] + machine[1] + extras[1],

@@ -216,19 +216,25 @@ def check_part(
     tolerance_mm: float | None = None,
     thickness_mm: float | None = None,
     expects_hollow: bool = False,
+    callouts: list[dict] | None = None,
 ) -> dict:
     """Advisory manufacturability check of any STEP file for one process
     (cnc_milling, cnc_turning, laser_cut_bend, sls_mjf, fdm). Never edits the design.
     Issues carry code, severity, message, fix and location_mm (model coordinates) so you can find and fix them:
     thin walls, sheet parts of uneven thickness, sharp internal corners, tiny internal radii, deep holes,
     non-lathe geometry, FDM overhangs (with the best print orientation), holes too small, wrong units, a failed
-    shell (solid block), oversize parts and tight tolerances. Pass step_path locally, or step_base64 (max 3 MB)."""
+    shell (solid block), oversize parts and tight tolerances. Pass step_path locally, or step_base64 (max 3 MB). callouts: threads, fits and single-feature tolerances, e.g. [{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}, {"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]; model tapped holes at tap-drill size."""
     if process not in checker.PROCESS_RULES:
         return {"error": f"process must be one of {sorted(checker.PROCESS_RULES)}"}
+    from fabrouter.callouts import normalize
+
+    co, cerr = normalize(callouts)
+    if cerr:
+        return {"error": cerr}
     shape, err = _load_step(step_path, step_base64)
     if err:
         return err
-    return checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm)
+    return checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm, callouts=co)
 
 
 @server.tool()
@@ -355,6 +361,11 @@ def _check_spec(spec: Any) -> tuple[dict, str | None]:
     if not isinstance(h, bool):
         return {}, "expects_hollow must be true or false"
     out["expects_hollow"] = h
+    from fabrouter.callouts import normalize
+
+    out["callouts"], cerr = normalize(spec.get("callouts"))
+    if cerr:
+        return {}, cerr
     out["process"] = out["process"] or "auto"
     if out["process"] != "auto" and out["process"] not in checker.PROCESS_RULES:
         return {}, f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"
@@ -458,7 +469,7 @@ def _summary(name: str, process: str | None, report: dict | None, est: dict | No
 
 # Warnings that mean "this process can make it, but not well": prefer a process without them.
 CAPABILITY = {"THIN_WALL", "HOLE_NEAR_EDGE", "UNDERCUT", "INTERNAL_VOID", "SHARP_BEND", "HOLE_NEAR_BEND",
-              "FEATURE_TOO_SMALL"}  # (off-axis features on a lathe are normal: priced as a second operation)
+              "FEATURE_TOO_SMALL", "FIT_NOT_HELD", "THREAD_IN_PRINT", "FEATURE_TOLERANCE_TIGHT"}  # (off-axis features on a lathe are normal: priced as a second operation)
 
 
 def _tolerance_gap(process: str, tolerance_mm: float | None) -> float:
@@ -469,7 +480,7 @@ def _tolerance_gap(process: str, tolerance_mm: float | None) -> float:
 
 def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: float | None,
                     material_class: str | None, quantity: int = 1, country: str | None = None,
-                    material: str | None = None) -> dict:
+                    material: str | None = None, callouts: list[dict] | None = None) -> dict:
     """Check every allowed process; recommend the passing one with the lowest estimated unit price."""
     from fabrouter.pricing import processes_for
 
@@ -481,7 +492,7 @@ def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: f
         if proc not in allowed:
             continue
         th = thickness_mm if proc == "laser_cut_bend" else None
-        r = checker.check(shape, proc, tolerance_mm, thickness=th)
+        r = checker.check(shape, proc, tolerance_mm, thickness=th, callouts=callouts)
         est = _price(shape, proc, quantity, country, material, r, th) if r["ok"] else None
         table[proc] = dict(
             ok=r["ok"],
@@ -519,7 +530,8 @@ def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: f
 
 def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, material: str = "unspecified",
             quantity: int = 1, tolerance_mm: float | None = None, thickness_mm: float | None = None,
-            expects_hollow: bool = False, finish: str = "-", report: dict | None = None) -> tuple[dict, dict]:
+            expects_hollow: bool = False, finish: str = "-", report: dict | None = None,
+            callouts: list[dict] | None = None) -> tuple[dict, dict]:
     """Export STEP/STL and a PDF drawing for any shape and run the check. Returns (files, check report)."""
     files: dict[str, str] = {}
     for ext in ("step", "stl"):
@@ -528,14 +540,15 @@ def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, mate
             exporters.export(shape, str(p))
         files[ext] = str(p)
     if report is None:
-        report = checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm)
+        report = checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm, callouts=callouts)
     from fabrouter.dfm import mass_grams
 
     m = mass_grams(report["facts"].get("volume_mm3", 0), material)
     if m:
         report["facts"]["mass_g"], report["facts"]["mass_density_from"] = m
     pdf = out / f"{name}.pdf"
-    make_pdf(shape, str(pdf), DrawingInfo(name, material, finish, quantity, tolerance_mm, process))
+    make_pdf(shape, str(pdf), DrawingInfo(name, material, finish, quantity, tolerance_mm, process,
+                                          callouts=callouts or []))
     files["drawing_pdf"] = str(pdf)
     if process == "laser_cut_bend":
         dxf = _flat_plate_dxf(shape, out / f"{name}_flat.dxf",
@@ -588,11 +601,13 @@ def _makers_for(process: str, country: str, city: str | None = None) -> list[dic
 def build_part(code: str, name: str = "part", process: str = "auto", material: str = "unspecified",
                material_class: str | None = None, quantity: int = 1, tolerance_mm: float | None = None,
                thickness_mm: float | None = None, expects_hollow: bool = False, country: str = "US",
-               out_dir: str | None = None) -> dict:
+               out_dir: str | None = None, callouts: list[dict] | None = None) -> dict:
     """Build a custom part from your own CadQuery or build123d Python code. The script must assign the finished
     part to a variable named `result`. Runs in a separate process (120 s limit), then exports STEP, STL and a
     PDF drawing, runs the full manufacturability check with located issues, and estimates the price for `quantity`
-    shipped to `country`. process="auto" picks the cheapest process the part passes (limit with material, or
+    shipped to `country`. Threads, fits and single-feature tolerances go in callouts, e.g.
+    [{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}] (model tapped holes at tap-drill size).
+    process="auto" picks the cheapest process the part passes (limit with material, or
     material_class "metal" / "plastic").
     Local server only: the hosted server does not run code (build locally, then send step_base64)."""
     if HOSTED["on"]:
@@ -603,6 +618,11 @@ def build_part(code: str, name: str = "part", process: str = "auto", material: s
     quantity, qerr = _quantity(quantity)
     if qerr:
         return qerr
+    from fabrouter.callouts import normalize
+
+    callouts, cerr = normalize(callouts)
+    if cerr:
+        return {"error": cerr}
     from fabrouter.codebuild import build_step
 
     n = _safe_name(name)
@@ -615,12 +635,12 @@ def build_part(code: str, name: str = "part", process: str = "auto", material: s
     ranking, report = None, None
     if process == "auto":
         ranking = _rank_processes(shape, tolerance_mm, thickness_mm, material_class, quantity, country,
-                                  material if material != "unspecified" else None)
+                                  material if material != "unspecified" else None, callouts)
         process = ranking["recommended"] or next(iter(ranking["table"]), "cnc_milling")
         report = ranking["table"][process]["report"] if process in ranking["table"] else None
     files, report = _finish(shape, n, process, out, material=material, quantity=quantity,
                             tolerance_mm=tolerance_mm, thickness_mm=thickness_mm,
-                            expects_hollow=expects_hollow, report=report)
+                            expects_hollow=expects_hollow, report=report, callouts=callouts)
     files["source_py"] = str(out / f"{n}.py")
     res = dict(name=n, process=process, files=_publish(files, file_id), check=report)
     est = _price(shape, process, quantity, country, material if material != "unspecified" else None, report,
@@ -664,7 +684,8 @@ def compare_processes(step_path: str | None = None, step_base64: str | None = No
 @server.tool()
 def estimate_cost(process: str = "auto", step_path: str | None = None, step_base64: str | None = None,
                   material: str | None = None, quantity: int = 1, country: str = "US",
-                  tolerance_mm: float | None = None, thickness_mm: float | None = None) -> dict:
+                  tolerance_mm: float | None = None, thickness_mm: float | None = None,
+                  callouts: list[dict] | None = None) -> dict:
     """Instant rough price range for a STEP part: per part and for the order, in the buyer's currency (USD, EUR or
     INR by country), with a cost breakdown, the drivers that make it expensive (extra setups, tight tolerance, tiny
     radii, deep holes, undercuts), typical lead time and all assumptions. process="auto" prices the cheapest
@@ -675,8 +696,13 @@ def estimate_cost(process: str = "auto", step_path: str | None = None, step_base
     q, qerr = _quantity(quantity)
     if qerr:
         return qerr
+    from fabrouter.callouts import normalize
+
+    co, cerr = normalize(callouts)
+    if cerr:
+        return {"error": cerr}
     if process == "auto":
-        r = _rank_processes(shape, tolerance_mm, thickness_mm, None, q, country, material)
+        r = _rank_processes(shape, tolerance_mm, thickness_mm, None, q, country, material, co)
         process = r["recommended"]
         if not process:
             return {"error": "the part fails every process", "processes": {
@@ -689,7 +715,7 @@ def estimate_cost(process: str = "auto", step_path: str | None = None, step_base
         if material and allowed is not None and process not in allowed:
             return {"error": f"{material} is not made by {process}",
                     "fix": f"use one of {sorted(allowed)}, a different material, or process 'auto'"}
-        report = checker.check(shape, process, tolerance_mm, thickness=thickness_mm)
+        report = checker.check(shape, process, tolerance_mm, thickness=thickness_mm, callouts=co)
     else:
         return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
     th = thickness_mm if process == "laser_cut_bend" else None
@@ -708,16 +734,22 @@ def estimate_cost(process: str = "auto", step_path: str | None = None, step_base
 @server.tool()
 def make_drawing(step_path: str | None = None, step_base64: str | None = None, name: str = "part",
                  material: str = "unspecified", process: str = "-", quantity: int = 1,
-                 tolerance_mm: float | None = None, finish: str = "-", out_dir: str | None = None) -> dict:
+                 tolerance_mm: float | None = None, finish: str = "-", out_dir: str | None = None,
+                 callouts: list[dict] | None = None) -> dict:
     """Make a dimensioned A3 PDF shop drawing for any STEP part: third-angle views, isometric, overall
-    dimensions, hole table (THRU/blind depth), notes and title block."""
+    dimensions, hole table (THRU/blind depth, thread/fit SPEC), notes and title block. callouts: threads, fits and single-feature tolerances, e.g. [{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}, {"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]; model tapped holes at tap-drill size."""
+    from fabrouter.callouts import normalize
+
+    co, cerr = normalize(callouts)
+    if cerr:
+        return {"error": cerr}
     shape, err = _load_step(step_path, step_base64)
     if err:
         return err
     n = _safe_name(name)
     out, file_id = _out_dir(out_dir)
     pdf = out / f"{n}.pdf"
-    s = make_pdf(shape, str(pdf), DrawingInfo(n, material, finish, quantity, tolerance_mm, process))
+    s = make_pdf(shape, str(pdf), DrawingInfo(n, material, finish, quantity, tolerance_mm, process, callouts=co))
     return dict(files=_publish({"drawing_pdf": str(pdf)}, file_id), sheets=s["sheets"], holes=s["holes"],
                 scale=s["scale"], overall_mm=s["overall_mm"])
 
@@ -796,7 +828,8 @@ def plan_project(parts: list[dict], country: str, material_class: str | None = N
             continue
         report = None
         if proc == "auto":
-            rk = _rank_processes(shape, tol, th, mclass, qty, c, material if material != "unspecified" else None)
+            rk = _rank_processes(shape, tol, th, mclass, qty, c, material if material != "unspecified" else None,
+                                 spec["callouts"])
             proc = rk["recommended"] or next(iter(rk["table"]), "cnc_milling")
             report = rk["table"][proc]["report"]
             row["process_ranking"] = {p: dict(ok=t["ok"], errors=t["errors"]) for p, t in rk["table"].items()}
@@ -805,7 +838,7 @@ def plan_project(parts: list[dict], country: str, material_class: str | None = N
             results.append(row)
             continue
         files, report = _finish(shape, n, proc, out, material=material, quantity=qty, tolerance_mm=tol,
-                                thickness_mm=th, expects_hollow=hollow, report=report)
+                                thickness_mm=th, expects_hollow=hollow, report=report, callouts=spec["callouts"])
         bb = report["facts"].get("bbox_mm")
         _demand_log(dict(process=proc, country=c, quantity=qty, material=material, bbox_mm=bb,
                          template=spec.get("template")))

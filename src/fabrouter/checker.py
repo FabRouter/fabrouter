@@ -19,7 +19,8 @@ def issue(code, severity, message, fix):
     return dict(code=code, severity=severity, message=message, fix=fix)
 
 
-def check(shape: cq.Shape, process: str, tolerance=None, expects_hollow=False, thickness=None, deep=True):
+def check(shape: cq.Shape, process: str, tolerance=None, expects_hollow=False, thickness=None, deep=True,
+          callouts: list[dict] | None = None):
     rules = PROCESS_RULES[process]
     issues, facts = [], {}
     if not isinstance(shape, cq.Shape):
@@ -78,6 +79,17 @@ def check(shape: cq.Shape, process: str, tolerance=None, expects_hollow=False, t
             issues += _geometry(shape, process, thickness, facts)
         except Exception as e:  # analysis must never break the basic check
             facts["analysis_error"] = f"{type(e).__name__}: {e}"
+    if len(solids) == 1 and vol > 0:
+        try:
+            from fabrouter import callouts as co
+            from fabrouter.drawing import find_holes
+
+            more, ops = co.check(callouts or [], find_holes(shape), process, rules["min_tol"])
+            issues += [dict(location_mm=None, **i) if "location_mm" not in i else i for i in more]
+            if any(ops.values()):
+                facts["callout_ops"] = ops
+        except Exception as e:
+            facts.setdefault("analysis_errors", []).append(f"callouts: {type(e).__name__}: {e}")
     ok = not any(i["severity"] == "error" for i in issues)
     return dict(ok=ok, process=process, issues=issues, facts=facts, note="Advisory only; design responsibility stays with the customer.")
 
