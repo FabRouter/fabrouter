@@ -8,13 +8,14 @@ All dimensions are millimetres. Checks are advisory: FabRouter never edits geome
 
 ## Tools
 
-- `build_part(code, name?, process="auto", material?, material_class?, quantity?, tolerance_mm?, thickness_mm?, expects_hollow?, out_dir?)`: runs your CadQuery or build123d script (it must set `result`) in a separate process (120 s limit), exports STEP, STL, PDF drawing and the script, picks the cheapest passing process when `auto` (limit with `material_class` "metal" or "plastic") and returns the full check. Script errors come back with the traceback. Local server only.
-- `plan_project(parts, country, material_class?, out_dir?)`: every part of a build in one call. Each part: `name`, `quantity` and one of `template` (+ `parameters`), `step_path`, `step_base64` or `code`; optional `process` (default auto), `material`, `material_class`, `tolerance_mm`, `thickness_mm`. Returns per-part process, files and issues, `blocking` (every error with part, location and fix), `ready`, `makers_by_process` and `one_stop_makers` (can make every part and ship to `country`).
+- `build_part(code, name?, process="auto", material?, material_class?, quantity?, tolerance_mm?, thickness_mm?, expects_hollow?, country="US", out_dir?)`: runs your CadQuery or build123d script (it must set `result`) in a separate process (120 s limit), exports STEP, STL, PDF drawing and the script, picks the cheapest passing process when `auto` (limit with `material`, or `material_class` "metal" or "plastic") and returns the full check and a price `estimate`. Script errors come back with the traceback. Local server only.
+- `plan_project(parts, country, material_class?, out_dir?)`: every part of a build in one call. Each part: `name`, `quantity` and one of `template` (+ `parameters`), `step_path`, `step_base64` or `code`; optional `process` (default auto), `material`, `material_class`, `tolerance_mm`, `thickness_mm`. Returns per-part process, files, issues and price `estimate`, `estimated_cost` (order total and lead time), `blocking` (every error with part, location and fix), `ready`, `makers_by_process` and `one_stop_makers` (can make every part and ship to `country`).
+- `estimate_cost(process="auto", step_path? | step_base64?, material?, quantity=1, country="US", tolerance_mm?, thickness_mm?)`: instant rough price range per part and for the order, in USD, EUR or INR by country, with a cost breakdown (setup, material, machine time), `cost_drivers` (extra setups, tight tolerance, tiny radii, deep holes, undercuts), typical lead time and assumptions. `auto` prices the cheapest process the part passes. A cost model, not a quote: real prices commonly differ by +-50%, and finishing, hardware, shipping and duties are excluded.
 - `check_part(process, step_path? | step_base64?, tolerance_mm?, thickness_mm?, expects_hollow?)`: full check of any STEP file. Processes: `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf`, `fdm`.
-- `compare_processes(step_path? | step_base64?, material_class?, tolerance_mm?, thickness_mm?)`: checks every process and recommends one; shows what fails for the others.
+- `compare_processes(step_path? | step_base64?, material?, material_class?, quantity=1, country="US", tolerance_mm?, thickness_mm?)`: checks every process, estimates each one the part passes, and recommends the cheapest; shows what fails for the others. Without a material it may pick plastic printing, which is usually cheapest.
 - `make_drawing(step_path? | step_base64?, name?, material?, process?, quantity?, tolerance_mm?, finish?, out_dir?)`: dimensioned PDF drawing for any STEP.
 - `list_templates()`: templates with process, material and adjustable parameters.
-- `design_part(template, parameters?, out_dir?)`: builds a template part, exports STEP, STL and a PDF drawing (plus `flat_dxf` for sheet metal), and returns the check. Unknown parameters and process-rule violations come back as `{error, fix}`.
+- `design_part(template, parameters?, out_dir?, quantity?, country?)`: with quantity or country also returns a price `estimate`; builds a template part, exports STEP, STL and a PDF drawing (plus `flat_dxf` for sheet metal), and returns the check. Unknown parameters and process-rule violations come back as `{error, fix}`.
 - `find_makers(process, country, quantity?, material?, bbox_mm?, template?)`: services offering the process that ship to the ISO country code, local shops first. Logs one anonymous demand line (no files or personal data).
 
 When hosted, `build_part` and `code` parts are refused (no code execution), paths are ignored (send `step_base64`, max 3 MB) and files come back as download URLs that expire after 24 hours.
@@ -52,7 +53,7 @@ Every issue has `code`, `severity` (error, warning, info), `message`, `fix`, and
 1. Custom part: write CadQuery/build123d code and call `build_part`. Standard part: `design_part` from a template.
 2. Several parts: call `plan_project` once with all of them.
 3. Fix every `error` at its `location_mm` and re-run until `ready` is true. Tell the user about warnings rather than silently changing the design.
-4. Give the user the STEP and PDF files and the makers that ship to them, to upload for quotes.
+4. Give the user the rough price, the STEP and PDF files and the makers that ship to them, to upload for binding quotes.
 
 ## Docs
 

@@ -116,11 +116,12 @@ def list_templates() -> list[dict]:
 
 @server.tool()
 def design_part(
-    template: str, parameters: dict | None = None, out_dir: str | None = None
+    template: str, parameters: dict | None = None, out_dir: str | None = None, quantity: int | None = None,
+    country: str | None = None,
 ) -> dict:
     """Build a part from a template with optional parameter overrides (mm). Exports STEP, STL, a dimensioned
-    PDF shop drawing (plus a flat DXF for sheet metal) and runs the manufacturability check.
-    Locally, files go to out_dir (or a temp dir). When hosted, out_dir is ignored and files come back as URLs."""
+    PDF shop drawing (plus a flat DXF for sheet metal) and runs the manufacturability check. Give quantity and/or
+    country to get a rough price estimate. Locally, files go to out_dir (or a temp dir). When hosted, out_dir is ignored and files come back as URLs."""
     if template not in TEMPLATES:
         return {"error": f"unknown template; choose one of {sorted(TEMPLATES)}"}
     mod = TEMPLATES[template]
@@ -196,7 +197,15 @@ def design_part(
         }
         ttl = os.environ.get("FABROUTER_FILE_TTL_HOURS", "24")
         extra["files_expire_hours"] = float(ttl)
-    return dict(files=files, meta=M, parameters=merged, check=report, **extra)
+    res = dict(files=files, meta=M, parameters=merged, check=report, **extra)
+    if quantity is not None or country is not None:
+        q, qerr = _quantity(1 if quantity is None else quantity)
+        if qerr:
+            return qerr
+        est = _price(part.val(), M["process"], q, country, M["material"], report, merged.get("thickness"))
+        if est:
+            res["estimate"] = est
+    return res
 
 
 @server.tool()
@@ -353,6 +362,13 @@ def _check_spec(spec: Any) -> tuple[dict, str | None]:
     return out, None
 
 
+def _quantity(q: Any) -> tuple[int, dict | None]:
+    if isinstance(q, bool) or not isinstance(q, (int, float)) or not math.isfinite(q) or q != int(q) \
+            or not 1 <= q <= 1_000_000:
+        return 0, {"error": f"quantity must be a whole number from 1 to 1000000, got {q!r}"}
+    return int(q), None
+
+
 def _import_step(path: str) -> tuple[cq.Shape | None, dict | None]:
     try:
         shapes = [o for o in cq.importers.importStep(path).vals() if isinstance(o, cq.Shape)]
@@ -386,22 +402,58 @@ def _publish(files: dict[str, str], file_id: str | None) -> dict[str, str]:
     return {k: f"{base}/files/{file_id}/{pathlib.Path(v).name}" for k, v in files.items()}
 
 
+def _material_kind(material: str | None) -> str | None:
+    from fabrouter.pricing import material_for
+
+    if not material:
+        return None
+    m, guessed = material_for(material, "cnc_milling")
+    return None if guessed else m.kind
+
+
+def _price(shape: cq.Shape, process: str, quantity: int, country: str | None, material: str | None,
+           report: dict | None, thickness: float | None) -> dict | None:
+    from fabrouter.pricing import estimate, material_for
+
+    mat = material
+    if material and process in ("laser_cut_bend",) and _material_kind(material) == "plastic":
+        mat = None
+    if material and process in ("sls_mjf", "fdm") and _material_kind(material) == "metal":
+        mat = None
+    try:
+        return estimate(shape, process, quantity, country, mat, report, thickness=thickness)
+    except Exception:
+        return None
+
+
 def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: float | None,
-                    material_class: str | None) -> dict:
-    allowed = MATERIAL_PROCESSES.get(material_class or "", set(checker.PROCESS_RULES))
+                    material_class: str | None, quantity: int = 1, country: str | None = None,
+                    material: str | None = None) -> dict:
+    """Check every allowed process; recommend the passing one with the lowest estimated unit price."""
+    kind = material_class or _material_kind(material)
+    allowed = MATERIAL_PROCESSES.get(kind or "", set(checker.PROCESS_RULES))
     table = {}
     for proc in PROCESS_PREFERENCE:
         if proc not in allowed:
             continue
-        r = checker.check(shape, proc, tolerance_mm, thickness=thickness_mm if proc == "laser_cut_bend" else None)
+        th = thickness_mm if proc == "laser_cut_bend" else None
+        r = checker.check(shape, proc, tolerance_mm, thickness=th)
+        est = _price(shape, proc, quantity, country, material, r, th) if r["ok"] else None
         table[proc] = dict(
             ok=r["ok"],
             errors=[i["code"] for i in r["issues"] if i["severity"] == "error"],
             warnings=[i["code"] for i in r["issues"] if i["severity"] == "warning"],
+            estimate=dict(currency=est["currency"], unit_price=est["unit_price"], total=est["total"],
+                          lead_time_business_days=est["lead_time_business_days"]) if est else None,
             report=r,
         )
     viable = [p for p in table if table[p]["ok"]]
-    best = min(viable, key=lambda p: (len(table[p]["warnings"]), PROCESS_PREFERENCE.index(p)), default=None)
+
+    def cost(p: str) -> float:
+        e = table[p]["estimate"]
+        return sum(e["unit_price"]) / 2 if e else float("inf")
+
+    best = min(viable, key=lambda p: (cost(p), len(table[p]["warnings"]), PROCESS_PREFERENCE.index(p)), default=None)
     return dict(recommended=best, table=table)
 
 
@@ -438,17 +490,22 @@ def _makers_for(process: str, country: str) -> list[dict]:
 @server.tool()
 def build_part(code: str, name: str = "part", process: str = "auto", material: str = "unspecified",
                material_class: str | None = None, quantity: int = 1, tolerance_mm: float | None = None,
-               thickness_mm: float | None = None, expects_hollow: bool = False, out_dir: str | None = None) -> dict:
+               thickness_mm: float | None = None, expects_hollow: bool = False, country: str = "US",
+               out_dir: str | None = None) -> dict:
     """Build a custom part from your own CadQuery or build123d Python code. The script must assign the finished
     part to a variable named `result`. Runs in a separate process (120 s limit), then exports STEP, STL and a
-    PDF drawing and runs the full manufacturability check with located issues. process="auto" picks the
-    cheapest process the part passes (limit with material_class "metal" or "plastic").
+    PDF drawing, runs the full manufacturability check with located issues, and estimates the price for `quantity`
+    shipped to `country`. process="auto" picks the cheapest process the part passes (limit with material, or
+    material_class "metal" / "plastic").
     Local server only: the hosted server does not run code (build locally, then send step_base64)."""
     if HOSTED["on"]:
         return {"error": "the hosted server does not run code",
                 "fix": "run the script yourself, export STEP and call check_part or plan_project with step_base64"}
     if process != "auto" and process not in checker.PROCESS_RULES:
         return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
+    quantity, qerr = _quantity(quantity)
+    if qerr:
+        return qerr
     from fabrouter.codebuild import build_step
 
     n = _safe_name(name)
@@ -460,7 +517,8 @@ def build_part(code: str, name: str = "part", process: str = "auto", material: s
     shape = cq.importers.importStep(str(out / f"{n}.step")).val()
     ranking, report = None, None
     if process == "auto":
-        ranking = _rank_processes(shape, tolerance_mm, thickness_mm, material_class)
+        ranking = _rank_processes(shape, tolerance_mm, thickness_mm, material_class, quantity, country,
+                                  material if material != "unspecified" else None)
         process = ranking["recommended"] or next(iter(ranking["table"]), "cnc_milling")
         report = ranking["table"][process]["report"] if process in ranking["table"] else None
     files, report = _finish(shape, n, process, out, material=material, quantity=quantity,
@@ -468,6 +526,10 @@ def build_part(code: str, name: str = "part", process: str = "auto", material: s
                             expects_hollow=expects_hollow, report=report)
     files["source_py"] = str(out / f"{n}.py")
     res = dict(name=n, process=process, files=_publish(files, file_id), check=report)
+    est = _price(shape, process, quantity, country, material if material != "unspecified" else None, report,
+                 thickness_mm if process == "laser_cut_bend" else None)
+    if est:
+        res["estimate"] = est
     if ranking:
         res["process_ranking"] = {p: {k: v for k, v in r.items() if k != "report"} for p, r in ranking["table"].items()}
         if ranking["recommended"] is None:
@@ -477,21 +539,61 @@ def build_part(code: str, name: str = "part", process: str = "auto", material: s
 
 @server.tool()
 def compare_processes(step_path: str | None = None, step_base64: str | None = None,
-                      material_class: str | None = None, tolerance_mm: float | None = None,
+                      material_class: str | None = None, material: str | None = None, quantity: int = 1,
+                      country: str = "US", tolerance_mm: float | None = None,
                       thickness_mm: float | None = None) -> dict:
-    """Check one STEP part against every process and recommend the cheapest one it passes (rule of thumb
-    for 1-50 pieces; real quotes decide). material_class "metal" or "plastic" limits the choice.
-    Returns each process's errors and warnings so you can see what would have to change for the others."""
+    """Check one STEP part against every process, estimate the price of each one it passes for this quantity and
+    buyer country, and recommend the cheapest. material ("aluminium 6061", "PA12") or material_class ("metal",
+    "plastic") limits the choice. Shows each process's errors and warnings, so you can see what would have to
+    change for the others. Prices are rough estimates, not quotes."""
     shape, err = _load_step(step_path, step_base64)
     if err:
         return err
-    r = _rank_processes(shape, tolerance_mm, thickness_mm, material_class)
+    q, qerr = _quantity(quantity)
+    if qerr:
+        return qerr
+    r = _rank_processes(shape, tolerance_mm, thickness_mm, material_class, q, country, material)
     table = {p: {k: v for k, v in t.items() if k != "report"} for p, t in r["table"].items()}
     best = r["recommended"]
-    return dict(recommended=best, processes=table,
+    return dict(recommended=best, quantity=q, processes=table,
                 details=r["table"][best]["report"] if best else None,
-                note="Order of preference when several pass: laser cut and bend, FDM, SLS/MJF, CNC turning, "
-                     "CNC milling (typical cost for small quantities). Fewer warnings wins first.")
+                note="Recommended = lowest estimated unit price among processes the part passes. Estimates are a "
+                     "cost model (+-50%), not quotes; call estimate_cost for the breakdown.")
+
+
+@server.tool()
+def estimate_cost(process: str = "auto", step_path: str | None = None, step_base64: str | None = None,
+                  material: str | None = None, quantity: int = 1, country: str = "US",
+                  tolerance_mm: float | None = None, thickness_mm: float | None = None) -> dict:
+    """Instant rough price range for a STEP part: per part and for the order, in the buyer's currency (USD, EUR or
+    INR by country), with a cost breakdown, the drivers that make it expensive (extra setups, tight tolerance, tiny
+    radii, deep holes, undercuts), typical lead time and all assumptions. process="auto" prices the cheapest
+    process the part passes. A cost model, not a quote: real prices commonly differ by +-50%."""
+    shape, err = _load_step(step_path, step_base64)
+    if err:
+        return err
+    q, qerr = _quantity(quantity)
+    if qerr:
+        return qerr
+    if process == "auto":
+        r = _rank_processes(shape, tolerance_mm, thickness_mm, None, q, country, material)
+        process = r["recommended"]
+        if not process:
+            return {"error": "the part fails every process", "processes": {
+                p: t["errors"] for p, t in r["table"].items()}, "fix": "fix the errors (see check_part)"}
+        report = r["table"][process]["report"]
+    elif process in checker.PROCESS_RULES:
+        report = checker.check(shape, process, tolerance_mm, thickness=thickness_mm)
+    else:
+        return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
+    est = _price(shape, process, q, country, material, report,
+                 thickness_mm if process == "laser_cut_bend" else None)
+    if est is None:
+        return {"error": "could not estimate this part"}
+    blocking = [i["code"] for i in report["issues"] if i["severity"] == "error"]
+    if blocking:
+        est["warning"] = f"the part fails the {process} check ({', '.join(blocking)}); the price assumes it is fixed"
+    return dict(process=process, **est)
 
 
 @server.tool()
@@ -518,8 +620,8 @@ def plan_project(parts: list[dict], country: str, material_class: str | None = N
     template (+ parameters), step_path, step_base64, or code (CadQuery/build123d setting `result`, local only).
     Optional per part: process (default: auto), material, material_class, tolerance_mm, thickness_mm.
     For every part: builds it, picks or checks the process, exports STEP/STL/PDF, and lists located issues.
-    For the whole order: which parts block it, and makers that ship to `country` and can make every part
-    (one_stop_makers) or each process. Records one anonymous demand line per part."""
+    For the whole order: which parts block it, a rough price per part and in total (estimated_cost, in the
+    buyer's currency), and makers that ship to `country` and can make every part (one_stop_makers) or each process. Records one anonymous demand line per part."""
     if not isinstance(parts, list) or not parts:
         return {"error": "parts must be a non-empty list of part objects"}
     if not isinstance(country, str) or not re.fullmatch(r"\s*[A-Za-z]{2}\s*", country):
@@ -585,7 +687,7 @@ def plan_project(parts: list[dict], country: str, material_class: str | None = N
             continue
         report = None
         if proc == "auto":
-            rk = _rank_processes(shape, tol, th, mclass)
+            rk = _rank_processes(shape, tol, th, mclass, qty, c, material if material != "unspecified" else None)
             proc = rk["recommended"] or next(iter(rk["table"]), "cnc_milling")
             report = rk["table"][proc]["report"]
             row["process_ranking"] = {p: dict(ok=t["ok"], errors=t["errors"]) for p, t in rk["table"].items()}
@@ -600,6 +702,10 @@ def plan_project(parts: list[dict], country: str, material_class: str | None = N
                          template=spec.get("template")))
         row.update(status="ok" if report["ok"] else "blocked", process=proc, material=material,
                    files=_publish(files, file_id), check=report)
+        est = _price(shape, proc, qty, c, material if material != "unspecified" else None, report,
+                     th if proc == "laser_cut_bend" else None)
+        if est:
+            row["estimate"] = est
         results.append(row)
 
     processes = sorted({r["process"] for r in results if r.get("process")})
@@ -612,9 +718,25 @@ def plan_project(parts: list[dict], country: str, material_class: str | None = N
                 for r in results if r.get("check") for i in r["check"]["issues"] if i["severity"] == "error"]
     blocking += [dict(part=r["name"], code="BUILD_FAILED", message=r["error"], fix="fix the part definition")
                  for r in results if r.get("status") == "error"]
+    priced = [r for r in results if r.get("estimate")]
+    cost = None
+    if priced:
+        cur = priced[0]["estimate"]["currency"]
+        leads = [r["estimate"]["lead_time_business_days"] for r in priced if r["estimate"]["lead_time_business_days"]]
+        cost = dict(
+            currency=cur,
+            total=[round(sum(r["estimate"]["total"][0] for r in priced), 2),
+                   round(sum(r["estimate"]["total"][1] for r in priced), 2)],
+            parts_priced=len(priced),
+            parts_not_priced=[r["name"] for r in results if not r.get("estimate")],
+            lead_time_business_days=[max(x[0] for x in leads), max(x[1] for x in leads)] if leads else None,
+            note="Sum of per-part rough estimates if each part is ordered separately; one shop making the whole "
+                 "order usually costs less (shared setup and shipping). Not a quote.",
+        )
     return dict(
         ready=not blocking,
         country=c,
+        estimated_cost=cost,
         parts=results,
         blocking=blocking,
         makers_by_process=per_process,

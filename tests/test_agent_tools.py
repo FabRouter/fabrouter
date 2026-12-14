@@ -38,7 +38,7 @@ def test_build_part_refused_when_hosted(monkeypatch):
 def test_compare_and_drawing_for_any_step(tmp_path):
     r = server.build_part(BRACKET_CODE, name="plate", process="cnc_milling", out_dir=str(tmp_path))
     step = r["files"]["step"]
-    cmp = server.compare_processes(step_path=step, material_class="metal")
+    cmp = server.compare_processes(step_path=step, material_class="metal", quantity=10)
     assert cmp["recommended"] == "laser_cut_bend"  # an 8 mm flat plate with holes: cut it from sheet
     assert cmp["processes"]["laser_cut_bend"]["warnings"] == []
     cmp = server.compare_processes(step_base64=base64.b64encode(open(step, "rb").read()).decode(),
