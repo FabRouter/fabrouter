@@ -49,3 +49,17 @@ def test_template_rules_enforced():
         sheet_flange_plate.make(bend_radius=1.0)
     with pytest.raises(ValueError):
         l_bracket.make(thickness=1.0)
+
+
+def test_new_templates_pass_and_enforce_rules():
+    import pytest
+    from fabrouter.parts import motor_plate, pcb_enclosure, standoff
+    assert check(motor_plate.make().val(), "laser_cut_bend", 0.2, thickness=3)["ok"]
+    assert check(motor_plate.make(frame=23, width=80, height=80).val(), "laser_cut_bend", thickness=3)["ok"]
+    assert check(standoff.make().val(), "cnc_turning", 0.1)["ok"]
+    assert check(pcb_enclosure.make().val(), "fdm", 0.3, expects_hollow=True)["ok"]
+    for bad in (lambda: motor_plate.make(frame=14), lambda: motor_plate.make(width=30),
+                lambda: standoff.make(outer_dia=4, inner_dia=3.4), lambda: standoff.make(length=100),
+                lambda: pcb_enclosure.make(wall=0.8), lambda: pcb_enclosure.make(cutout_width=80)):
+        with pytest.raises(ValueError):
+            bad()

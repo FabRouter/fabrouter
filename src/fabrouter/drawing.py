@@ -1,0 +1,572 @@
+"""Shop drawing PDF: third-angle orthographic views, overall dimensions,
+a coordinate hole table, notes and a title block.
+
+Usage: python -m fabrouter.drawing part.step out.pdf --name l_bracket --material "Al 6061-T6" ...
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import math
+from dataclasses import dataclass, field
+
+import cadquery as cq
+from OCP.Bnd import Bnd_Box
+from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepLib import BRepLib
+from OCP.GCPnts import GCPnts_QuasiUniformDeflection
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCP.HLRAlgo import HLRAlgo_Projector
+from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
+from reportlab.lib.pagesizes import A3, landscape
+from reportlab.pdfgen import canvas as rl_canvas
+
+MM = 72 / 25.4  # points per mm
+STANDARD_SCALES = [5.0, 2.0, 1.0, 0.5, 0.25, 0.2, 0.1]
+
+# view name -> (projection direction towards viewer, horizontal axis)
+VIEWS = {
+    "front": ((0, -1, 0), (1, 0, 0)),
+    "top": ((0, 0, 1), (1, 0, 0)),
+    "right": ((1, 0, 0), (0, 1, 0)),
+    "iso": ((1, -1, 1), (1, 1, 0)),
+}
+
+Polyline = list[tuple[float, float]]
+
+
+@dataclass
+class Projection:
+    visible: list[Polyline]
+    hidden: list[Polyline]
+    xmin: float
+    xmax: float
+    ymin: float
+    ymax: float
+
+    @property
+    def width(self) -> float:
+        return self.xmax - self.xmin
+
+    @property
+    def height(self) -> float:
+        return self.ymax - self.ymin
+
+
+@dataclass
+class DrawingInfo:
+    name: str
+    material: str = "-"
+    finish: str = "-"
+    quantity: int = 1
+    tolerance_mm: float | None = None
+    process: str = "-"
+    notes: list[str] = field(default_factory=list)
+    revision: str = "A"
+    key_dims: dict[str, float] = field(default_factory=dict)
+
+
+def _polylines(shapes: list[cq.Shape]) -> list[Polyline]:
+    out: list[Polyline] = []
+    for s in shapes:
+        for e in s.Edges():
+            curve = e._geomAdaptor()
+            pts = GCPnts_QuasiUniformDeflection(
+                curve, 0.02, curve.FirstParameter(), curve.LastParameter()
+            )
+            if pts.IsDone():
+                out.append(
+                    [
+                        (pts.Value(i + 1).X(), pts.Value(i + 1).Y())
+                        for i in range(pts.NbPoints())
+                    ]
+                )
+    return out
+
+
+def project(shape: cq.Shape, view: str) -> Projection:
+    """Hidden-line-removed orthographic projection, in model millimetres."""
+    n, vx = VIEWS[view]
+    hlr = HLRBRep_Algo()
+    hlr.Add(shape.wrapped)
+    hlr.Projector(HLRAlgo_Projector(gp_Ax2(gp_Pnt(), gp_Dir(*n), gp_Dir(*vx))))
+    hlr.Update()
+    hlr.Hide()
+    h = HLRBRep_HLRToShape(hlr)
+    vis = [
+        c
+        for c in (h.VCompound(), h.Rg1LineVCompound(), h.OutLineVCompound())
+        if not c.IsNull()
+    ]
+    hid = [c for c in (h.HCompound(), h.OutLineHCompound()) if not c.IsNull()]
+    for c in vis + hid:
+        BRepLib.BuildCurves3d_s(c, 1e-6)
+    visible = _polylines([cq.Shape.cast(c) for c in vis])
+    hidden = _polylines([cq.Shape.cast(c) for c in hid])
+    pts = [p for line in visible + hidden for p in line] or [(0.0, 0.0)]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return Projection(visible, hidden, min(xs), max(xs), min(ys), max(ys))
+
+
+@dataclass
+class Hole:
+    diameter: float
+    axis: str
+    center: tuple[float, float, float]
+    depth: float = 0.0
+    thru: bool = True
+
+
+def find_holes(shape: cq.Shape) -> list[Hole]:
+    """Round holes/bores: one entry per hole axis, centre at the lowest end along the axis."""
+    groups: dict[tuple, list[tuple[float, float, float]]] = {}
+    for e in shape.Edges():
+        if e.geomType() != "CIRCLE" or not e.IsClosed():
+            continue
+        circ = e._geomAdaptor().Circle()
+        d = round(2 * circ.Radius(), 3)
+        ax = circ.Axis().Direction()
+        axis = max(
+            (("X", abs(ax.X())), ("Y", abs(ax.Y())), ("Z", abs(ax.Z()))),
+            key=lambda t: t[1],
+        )[0]
+        c = circ.Location()
+        ctr = (round(c.X(), 3), round(c.Y(), 3), round(c.Z(), 3))
+        line = tuple(v for k, v in zip("XYZ", ctr) if k != axis)
+        groups.setdefault((d, axis, line), []).append(ctr)
+    # keep only true holes: a cylindrical face bounded by the circle that is concave (material outside)
+    holes = []
+    for (d, axis, _), centres in groups.items():
+        i = "XYZ".index(axis)
+        lo = min(centres, key=lambda c: c[i])
+        hi = max(centres, key=lambda c: c[i])
+        depth = hi[i] - lo[i]
+        step = [0.0, 0.0, 0.0]
+        step[i] = 0.05
+        beyond_lo = cq.Vector(*lo) - cq.Vector(*step)
+        beyond_hi = cq.Vector(*hi) + cq.Vector(*step)
+        thru = not (shape.isInside(beyond_lo) or shape.isInside(beyond_hi))
+        holes.append(Hole(d, axis, lo, round(depth, 3), thru))
+    inner = _concave_diameters(shape)
+    return sorted(
+        (h for h in holes if h.diameter in inner), key=lambda h: (h.diameter, h.center)
+    )
+
+
+def _concave_diameters(shape: cq.Shape) -> set[float]:
+    """Diameters of cylindrical faces whose normal points to the axis (holes, not bosses)."""
+    out: set[float] = set()
+    for f in shape.Faces():
+        if f.geomType() != "CYLINDER":
+            continue
+        cyl = f._geomAdaptor().Cylinder()
+        r = cyl.Radius()
+        u0, u1, v0, v1 = f._uvBounds()
+        if abs(u1 - u0) < math.pi * 1.9:  # partial arc: fillet/bend, not a hole
+            continue
+        p = f.positionAt(0.5, 0.5)
+        nrm = f.normalAt(p)
+        ax = cyl.Axis()
+        o = ax.Location()
+        dvec = ax.Direction()
+        v = cq.Vector(p.x - o.X(), p.y - o.Y(), p.z - o.Z())
+        along = v.dot(cq.Vector(dvec.X(), dvec.Y(), dvec.Z()))
+        radial = v - cq.Vector(dvec.X(), dvec.Y(), dvec.Z()) * along
+        if radial.Length > 0 and nrm.dot(radial) < 0:
+            out.add(round(2 * r, 3))
+    return out
+
+
+def _pick_scale(projs: dict[str, Projection], cell_w: float, cell_h: float) -> float:
+    need_w = max(projs["front"].width + projs["right"].width, 1e-6)
+    need_h = max(projs["front"].height + projs["top"].height, 1e-6)
+    for s in STANDARD_SCALES:
+        if need_w * s * MM <= cell_w and need_h * s * MM <= cell_h:
+            return s
+    return min(cell_w / (need_w * MM), cell_h / (need_h * MM))
+
+
+def _scale_label(s: float) -> str:
+    return f"{s:g}:1" if s >= 1 else f"1:{1 / s:g}"
+
+
+def _draw_proj(
+    c: rl_canvas.Canvas, p: Projection, x0: float, y0: float, s: float, lw: float = 0.6
+) -> None:
+    def tx(pt: tuple[float, float]) -> tuple[float, float]:
+        return x0 + (pt[0] - p.xmin) * s * MM, y0 + (pt[1] - p.ymin) * s * MM
+
+    c.setDash(2, 2)
+    c.setLineWidth(lw * 0.5)
+    c.setStrokeGray(0.45)
+    for line in p.hidden:
+        _poly(c, [tx(q) for q in line])
+    c.setDash()
+    c.setLineWidth(lw)
+    c.setStrokeGray(0)
+    for line in p.visible:
+        _poly(c, [tx(q) for q in line])
+
+
+def _poly(c: rl_canvas.Canvas, pts: list[tuple[float, float]]) -> None:
+    if len(pts) < 2:
+        return
+    path = c.beginPath()
+    path.moveTo(*pts[0])
+    for q in pts[1:]:
+        path.lineTo(*q)
+    c.drawPath(path, stroke=1, fill=0)
+
+
+def _arrow(c: rl_canvas.Canvas, x: float, y: float, ang: float) -> None:
+    L, w = 6.0, 0.35
+    p = c.beginPath()
+    p.moveTo(x, y)
+    p.lineTo(x - L * math.cos(ang - w), y - L * math.sin(ang - w))
+    p.lineTo(x - L * math.cos(ang + w), y - L * math.sin(ang + w))
+    p.close()
+    c.drawPath(p, stroke=0, fill=1)
+
+
+def _dim(
+    c: rl_canvas.Canvas,
+    a: tuple[float, float],
+    b: tuple[float, float],
+    offset: float,
+    text: str,
+    horizontal: bool,
+) -> None:
+    """Linear dimension between a and b, offset from the feature. Short dimensions get
+    arrows outside the extension lines and the text beside the line, never across it."""
+    c.setLineWidth(0.35)
+    c.setStrokeGray(0)
+    c.setFillGray(0)
+    c.setFont("Helvetica", 8)
+    tw = c.stringWidth(text, "Helvetica", 8)
+    sgn = 1 if offset > 0 else -1
+    if horizontal:
+        y = a[1] + offset
+        for px, py in (a, b):
+            c.line(px, py + 2 * sgn, px, y + 3 * sgn)
+        length = abs(b[0] - a[0])
+        if length >= 16:
+            c.line(a[0], y, b[0], y)
+            _arrow(c, a[0], y, math.pi)
+            _arrow(c, b[0], y, 0)
+        else:
+            c.line(a[0] - 10, y, b[0] + 10, y)
+            _arrow(c, a[0], y, 0)
+            _arrow(c, b[0], y, math.pi)
+        if length >= tw + 4:
+            c.drawCentredString((a[0] + b[0]) / 2, y + 2.5, text)
+        else:
+            c.drawString(b[0] + 12, y - 3, text)
+    else:
+        x = a[0] + offset
+        for px, py in (a, b):
+            c.line(px + 2 * sgn, py, x + 3 * sgn, py)
+        length = abs(b[1] - a[1])
+        if length >= 16:
+            c.line(x, a[1], x, b[1])
+            _arrow(c, x, a[1], -math.pi / 2)
+            _arrow(c, x, b[1], math.pi / 2)
+        else:
+            c.line(x, a[1] - 10, x, b[1] + 10)
+            _arrow(c, x, a[1], math.pi / 2)
+            _arrow(c, x, b[1], -math.pi / 2)
+        if length >= tw + 4:
+            c.saveState()
+            c.translate(x - 2.5, (a[1] + b[1]) / 2)
+            c.rotate(90)
+            c.drawCentredString(0, 0, text)
+            c.restoreState()
+        else:
+            c.drawRightString(x - 3, (a[1] + b[1]) / 2 - 3, text)
+
+
+def _fmt(v: float) -> str:
+    return f"{v:.2f}".rstrip("0").rstrip(".")
+
+
+@dataclass
+class BBox:
+    xmin: float
+    ymin: float
+    zmin: float
+    xmax: float
+    ymax: float
+    zmax: float
+
+    @property
+    def xlen(self) -> float:
+        return self.xmax - self.xmin
+
+    @property
+    def ylen(self) -> float:
+        return self.ymax - self.ymin
+
+    @property
+    def zlen(self) -> float:
+        return self.zmax - self.zmin
+
+
+def tight_bbox(shape: cq.Shape) -> BBox:
+    """Exact bounding box (OCC's default adds a tolerance gap, which shows as 8.01 for an 8 mm part)."""
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape.wrapped, box, False, False)
+    x0, y0, z0, x1, y1, z1 = box.Get()
+    return BBox(x0, y0, z0, x1, y1, z1)
+
+
+Box = tuple[float, float, float, float]  # x0, y0, x1, y1 in points
+
+
+def boxes_overlap(a: Box, b: Box) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def _title_block(c: rl_canvas.Canvas, x0: float, y0: float, w: float, h: float, fields: list[tuple[str, str]]) -> None:
+    c.setLineWidth(0.8)
+    c.setStrokeGray(0)
+    c.rect(x0, y0, w, h)
+    rh = h / 5
+    for i, (k, v) in enumerate(fields):
+        col, row = i % 2, i // 2
+        cx, cy = x0 + col * w / 2, y0 + h - (row + 1) * rh
+        c.rect(cx, cy, w / 2, rh)
+        c.setFont("Helvetica", 6)
+        c.drawString(cx + 2 * MM, cy + rh - 3 * MM, k)
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(cx + 2 * MM, cy + 2.5 * MM, v[:44])
+
+
+def make_pdf(
+    shape: cq.Shape,
+    out_path: str,
+    info: DrawingInfo,
+    extra_notes: list[str] | None = None,
+) -> dict:
+    """Write an A3 shop drawing (one sheet, plus a continuation sheet for long hole tables).
+    Returns a summary including the layout boxes, which tests use to check nothing overlaps."""
+    projs = {v: project(shape, v) for v in VIEWS}
+    holes = find_holes(shape)
+    bb = tight_bbox(shape)
+    W, H = landscape(A3)
+    margin = 12 * MM
+    tb_w, tb_h = 180 * MM, 62 * MM
+    col_x = W - margin - tb_w
+    line_h = 4.3 * MM
+    boxes: dict[str, Box] = {}
+
+    # ---- right column content, measured first so the isometric gets what is left
+    notes = [
+        "UNITS: MM. THIRD-ANGLE PROJECTION.",
+        f"GENERAL TOLERANCE: ±{_fmt(info.tolerance_mm)} UNLESS STATED."
+        if info.tolerance_mm
+        else "GENERAL TOLERANCE: ISO 2768-m UNLESS STATED.",
+        "BREAK ALL SHARP EDGES 0.2-0.5. DEBURR.",
+        "3D STEP MODEL IS THE MASTER GEOMETRY; THIS SHEET IS FOR REFERENCE AND INSPECTION.",
+        *(extra_notes or []),
+        *info.notes,
+        "DESIGN RESPONSIBILITY: CUSTOMER. GENERATED WITH FABROUTER (fabrouter.ai).",
+    ]
+    key_items = list(info.key_dims.items())
+    key_rows = math.ceil(len(key_items) / 3)
+    hole_rows = [("ID", "DIA", "X", "Y", "Z", "AXIS", "DEPTH")] + [
+        (
+            f"H{i + 1}",
+            "Ø" + _fmt(h.diameter),
+            _fmt(h.center[0] - bb.xmin),
+            _fmt(h.center[1] - bb.ymin),
+            _fmt(h.center[2] - bb.zmin),
+            h.axis,
+            "THRU" if h.thru else _fmt(h.depth),
+        )
+        for i, h in enumerate(holes)
+    ]
+    text_lines = (1 + len(notes)) + (1.5 + key_rows if key_items else 0) + 1.5 + (len(hole_rows) if holes else 0)
+    floor = margin + tb_h + 6 * MM
+    col_top = H - margin - 8 * MM
+    iso_label = 6 * MM
+    avail_iso = col_top - floor - text_lines * line_h - iso_label - 8 * MM
+    iso_h = max(40 * MM, min(95 * MM, avail_iso))
+    rows_fit = len(hole_rows)
+    if avail_iso < 40 * MM and holes:  # move the overflow of the hole table to sheet 2
+        spare = (avail_iso - 40 * MM) / line_h
+        rows_fit = max(2, len(hole_rows) + math.floor(spare) - 1)
+    # continuation sheets: hole table flows into columns across the sheet, clear of the title block
+    cont_top = H - margin - 15 * MM
+    slot_w = 150 * MM
+    slots: list[tuple[float, float]] = []  # (x, lowest baseline)
+    x = margin + 10 * MM
+    while x + slot_w <= W - margin - 5 * MM:
+        clashes_tb = x + slot_w > col_x
+        slots.append((x, (margin + tb_h + 8 * MM) if clashes_tb else (margin + 10 * MM)))
+        x += slot_w + 8 * MM
+    remaining = hole_rows[rows_fit:]
+    cont_pages: list[list[tuple[float, list[tuple[str, ...]]]]] = []
+    while remaining:
+        page: list[tuple[float, list[tuple[str, ...]]]] = []
+        for sx, bottom in slots:
+            cap = int((cont_top - line_h - bottom) / line_h)  # rows below the heading, incl. column header
+            if cap < 2 or not remaining:
+                continue
+            take, remaining = remaining[: cap - 1], remaining[cap - 1 :]
+            page.append((sx, [hole_rows[0]] + take))
+        cont_pages.append(page)
+    sheets = 1 + len(cont_pages)
+
+    c = rl_canvas.Canvas(out_path, pagesize=(W, H))
+    c.setTitle(f"{info.name} rev {info.revision}")
+    c.setLineWidth(1)
+    c.rect(margin, margin, W - 2 * margin, H - 2 * margin)
+    boxes["border"] = (margin, margin, W - margin, H - margin)
+
+    # ---- orthographic views, left of the right column
+    area_x, area_y = margin + 25 * MM, margin + 22 * MM
+    area_w = col_x - 12 * MM - area_x
+    area_h = H - margin - 14 * MM - area_y
+    gap = 22 * MM
+    s = _pick_scale(projs, area_w - gap, area_h - gap)
+    f, t, r = projs["front"], projs["top"], projs["right"]
+    group_w = (f.width + r.width) * s * MM + gap
+    group_h = (f.height + t.height) * s * MM + gap
+    fx = area_x + max(0.0, (area_w - group_w) / 2)
+    fy = area_y + max(0.0, (area_h - group_h) / 2)
+    _draw_proj(c, f, fx, fy, s)
+    tx_, ty_ = fx, fy + f.height * s * MM + gap
+    _draw_proj(c, t, tx_, ty_, s)
+    rx, ry = fx + f.width * s * MM + gap, fy
+    _draw_proj(c, r, rx, ry, s)
+    fw, fh = f.width * s * MM, f.height * s * MM
+    _dim(c, (fx, fy), (fx + fw, fy), -12, _fmt(bb.xlen), horizontal=True)
+    _dim(c, (fx, fy), (fx, fy + fh), -12, _fmt(bb.zlen), horizontal=False)
+    _dim(c, (rx, ry), (rx + r.width * s * MM, ry), -12, _fmt(bb.ylen), horizontal=True)
+    c.setFont("Helvetica-Bold", 8)
+    for label, (x, y_) in (
+        ("FRONT", (fx, fy + fh + 4)),
+        ("TOP", (tx_, ty_ + t.height * s * MM + 4)),
+        ("RIGHT", (rx, ry + r.height * s * MM + 4)),
+    ):
+        c.drawString(x, y_, label)
+    boxes["views"] = (fx - 45, fy - 30, fx + group_w + 40, fy + group_h + 14)
+
+    # ---- isometric, top of the right column
+    iso = projs["iso"]
+    iso_w = tb_w - 10 * MM
+    iso_s = min(iso_w / max(iso.width * MM, 1e-6), iso_h / max(iso.height * MM, 1e-6))
+    iw, ih = iso.width * iso_s * MM, iso.height * iso_s * MM
+    ix = col_x + (tb_w - iw) / 2
+    iy = col_top - iso_label - ih
+    _draw_proj(c, iso, ix, iy, iso_s, lw=0.5)
+    c.setFont("Helvetica-Bold", 8)
+    c.drawString(col_x, col_top - 3 * MM, "ISOMETRIC (NOT TO SCALE)")
+    boxes["iso"] = (col_x, iy, col_x + tb_w, col_top)
+
+    # ---- notes, key parameters, hole table
+    y = iy - 8 * MM
+    col_start = y + line_h
+
+    def heading(text: str) -> None:
+        nonlocal y
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(col_x, y, text)
+        y -= line_h
+
+    heading("NOTES")
+    c.setFont("Helvetica", 8)
+    for i, n in enumerate(notes):
+        c.drawString(col_x, y, f"{i + 1}. {n}"[:110])
+        y -= line_h
+    if key_items:
+        y -= line_h / 2
+        heading("KEY PARAMETERS (MM UNLESS NOTED)")
+        c.setFont("Helvetica", 8)
+        for i, (k, v) in enumerate(key_items):
+            col = i % 3
+            c.drawString(col_x + col * 60 * MM, y, f"{k.replace('_', ' ').upper()}: {_fmt(float(v))}")
+            if col == 2 or i == len(key_items) - 1:
+                y -= line_h
+    y -= line_h / 2
+    cols = [0, 16, 40, 64, 88, 112, 130]
+
+    def table(rows: list[tuple[str, ...]]) -> None:
+        nonlocal y
+        for i, row in enumerate(rows):
+            c.setFont("Helvetica-Bold" if i == 0 else "Helvetica", 8)
+            for colw, val in zip(cols, row):
+                c.drawString(col_x + colw * MM, y, val)
+            y -= line_h
+
+    if holes:
+        cont = " (CONTINUED ON NEXT SHEET)" if sheets > 1 else ""
+        heading("HOLE TABLE (origin = min X, min Y, min Z corner)" + cont)
+        table(hole_rows[:rows_fit])
+    else:
+        heading("NO ROUND HOLES")
+    boxes["column"] = (col_x, y + line_h - 2, col_x + tb_w, col_start)
+
+    def fields(sheet: int) -> list[tuple[str, str]]:
+        return [
+            ("PART", info.name),
+            ("MATERIAL", info.material),
+            ("FINISH", info.finish),
+            ("PROCESS", info.process),
+            ("QTY", str(info.quantity)),
+            ("OVERALL", f"{_fmt(bb.xlen)} x {_fmt(bb.ylen)} x {_fmt(bb.zlen)} mm"),
+            ("SCALE", _scale_label(s)),
+            ("REV", info.revision),
+            ("DATE", datetime.date.today().isoformat()),
+            ("SHEET", f"{sheet} / {sheets}"),
+        ]
+
+    _title_block(c, col_x, margin, tb_w, tb_h, fields(1))
+    boxes["title"] = (col_x, margin, col_x + tb_w, margin + tb_h)
+    c.showPage()
+
+    for n, page in enumerate(cont_pages, start=2):
+        c.setLineWidth(1)
+        c.setStrokeGray(0)
+        c.rect(margin, margin, W - 2 * margin, H - 2 * margin)
+        for sx, rows in page:
+            c.setFont("Helvetica-Bold", 9)
+            c.drawString(sx, cont_top, "HOLE TABLE (CONTINUED)")
+            for i, row in enumerate(rows):
+                c.setFont("Helvetica-Bold" if i == 0 else "Helvetica", 8)
+                ry_ = cont_top - (i + 1) * line_h
+                for colw, val in zip(cols, row):
+                    c.drawString(sx + colw * MM, ry_, val)
+            boxes[f"sheet{n}_col{int(sx)}"] = (sx, cont_top - len(rows) * line_h - 2, sx + slot_w, cont_top + 10)
+        _title_block(c, col_x, margin, tb_w, tb_h, fields(n))
+        boxes[f"sheet{n}_title"] = (col_x, margin, col_x + tb_w, margin + tb_h)
+        c.showPage()
+    c.save()
+    return dict(
+        pdf=out_path,
+        scale=_scale_label(s),
+        holes=len(holes),
+        sheets=sheets,
+        overall_mm=[round(bb.xlen, 3), round(bb.ylen, 3), round(bb.zlen, 3)],
+        layout=boxes,
+    )
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description="Make a shop drawing PDF from a STEP file")
+    ap.add_argument("step")
+    ap.add_argument("pdf")
+    ap.add_argument("--name", default="part")
+    ap.add_argument("--material", default="-")
+    ap.add_argument("--finish", default="-")
+    ap.add_argument("--process", default="-")
+    ap.add_argument("--qty", type=int, default=1)
+    ap.add_argument("--tolerance", type=float)
+    a = ap.parse_args(argv)
+    shape = cq.importers.importStep(a.step).val()
+    info = DrawingInfo(a.name, a.material, a.finish, a.qty, a.tolerance, a.process)
+    print(make_pdf(shape, a.pdf, info))
+
+
+if __name__ == "__main__":
+    main()

@@ -9,6 +9,7 @@ import cadquery as cq
 PROCESS_RULES = {
     "cnc_milling":    dict(min_hole=1.0,  min_tol=0.025, envelope=(1000, 500, 300)),
     "laser_cut_bend": dict(min_hole=None, min_tol=0.1,   envelope=(3000, 1500, 300)),  # min_hole = thickness
+    "cnc_turning":    dict(min_hole=1.0,  min_tol=0.025, envelope=(500, 300, 300)),
     "sls_mjf":        dict(min_hole=1.5,  min_tol=0.2,   envelope=(380, 284, 380)),
     "fdm":            dict(min_hole=2.0,  min_tol=0.2,   envelope=(256, 256, 256)),
 }

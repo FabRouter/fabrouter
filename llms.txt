@@ -1,0 +1,35 @@
+# FabRouter
+
+> Open-source MCP server (Apache-2.0) that lets AI agents design manufacturable parts from templates, check them for manufacturability, produce STEP/STL/PDF shop drawings (plus flat DXF for sheet metal), and find services that make the process and ship to the buyer's country.
+
+Install: `pip install fabrouter`, then `claude mcp add fabrouter -- fabrouter` (stdio). Hosted mode: `fabrouter --http` serves streamable HTTP at `/mcp`.
+
+All dimensions are millimetres. Checks are advisory: FabRouter never edits geometry, and the design stays the user's responsibility.
+
+## Tools
+
+- `list_templates()`: templates with process, material and adjustable parameters.
+- `design_part(template, parameters?, out_dir?)`: builds the part, exports STEP, STL and a PDF drawing (plus `flat_dxf` for sheet metal), and returns the manufacturability check. Unknown parameters and process-rule violations come back as `{error, fix}`. When hosted, files are download URLs that expire after 24 hours.
+- `check_part(process, step_path? | step_base64?, tolerance_mm?, thickness_mm?, expects_hollow?)`: advisory check of any STEP file. Processes: `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf`, `fdm`. Issues carry `code`, `severity`, `message` and `fix`. Codes: INVALID_SOLID, SOLID_COUNT, ZERO_VOLUME, SOLID_BLOCK, TOO_BIG, UNITS, HOLE_TOO_SMALL, TOLERANCE_TIGHT.
+- `find_makers(process, country, quantity?, material?, bbox_mm?, template?)`: services offering the process that ship to the ISO country code, local shops first. Logs one anonymous demand line (no files or personal data).
+
+## Templates (defaults)
+
+- `l_bracket` (cnc_milling): base_length 100, width 50, thickness 6, upright_height 40, hole_dia 5.5, inner_radius 3, edge_chamfer 0.5
+- `sheet_flange_plate` (laser_cut_bend): length 150, width 80, thickness 2, flange 20, bend_radius 2, hole_dia 4.5, k_factor 0.44
+- `enclosure` (sls_mjf): length 80, width 60, height 30, wall 2, corner_radius 4, boss_dia 6, boss_hole 2.5, boss_inset 6, cable_hole 8
+- `motor_plate` (laser_cut_bend): frame 17 or 23 (NEMA), width 60, height 60, thickness 3, mount_hole_dia 4.5, mount_hole_inset 6, corner_radius 3
+- `standoff` (cnc_turning): outer_dia 8, inner_dia 3.4, length 12, chamfer 0.4
+- `pcb_enclosure` (fdm): pcb_length 70, pcb_width 50, pcb_thickness 1.6, clearance 1.5, hole_inset 3.5, standoff_height 5, component_height 15, wall 2, floor 2, pilot_dia 2.5, boss_dia 6, cutout_width 12, cutout_height 7, cutout_offset 0
+
+## Typical flow
+
+1. `list_templates` and pick the closest template.
+2. `design_part` with overrides; fix any `{error, fix}` and retry.
+3. Read `check.issues`; tell the user about warnings rather than silently changing the design.
+4. `find_makers` with the buyer's country; give the user the STEP and PDF to upload on the maker's site for a quote.
+
+## Docs
+
+- [README](https://github.com/FabRouter/fabrouter/blob/main/README.md)
+- [Contributing](https://github.com/FabRouter/fabrouter/blob/main/CONTRIBUTING.md)

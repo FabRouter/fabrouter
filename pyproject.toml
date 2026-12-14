@@ -18,14 +18,15 @@ classifiers = [
   "Intended Audience :: Manufacturing",
   "Topic :: Scientific/Engineering",
 ]
-dependencies = ["cadquery>=2.5", "mcp>=2.3"]
+dependencies = ["cadquery>=2.5", "mcp>=2.3", "reportlab>=4"]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "pypdf"]
 
 [project.scripts]
 fabrouter = "fabrouter.server:main"
 fabrouter-check = "fabrouter.checker:main"
+fabrouter-drawing = "fabrouter.drawing:main"
 
 [project.urls]
 Homepage = "https://fabrouter.ai"

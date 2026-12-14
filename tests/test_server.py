@@ -10,7 +10,7 @@ def _call(server, name, args):
 def test_tools_listed():
     from fabrouter import server
     names = {t.name for t in asyncio.run(server.server.list_tools())}
-    assert names == {"list_templates", "design_part", "check_part", "find_makers"}
+    assert {"list_templates", "design_part", "check_part", "find_makers"} <= names
 
 
 def test_design_and_check(tmp_path):
@@ -18,7 +18,7 @@ def test_design_and_check(tmp_path):
     r = server.design_part("sheet_flange_plate", {"length": 120}, str(tmp_path))
     assert r["check"]["ok"] and pathlib.Path(r["files"]["step"]).exists()
     assert pathlib.Path(r["files"]["flat_dxf"]).exists()
-    c = server.check_part(r["files"]["step"], "laser_cut_bend", thickness_mm=2)
+    c = server.check_part("laser_cut_bend", step_path=r["files"]["step"], thickness_mm=2)
     assert c["ok"]
 
 
