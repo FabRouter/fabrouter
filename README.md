@@ -6,6 +6,7 @@
 FabRouter gives AI agents (Claude Code, Cursor, Codex, ChatGPT and others) what they need to turn a prompt into a real part:
 
 - **Build from your agent's own code**: CadQuery or build123d scripts become STEP, STL and a PDF drawing in one call.
+- **Sheet metal that unfolds**: bent sheet parts come with a flat-pattern DXF (bend lines on their own layer) and bend checks: sharp bends, flanges too short to bend, holes too close to a bend.
 - **Threads, fits and critical features**: say `M3x0.5` or `H7` on a hole, or ±0.02 on one pocket; it goes on the drawing, is checked against the process, and is priced. Holes at tap-drill size get a nudge to say whether they are threaded.
 - **A real manufacturability check for any part**: thin walls, sheet parts of uneven thickness, sharp internal corners a mill can't cut, tiny radii, deep holes, holes too close to an edge, undercuts and the number of machining setups, sealed internal cavities, non-lathe geometry, FDM overhangs and the best print orientation, plus a mass estimate. Every issue says where it is (x, y, z) and how to fix it.
 - **Instant price estimates**: a rough price range per part and per order in your currency, price breaks from 1 to 500 pieces, what drives the cost (extra setups, tight tolerances, tiny radii), so an agent can redesign for cost before asking for quotes. It is a transparent cost model, not a quote.
