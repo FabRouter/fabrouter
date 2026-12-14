@@ -216,13 +216,15 @@ def sheet_uniformity(
     for s in samples:
         by_face.setdefault(s[1].face, []).append(s)
     bad: list[tuple[float, float, Tri]] = []  # (area, thickness, where)
+    round_skin: list[tuple[float, Tri]] = []  # (area, where): wide surfaces sheet cannot have
     for fi, ss in by_face.items():
         f = faces[fi]
-        med = sorted(x for x, _ in ss)[len(ss) // 2]
-        if abs(med - t_ref) <= tol:
-            continue
         perimeter = sum(e.Length() for e in f.Edges()) or 1.0
-        if 2 * f.Area() / perimeter <= 1.5 * t_ref:  # a cut edge strip
+        strip = 2 * f.Area() / perimeter <= 1.5 * t_ref  # a cut edge or hole wall, about one thickness wide
+        if not strip and not _sheet_skin(f):
+            round_skin.append((f.Area(), ss[0][1]))
+        med = sorted(x for x, _ in ss)[len(ss) // 2]
+        if abs(med - t_ref) <= tol or strip:
             continue
         bad.append((f.Area(), med, ss[0][1]))
     on = sum(1 for s in ths if abs(s - t_ref) <= tol) / len(ths)
@@ -236,6 +238,14 @@ def sheet_uniformity(
                      message=f"The part is {t_ref:.1f} mm thick across a {middle:.0f} mm width: too thick to be "
                              f"cut and bent from sheet (sheet is thin, at most {MAX_SHEET:.0f} mm).",
                      fix="Machine or print it, or redesign it as a thin plate.")], facts
+    skin_area = sum(a for a, _ in round_skin)
+    if skin_area > 0.05 * (shape.Area() or 1.0):
+        _, t = max(round_skin, key=lambda b: b[0])
+        return [dict(code="NOT_SHEET", severity="error", value_mm=round(t_ref, 2), location_mm=_r(t.c),
+                     count=len(round_skin),
+                     message=f"{skin_area / (shape.Area() or 1):.0%} of the surface is round or curved all the way "
+                             "around (like a tube or shaft). Sheet metal is flat plates joined by bends.",
+                     fix="Turn, mill or print it instead.")], facts
     if not bad:
         return [], facts
     _, th, t = max(bad, key=lambda b: b[0])
@@ -243,6 +253,17 @@ def sheet_uniformity(
                  message=f"{len(bad)} face(s) are not {t_ref:.2f} mm sheet: here the material is {th:.2f} mm. "
                          "A laser-cut-and-bent part must be one sheet of constant thickness.",
                  fix="Remove pockets, bosses and thickness changes, or machine/print it instead.")], facts
+
+
+def _sheet_skin(f: cq.Face) -> bool:
+    """A face that can be the skin of a cut-and-bent part: flat, or a partial cylinder (a bend)."""
+    t = f.geomType()
+    if t == "PLANE":
+        return True
+    if t == "CYLINDER":
+        u0, u1, _, _ = f._uvBounds()
+        return abs(u1 - u0) < math.pi * 1.9
+    return False
 
 
 def _edge_faces(shape: cq.Shape) -> TopTools_IndexedDataMapOfShapeListOfShape:
@@ -382,6 +403,52 @@ def fdm_orientation(tris: list[Tri]) -> tuple[list[dict], dict]:
     return issues, facts
 
 
+def _beyond_turned_diameter(shape: cq.Shape, d0, p0) -> dict | None:
+    """A lathe only makes material inside the largest diameter it turns. Corners of a plate or a box that stick
+    out past every coaxial round surface mean the part is not a lathe part at all."""
+    dv = (d0.X(), d0.Y(), d0.Z())
+    o = (p0.X(), p0.Y(), p0.Z())
+
+    def radial(x: float, y: float, z: float) -> float:
+        v = (x - o[0], y - o[1], z - o[2])
+        a = _dot(v, dv)
+        return math.sqrt(max(_dot(v, v) - a * a, 0.0))
+
+    r_turn = 0.0
+    for f in shape.Faces():
+        t = f.geomType()
+        if t not in ("CYLINDER", "CONE", "TORUS", "SPHERE"):
+            continue
+        ad = BRepAdaptor_Surface(f.wrapped)
+        if t == "SPHERE":
+            c = ad.Sphere().Location()
+            if radial(c.X(), c.Y(), c.Z()) < 1e-3:
+                r_turn = max(r_turn, ad.Sphere().Radius())
+            continue
+        ax = {"CYLINDER": ad.Cylinder, "CONE": ad.Cone, "TORUS": ad.Torus}[t]().Axis()
+        d, loc = ax.Direction(), ax.Location()
+        if abs(d.X() * dv[0] + d.Y() * dv[1] + d.Z() * dv[2]) < 0.999 or radial(loc.X(), loc.Y(), loc.Z()) > 1e-3:
+            continue
+        for v in f.Vertices():
+            r_turn = max(r_turn, radial(v.X, v.Y, v.Z))
+        bb = f.BoundingBox()
+        if t == "CYLINDER":
+            r_turn = max(r_turn, ad.Cylinder().Radius())
+        elif t == "TORUS":
+            r_turn = max(r_turn, ad.Torus().MajorRadius() + ad.Torus().MinorRadius())
+    worst, where = 0.0, None
+    for v in shape.Vertices():
+        r = radial(v.X, v.Y, v.Z)
+        if r > worst:
+            worst, where = r, (v.X, v.Y, v.Z)
+    if where is None or worst <= r_turn * 1.02 + 0.05:
+        return None
+    return dict(code="NOT_TURNABLE", severity="error", value_mm=round(worst - r_turn, 2), location_mm=_r(where),
+                message=f"Material reaches {worst:.1f} mm from the turning axis but the largest round surface on "
+                        f"it is {r_turn:.1f} mm: a lathe cannot make the corners or flats out there.",
+                fix="Mill, cut or print it instead (try compare_processes).")
+
+
 def turnability(shape: cq.Shape) -> list[dict]:
     """A lathe part is a body of revolution: every face is a plane across the axis or a surface coaxial with it.
     Off-axis holes and flats are allowed but need a mill-turn or a second operation."""
@@ -398,6 +465,9 @@ def turnability(shape: cq.Shape) -> list[dict]:
                      fix="Mill, print or cut it instead (try compare_processes).")]
     main = max(axes, key=lambda a: a[0])[1]
     d0, p0 = main.Direction(), main.Location()
+    beyond = _beyond_turned_diameter(shape, d0, p0)
+    if beyond:
+        return [beyond]
     off: list[tuple[float, list[float]]] = []
     for f in shape.Faces():
         t = f.geomType()

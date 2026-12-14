@@ -413,17 +413,55 @@ def _material_kind(material: str | None) -> str | None:
 
 def _price(shape: cq.Shape, process: str, quantity: int, country: str | None, material: str | None,
            report: dict | None, thickness: float | None) -> dict | None:
-    from fabrouter.pricing import estimate, material_for
+    from fabrouter.pricing import estimate
 
-    mat = material
-    if material and process in ("laser_cut_bend",) and _material_kind(material) == "plastic":
-        mat = None
-    if material and process in ("sls_mjf", "fdm") and _material_kind(material) == "metal":
-        mat = None
     try:
-        return estimate(shape, process, quantity, country, mat, report, thickness=thickness)
+        est = estimate(shape, process, quantity, country, material, report, thickness=thickness)
     except Exception:
         return None
+    if report is not None and not report.get("ok", True):
+        blocking = sorted({i["code"] for i in report["issues"] if i["severity"] == "error"})
+        est.setdefault("warnings", []).insert(
+            0, f"The part fails the {process} check ({', '.join(blocking)}); this price assumes it is fixed.")
+    return est
+
+
+SYMBOL = {"USD": "$", "EUR": "€", "INR": "₹"}
+
+
+def _money(cur: str, lo: float, hi: float) -> str:
+    sym = SYMBOL.get(cur, cur + " ")
+    return f"{sym}{lo:,.0f}-{hi:,.0f}" if lo >= 100 else f"{sym}{lo:,.2f}-{hi:,.2f}"
+
+
+def _summary(name: str, process: str | None, report: dict | None, est: dict | None) -> str:
+    """One plain sentence an agent can pass straight to the user."""
+    if not process or report is None:
+        return f"{name}: could not be built."
+    errs = [i["code"] for i in report["issues"] if i["severity"] == "error"]
+    warns = [i["code"] for i in report["issues"] if i["severity"] == "warning"]
+    out = f"{name}: " + (f"blocked for {process} ({', '.join(sorted(set(errs)))})" if errs else f"ready for {process}")
+    if est:
+        out += (f", about {_money(est['currency'], *est['unit_price'])} each, {_money(est['currency'], *est['total'])}"
+                f" for {est['quantity']} ({est['material']})")
+        if est.get("lead_time_business_days"):
+            out += f", {est['lead_time_business_days'][0]}-{est['lead_time_business_days'][1]} business days"
+    if warns:
+        out += f"; warnings: {', '.join(sorted(set(warns)))}"
+    if est and est.get("warnings"):
+        out += ". Note: " + est["warnings"][0].rstrip(".")
+    return out + "."
+
+
+# Warnings that mean "this process can make it, but not well": prefer a process without them.
+CAPABILITY = {"THIN_WALL", "HOLE_NEAR_EDGE", "UNDERCUT", "INTERNAL_VOID", "SHARP_BEND", "HOLE_NEAR_BEND",
+              "FEATURE_TOO_SMALL"}  # (off-axis features on a lathe are normal: priced as a second operation)
+
+
+def _tolerance_gap(process: str, tolerance_mm: float | None) -> float:
+    """How many times tighter than the process's typical tolerance the request is (1 = fine)."""
+    typical = checker.PROCESS_RULES[process]["min_tol"]
+    return typical / tolerance_mm if tolerance_mm and tolerance_mm > 0 else 1.0
 
 
 def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: float | None,
@@ -456,8 +494,24 @@ def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: f
         e = table[p]["estimate"]
         return sum(e["unit_price"]) / 2 if e else float("inf")
 
-    best = min(viable, key=lambda p: (cost(p), len(table[p]["warnings"]), PROCESS_PREFERENCE.index(p)), default=None)
-    return dict(recommended=best, table=table)
+    def misfit(p: str) -> list[str]:
+        m = set(table[p]["warnings"]) & CAPABILITY
+        if _tolerance_gap(p, tolerance_mm) > 2:  # far tighter than this process holds
+            m.add("TOLERANCE_TIGHT")
+        return sorted(m)
+
+    best = min(viable, key=lambda p: (bool(misfit(p)), _tolerance_gap(p, tolerance_mm) > 1, cost(p),
+                                      len(table[p]["warnings"]), PROCESS_PREFERENCE.index(p)), default=None)
+    why = None
+    if best:
+        cheaper = [p for p in viable if cost(p) < cost(best)]
+        why = f"{best}: the cheapest process the part passes"
+        if cheaper:
+            why = (f"{best}: the cheapest process the part passes without capability warnings "
+                   f"({', '.join(f'{p} is cheaper but warns {misfit(p)}' for p in cheaper)})")
+        if not material and not material_class and best in ("fdm", "sls_mjf"):
+            why += ". No material was given, so plastic printing won; give material (e.g. 'aluminium 6061') if it must be metal"
+    return dict(recommended=best, why=why, table=table)
 
 
 def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, material: str = "unspecified",
@@ -562,8 +616,10 @@ def build_part(code: str, name: str = "part", process: str = "auto", material: s
         res["estimate"] = est
     if ranking:
         res["process_ranking"] = {p: {k: v for k, v in r.items() if k != "report"} for p, r in ranking["table"].items()}
+        res["why"] = ranking["why"]
         if ranking["recommended"] is None:
             res["warning"] = "the part fails every process checked; fix the errors listed in check.issues"
+    res = {"summary": _summary(n, process, report, est), **res}
     return res
 
 
@@ -585,9 +641,10 @@ def compare_processes(step_path: str | None = None, step_base64: str | None = No
     r = _rank_processes(shape, tolerance_mm, thickness_mm, material_class, q, country, material)
     table = {p: {k: v for k, v in t.items() if k != "report"} for p, t in r["table"].items()}
     best = r["recommended"]
-    return dict(recommended=best, quantity=q, processes=table,
+    return dict(recommended=best, why=r["why"], quantity=q, processes=table,
                 details=r["table"][best]["report"] if best else None,
-                note="Recommended = lowest estimated unit price among processes the part passes. Estimates are a "
+                note="Recommended = the cheapest estimated process the part passes, preferring processes without "
+                     "capability warnings (tolerance, off-axis, thin wall, edge distance). Estimates are a "
                      "cost model (+-50%), not quotes; call estimate_cost for the breakdown.")
 
 
@@ -613,17 +670,26 @@ def estimate_cost(process: str = "auto", step_path: str | None = None, step_base
                 p: t["errors"] for p, t in r["table"].items()}, "fix": "fix the errors (see check_part)"}
         report = r["table"][process]["report"]
     elif process in checker.PROCESS_RULES:
+        from fabrouter.pricing import processes_for
+
+        allowed = processes_for(material)
+        if material and allowed is not None and process not in allowed:
+            return {"error": f"{material} is not made by {process}",
+                    "fix": f"use one of {sorted(allowed)}, a different material, or process 'auto'"}
         report = checker.check(shape, process, tolerance_mm, thickness=thickness_mm)
     else:
         return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
-    est = _price(shape, process, q, country, material, report,
-                 thickness_mm if process == "laser_cut_bend" else None)
+    th = thickness_mm if process == "laser_cut_bend" else None
+    est = _price(shape, process, q, country, material, report, th)
     if est is None:
         return {"error": "could not estimate this part"}
-    blocking = [i["code"] for i in report["issues"] if i["severity"] == "error"]
-    if blocking:
-        est["warning"] = f"the part fails the {process} check ({', '.join(blocking)}); the price assumes it is fixed"
-    return dict(process=process, **est)
+    breaks = {}
+    for n in sorted({1, 10, 50, 100, 500, q}):
+        e = _price(shape, process, n, country, material, report, th) if n != q else est
+        if e:
+            breaks[str(n)] = e["unit_price"]
+    return dict(summary=_summary("part", process, report, est), process=process, **est,
+                unit_price_by_quantity=breaks)
 
 
 @server.tool()
@@ -738,6 +804,12 @@ def plan_project(parts: list[dict], country: str, material_class: str | None = N
             row["estimate"] = est
         results.append(row)
 
+    for r in results:  # same keys on every row, so agent code never hits a missing key
+        for k in ("process", "material", "estimate", "check"):
+            r.setdefault(k, None)
+        r.setdefault("files", {})
+        r["summary"] = _summary(r["name"], r["process"], r["check"], r["estimate"]) if r["status"] != "error" \
+            else f"{r['name']}: could not be built ({str(r.get('error'))[:120]})."
     processes = sorted({r["process"] for r in results if r.get("process")})
     per_process = {p: [m["name"] for m in _makers_for(p, c)] for p in processes}
     one_stop = [m["name"] for m in MAKERS["makers"]
@@ -759,6 +831,9 @@ def plan_project(parts: list[dict], country: str, material_class: str | None = N
                    round(sum(r["estimate"]["total"][1] for r in priced), 2)],
             parts_priced=len(priced),
             parts_not_priced=[r["name"] for r in results if not r.get("estimate")],
+            warning=("The total EXCLUDES parts that could not be built or priced: "
+                     + ", ".join(r["name"] for r in results if not r.get("estimate")))
+            if any(not r.get("estimate") for r in results) else None,
             lead_time_business_days=[max(x[0] for x in leads), max(x[1] for x in leads)] if leads else None,
             note="Sum of per-part rough estimates if each part is ordered separately; one shop making the whole "
                  "order usually costs less (shared setup and shipping). Not a quote.",
