@@ -28,7 +28,24 @@ pip install fabrouter
 claude mcp add fabrouter -- fabrouter        # Claude Code
 ```
 
-For other MCP clients, run `fabrouter` (stdio) or `fabrouter --http` (streamable HTTP on :8000).
+[![Install in Cursor](https://img.shields.io/badge/Cursor-Install_MCP-black)](https://cursor.com/en/install-mcp?name=fabrouter&config=eyJjb21tYW5kIjogInV2eCIsICJhcmdzIjogWyJmYWJyb3V0ZXIiXX0=) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_MCP-0098FF)](https://insiders.vscode.dev/redirect/mcp/install?name=fabrouter&config=%7B%22command%22%3A%20%22uvx%22%2C%20%22args%22%3A%20%5B%22fabrouter%22%5D%7D)
+
+For other MCP clients, run `fabrouter` (stdio) or `fabrouter --http` (streamable HTTP on :8000). For clients that take a JSON config:
+
+```json
+{
+  "mcpServers": {
+    "fabrouter": {
+      "command": "uvx",
+      "args": [
+        "fabrouter"
+      ]
+    }
+  }
+}
+```
+
+Docs and a worked example (a six-part desk model, designed, checked, priced and packed for quotes): [fabrouter.github.io/fabrouter](https://fabrouter.github.io/fabrouter/).
 
 Then ask your agent:
 

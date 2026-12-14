@@ -69,3 +69,14 @@ def test_material_caveats_travel_with_the_estimate(tmp_path):
     assert "55-60 C" in notes and "layers" in notes
     steel = server.build_part(HUB, name="hub2", material="mild steel", process="cnc_turning", out_dir=str(tmp_path))
     assert any("Rusts" in n for n in steel["estimate"]["material_notes"])
+
+
+def test_loose_letter_islands_are_explained_for_laser():
+    # cutting a ring (an "O") leaves its middle as a separate loose piece
+    ring = cq.Workplane().circle(6).circle(3).extrude(4).translate((0, 0, -2))
+    shape = cq.Workplane().box(60, 20, 1.5).cut(ring).val()
+    assert len(shape.Solids()) == 2
+    i = codes(shape, "laser_cut_bend")
+    r = checker.check(shape, "laser_cut_bend")
+    sc = next(x for x in r["issues"] if x["code"] == "SOLID_COUNT")
+    assert "bridges" in sc["fix"] and i["SOLID_COUNT"] == "error"

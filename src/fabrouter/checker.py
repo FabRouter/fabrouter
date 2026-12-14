@@ -54,8 +54,12 @@ def check(shape: cq.Shape, process: str, tolerance=None, expects_hollow=False, t
         issues.append(issue("INVALID_SOLID", "error", "Geometry is not a valid solid.",
                             "Rebuild the failing operation; check fillets/shells for errors."))
     if len(solids) != 1:
-        issues.append(issue("SOLID_COUNT", "error", f"Expected 1 solid, found {len(solids)}.",
-                            "Union the bodies or split into separate parts."))
+        fix = "Union the bodies, or make them separate parts."
+        if process == "laser_cut_bend":
+            fix = ("Loose pieces fall out when cut: the insides of cut-out letters (O, A, B, D, P, R) and other "
+                   "islands need bridges (stencil-style tabs of at least the sheet thickness) to stay attached. "
+                   "Otherwise union the bodies or make them separate parts.")
+        issues.append(issue("SOLID_COUNT", "error", f"Expected 1 solid, found {len(solids)}.", fix))
     vol = shape.Volume()
     bb = precise_bbox(shape)
     box_vol = bb.xlen * bb.ylen * bb.zlen
