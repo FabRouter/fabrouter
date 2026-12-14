@@ -17,8 +17,8 @@ All dimensions are millimetres. Every result starts with a one-line `summary` yo
 - `list_templates()`: templates with process, material and adjustable parameters.
 - `design_part(template, parameters?, out_dir?, quantity?, country?)`: with quantity or country also returns a price `estimate`; builds a template part, exports STEP, STL and a PDF drawing (plus `flat_dxf` for sheet metal), and returns the check. Unknown parameters and process-rule violations come back as `{error, fix}`.
 - `find_makers(process, country, quantity?, material?, bbox_mm?, template?, city?)`: services offering the process that reach the ISO country code: shops in `city` first, then nationwide shippers, other cities, then services abroad. Each has `url`, `kind` (online_instant_quote, online_quote, local_shop), `city` and `notes` on how it takes orders.
-- `check_assembly(parts, min_clearance_mm=0.1, allow_press?, name?, out_dir?)`: parts in assembled position (each `name` + one source, optional `placement` {`rotate_deg`, `translate`}); reports COLLISION (located, with overlap volume), TIGHT_CLEARANCE, FLOATING_PART, every touching pair's gap, and writes the assembled STEP. List deliberate press fits in `allow_press`.
-- `request_quotes(parts, country, city?, deadline?, note?, max_makers=5, out_dir?)`: builds and checks the parts like `plan_project`, then returns a zip (STEPs, PDFs, DXFs, RFQ sheet), the makers to ask (one-stop first, city first) with their upload page and a ready-to-paste message each. `sent` is always false: the user uploads or pastes it.
+- `check_assembly(parts, min_clearance_mm=0.1, allow_press?, name?, out_dir?)`: parts in assembled position (each `name` + one source, optional `placement` {`rotate_deg`, `translate`}); reports COLLISION (located, with overlap volume), TIGHT_CLEARANCE, ZERO_CLEARANCE (info: parts touch exactly; fine for resting faces, not for a pin that must slide), FLOATING_PART, every touching pair's gap, and writes the assembled STEP. List deliberate press fits in `allow_press`.
+- `request_quotes(parts, country, city?, deadline?, note?, max_makers=5, out_dir?)`: builds and checks the parts like `plan_project`, then returns a zip (STEPs, PDFs, DXFs, RFQ sheet), the makers to ask (shops in `city` first for each process they offer, then one-stop services; `no_local_maker_for` lists processes with no shop in that city) with their upload page and a ready-to-paste message each. `sent` is always false: the user uploads or pastes it.
 
 `callouts` (all of the above that take it): `[{"hole_dia": 2.5, "thread": "M3x0.5", "depth_mm"?: 6}, {"hole_dia": 22, "fit": "H7"}, {"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]`. Model a tapped hole at its tap-drill size. They go on the drawing, are checked against the holes and the process, and are priced (tapping, reaming, inspection). Logs one anonymous demand line (no files or personal data).
 
@@ -32,6 +32,7 @@ Every issue has `code`, `severity` (error, warning, info), `message`, `fix`, and
 
 - THIN_WALL: wall below the process minimum (CNC 0.8, SLS/MJF 1.0, FDM 1.2 mm).
 - NOT_SHEET: a laser-cut-and-bent part that is not one thin sheet of constant thickness.
+- CLOSED_SECTION: a tube or closed box (cannot be cut flat and bent). SHEET_THICK (warning, over 8 mm) / SHEET_TOO_THICK (error, over 20 mm).
 - SHARP_INTERNAL_CORNER: sharp vertical inside corner an end mill cannot cut (CNC milling, tool along Z).
 - SMALL_INTERNAL_RADIUS: internal radius under 1 mm (needs a tiny, slow tool).
 - DEEP_HOLE: drilled hole deeper than 6x (blind) or 10x (through) its diameter.
@@ -52,6 +53,8 @@ Every issue has `code`, `severity` (error, warning, info), `message`, `fix`, and
 - `motor_plate` (laser_cut_bend): frame 17 or 23 (NEMA), width 60, height 60, thickness 3, mount_hole_dia 4.5, mount_hole_inset 6, corner_radius 3
 - `standoff` (cnc_turning): outer_dia 8, inner_dia 3.4, length 12, chamfer 0.4
 - `pcb_enclosure` (fdm): pcb_length 70, pcb_width 50, pcb_thickness 1.6, clearance 1.5, hole_inset 3.5, standoff_height 5, component_height 15, wall 2, floor 2, pilot_dia 2.5, boss_dia 6, cutout_width 12, cutout_height 7, cutout_offset 0
+- `shelf_bracket` (cnc_milling): wall_leg 120, shelf_leg 120, width 30, thickness 5, gusset_thickness 5, gusset_size 80, hole_dia 5.5, inner_radius 3
+- `d_shaft_knob` (fdm): knob_dia 30, height 18, shaft_dia 6, flat 4.5 (flat to far side), bore_depth 12, clearance 0.2, ribs 18, rib_depth 0.8, top_fillet 2
 
 ## Typical flow
 
