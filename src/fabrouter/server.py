@@ -60,7 +60,7 @@ TEMPLATES = {
 MAKERS = json.loads((ROOT / "makers.json").read_text())
 MAX_STEP_BYTES = 3 * 1024 * 1024
 _FILE_ID = re.compile(r"^[0-9a-f]{32}$")
-_FILE_NAME = re.compile(r"^[a-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf)$")
+_FILE_NAME = re.compile(r"^[a-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|\.py)$")
 
 # Set by main() when serving over HTTP.
 HOSTED: dict[str, Any] = {"on": False, "files_dir": None, "public_url": None}
@@ -69,8 +69,10 @@ server = MCPServer(
     name="fabrouter",
     version=__version__,
     instructions=(
-        "Design manufacturable parts from templates, check them, and find services that can make "
-        "and ship them to the buyer. Checks are advisory; the user owns the design."
+        "Turn designs into parts a shop can make. For one-off custom parts, write CadQuery/build123d code "
+        "and call build_part (or check_part on a STEP). For anything with several parts, call plan_project "
+        "once with all of them. Fix every issue with severity 'error' (each has location_mm and a fix) "
+        "and re-run before sending files to a maker. Checks are advisory; the user owns the design."
     ),
 )
 
@@ -209,33 +211,17 @@ def check_part(
     thickness_mm: float | None = None,
     expects_hollow: bool = False,
 ) -> dict:
-    """Advisory manufacturability check of a STEP file for a process
+    """Advisory manufacturability check of any STEP file for one process
     (cnc_milling, cnc_turning, laser_cut_bend, sls_mjf, fdm). Never edits the design.
-    Pass step_path locally, or step_base64 (max 3 MB) to the hosted server."""
+    Issues carry code, severity, message, fix and location_mm (model coordinates) so you can find and fix them:
+    thin walls, sheet parts of uneven thickness, sharp internal corners, tiny internal radii, deep holes,
+    non-lathe geometry, FDM overhangs (with the best print orientation), holes too small, wrong units, a failed
+    shell (solid block), oversize parts and tight tolerances. Pass step_path locally, or step_base64 (max 3 MB)."""
     if process not in checker.PROCESS_RULES:
         return {"error": f"process must be one of {sorted(checker.PROCESS_RULES)}"}
-    if step_base64:
-        try:
-            data = base64.b64decode(step_base64, validate=True)
-        except (binascii.Error, ValueError):
-            return {"error": "step_base64 is not valid base64"}
-        if len(data) > MAX_STEP_BYTES:
-            return {"error": "STEP file too large (max 3 MB)"}
-        with tempfile.TemporaryDirectory() as td:
-            p = pathlib.Path(td) / "upload.step"
-            p.write_bytes(data)
-            try:
-                shape = cq.importers.importStep(str(p)).val()
-            except Exception:
-                return {"error": "could not read the STEP data"}
-    elif step_path and not HOSTED["on"]:
-        shape = cq.importers.importStep(step_path).val()
-    else:
-        return {
-            "error": "send step_base64"
-            if HOSTED["on"]
-            else "pass step_path or step_base64"
-        }
+    shape, err = _load_step(step_path, step_base64)
+    if err:
+        return err
     return checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm)
 
 
@@ -251,12 +237,7 @@ def find_makers(
     """Find services that make this process and ship to the buyer's country (ISO code, e.g. US, IN).
     Records one anonymous demand line (no files or personal data)."""
     c = country.strip().upper()[:2]
-    hits = [
-        m
-        for m in MAKERS["makers"]
-        if process in m["processes"] and ("*" in m["ships_to"] or c in m["ships_to"])
-    ]
-    hits.sort(key=lambda m: (0 if c in m["ships_to"] else 1, m["kind"] != "local_shop"))
+    hits = _makers_for(process, c)
     _demand_log(
         dict(
             process=process,
@@ -274,6 +255,285 @@ def find_makers(
         last_checked=MAKERS["last_checked"],
         note=MAKERS["note"]
         + " Upload the STEP file on the maker's site to get a quote.",
+    )
+
+
+PROCESS_PREFERENCE = ["laser_cut_bend", "fdm", "sls_mjf", "cnc_turning", "cnc_milling"]  # typical cost, 1-50 pcs
+MATERIAL_PROCESSES = {
+    "metal": {"cnc_milling", "cnc_turning", "laser_cut_bend"},
+    "plastic": {"cnc_milling", "cnc_turning", "fdm", "sls_mjf"},
+}
+MAX_PROJECT_PARTS = 50
+
+
+def _load_step(step_path: str | None, step_base64: str | None) -> tuple[cq.Shape | None, dict | None]:
+    if step_base64:
+        try:
+            data = base64.b64decode(step_base64, validate=True)
+        except (binascii.Error, ValueError):
+            return None, {"error": "step_base64 is not valid base64"}
+        if len(data) > MAX_STEP_BYTES:
+            return None, {"error": "STEP file too large (max 3 MB)"}
+        with tempfile.TemporaryDirectory() as td:
+            p = pathlib.Path(td) / "upload.step"
+            p.write_bytes(data)
+            try:
+                return cq.importers.importStep(str(p)).val(), None
+            except Exception:
+                return None, {"error": "could not read the STEP data"}
+    if step_path and not HOSTED["on"]:
+        try:
+            return cq.importers.importStep(step_path).val(), None
+        except Exception:
+            return None, {"error": f"could not read STEP file {step_path}"}
+    return None, {"error": "send step_base64" if HOSTED["on"] else "pass step_path or step_base64"}
+
+
+def _safe_name(name: str | None) -> str:
+    return re.sub(r"[^a-z0-9_]+", "_", (name or "part").lower()).strip("_")[:40] or "part"
+
+
+def _out_dir(out_dir: str | None) -> tuple[pathlib.Path, str | None]:
+    if HOSTED["on"]:
+        _cleanup_expired(HOSTED["files_dir"])
+        file_id = uuid.uuid4().hex
+        out = HOSTED["files_dir"] / file_id
+    else:
+        file_id = None
+        out = pathlib.Path(out_dir) if out_dir else pathlib.Path(tempfile.mkdtemp(prefix="part_"))
+    out.mkdir(parents=True, exist_ok=True)
+    return out, file_id
+
+
+def _publish(files: dict[str, str], file_id: str | None) -> dict[str, str]:
+    if not HOSTED["on"]:
+        return files
+    base = HOSTED["public_url"].rstrip("/")
+    return {k: f"{base}/files/{file_id}/{pathlib.Path(v).name}" for k, v in files.items()}
+
+
+def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: float | None,
+                    material_class: str | None) -> dict:
+    allowed = MATERIAL_PROCESSES.get(material_class or "", set(checker.PROCESS_RULES))
+    table = {}
+    for proc in PROCESS_PREFERENCE:
+        if proc not in allowed:
+            continue
+        r = checker.check(shape, proc, tolerance_mm, thickness=thickness_mm if proc == "laser_cut_bend" else None)
+        table[proc] = dict(
+            ok=r["ok"],
+            errors=[i["code"] for i in r["issues"] if i["severity"] == "error"],
+            warnings=[i["code"] for i in r["issues"] if i["severity"] == "warning"],
+            report=r,
+        )
+    viable = [p for p in table if table[p]["ok"]]
+    best = min(viable, key=lambda p: (len(table[p]["warnings"]), PROCESS_PREFERENCE.index(p)), default=None)
+    return dict(recommended=best, table=table)
+
+
+def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, material: str = "unspecified",
+            quantity: int = 1, tolerance_mm: float | None = None, thickness_mm: float | None = None,
+            expects_hollow: bool = False, finish: str = "-", report: dict | None = None) -> tuple[dict, dict]:
+    """Export STEP/STL and a PDF drawing for any shape and run the check. Returns (files, check report)."""
+    files: dict[str, str] = {}
+    for ext in ("step", "stl"):
+        p = out / f"{name}.{ext}"
+        if not p.exists():
+            exporters.export(shape, str(p))
+        files[ext] = str(p)
+    if report is None:
+        report = checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm)
+    pdf = out / f"{name}.pdf"
+    make_pdf(shape, str(pdf), DrawingInfo(name, material, finish, quantity, tolerance_mm, process))
+    files["drawing_pdf"] = str(pdf)
+    return files, report
+
+
+def _makers_for(process: str, country: str) -> list[dict]:
+    hits = [m for m in MAKERS["makers"]
+            if process in m["processes"] and ("*" in m["ships_to"] or country in m["ships_to"])]
+    hits.sort(key=lambda m: (0 if country in m["ships_to"] else 1, m["kind"] != "local_shop"))
+    return hits
+
+
+@server.tool()
+def build_part(code: str, name: str = "part", process: str = "auto", material: str = "unspecified",
+               material_class: str | None = None, quantity: int = 1, tolerance_mm: float | None = None,
+               thickness_mm: float | None = None, expects_hollow: bool = False, out_dir: str | None = None) -> dict:
+    """Build a custom part from your own CadQuery or build123d Python code. The script must assign the finished
+    part to a variable named `result`. Runs in a separate process (120 s limit), then exports STEP, STL and a
+    PDF drawing and runs the full manufacturability check with located issues. process="auto" picks the
+    cheapest process the part passes (limit with material_class "metal" or "plastic").
+    Local server only: the hosted server does not run code (build locally, then send step_base64)."""
+    if HOSTED["on"]:
+        return {"error": "the hosted server does not run code",
+                "fix": "run the script yourself, export STEP and call check_part or plan_project with step_base64"}
+    if process != "auto" and process not in checker.PROCESS_RULES:
+        return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
+    from fabrouter.codebuild import build_step
+
+    n = _safe_name(name)
+    out, file_id = _out_dir(out_dir)
+    err = build_step(code, out / f"{n}.step")
+    if err:
+        return err
+    (out / f"{n}.py").write_text(code)
+    shape = cq.importers.importStep(str(out / f"{n}.step")).val()
+    ranking, report = None, None
+    if process == "auto":
+        ranking = _rank_processes(shape, tolerance_mm, thickness_mm, material_class)
+        process = ranking["recommended"] or next(iter(ranking["table"]), "cnc_milling")
+        report = ranking["table"][process]["report"] if process in ranking["table"] else None
+    files, report = _finish(shape, n, process, out, material=material, quantity=quantity,
+                            tolerance_mm=tolerance_mm, thickness_mm=thickness_mm,
+                            expects_hollow=expects_hollow, report=report)
+    files["source_py"] = str(out / f"{n}.py")
+    res = dict(name=n, process=process, files=_publish(files, file_id), check=report)
+    if ranking:
+        res["process_ranking"] = {p: {k: v for k, v in r.items() if k != "report"} for p, r in ranking["table"].items()}
+        if ranking["recommended"] is None:
+            res["warning"] = "the part fails every process checked; fix the errors listed in check.issues"
+    return res
+
+
+@server.tool()
+def compare_processes(step_path: str | None = None, step_base64: str | None = None,
+                      material_class: str | None = None, tolerance_mm: float | None = None,
+                      thickness_mm: float | None = None) -> dict:
+    """Check one STEP part against every process and recommend the cheapest one it passes (rule of thumb
+    for 1-50 pieces; real quotes decide). material_class "metal" or "plastic" limits the choice.
+    Returns each process's errors and warnings so you can see what would have to change for the others."""
+    shape, err = _load_step(step_path, step_base64)
+    if err:
+        return err
+    r = _rank_processes(shape, tolerance_mm, thickness_mm, material_class)
+    table = {p: {k: v for k, v in t.items() if k != "report"} for p, t in r["table"].items()}
+    best = r["recommended"]
+    return dict(recommended=best, processes=table,
+                details=r["table"][best]["report"] if best else None,
+                note="Order of preference when several pass: laser cut and bend, FDM, SLS/MJF, CNC turning, "
+                     "CNC milling (typical cost for small quantities). Fewer warnings wins first.")
+
+
+@server.tool()
+def make_drawing(step_path: str | None = None, step_base64: str | None = None, name: str = "part",
+                 material: str = "unspecified", process: str = "-", quantity: int = 1,
+                 tolerance_mm: float | None = None, finish: str = "-", out_dir: str | None = None) -> dict:
+    """Make a dimensioned A3 PDF shop drawing for any STEP part: third-angle views, isometric, overall
+    dimensions, hole table (THRU/blind depth), notes and title block."""
+    shape, err = _load_step(step_path, step_base64)
+    if err:
+        return err
+    n = _safe_name(name)
+    out, file_id = _out_dir(out_dir)
+    pdf = out / f"{n}.pdf"
+    s = make_pdf(shape, str(pdf), DrawingInfo(n, material, finish, quantity, tolerance_mm, process))
+    return dict(files=_publish({"drawing_pdf": str(pdf)}, file_id), sheets=s["sheets"], holes=s["holes"],
+                scale=s["scale"], overall_mm=s["overall_mm"])
+
+
+@server.tool()
+def plan_project(parts: list[dict], country: str, material_class: str | None = None,
+                 out_dir: str | None = None) -> dict:
+    """Plan a multi-part build in one call. Each part is a dict with a name, quantity and ONE source:
+    template (+ parameters), step_path, step_base64, or code (CadQuery/build123d setting `result`, local only).
+    Optional per part: process (default: auto), material, material_class, tolerance_mm, thickness_mm.
+    For every part: builds it, picks or checks the process, exports STEP/STL/PDF, and lists located issues.
+    For the whole order: which parts block it, and makers that ship to `country` and can make every part
+    (one_stop_makers) or each process. Records one anonymous demand line per part."""
+    if not parts:
+        return {"error": "parts is empty"}
+    if len(parts) > MAX_PROJECT_PARTS:
+        return {"error": f"at most {MAX_PROJECT_PARTS} parts per call"}
+    c = country.strip().upper()[:2]
+    out, file_id = _out_dir(out_dir)
+    from fabrouter.codebuild import build_step
+
+    results, used = [], set()
+    for i, spec in enumerate(parts):
+        n = _safe_name(spec.get("name") or f"part_{i + 1}")
+        while n in used:
+            n = f"{n}_{i + 1}"
+        used.add(n)
+        qty = int(spec.get("quantity", 1))
+        proc = spec.get("process") or "auto"
+        tol, th = spec.get("tolerance_mm"), spec.get("thickness_mm")
+        mclass = spec.get("material_class", material_class)
+        material = spec.get("material", "unspecified")
+        hollow = bool(spec.get("expects_hollow", False))
+        row: dict[str, Any] = dict(name=n, quantity=qty)
+        try:
+            if spec.get("template"):
+                mod = TEMPLATES.get(spec["template"])
+                if not mod:
+                    raise ValueError(f"unknown template {spec['template']!r}; choose one of {sorted(TEMPLATES)}")
+                params = spec.get("parameters") or {}
+                unknown = set(params) - set(mod.DEFAULTS)
+                if unknown:
+                    raise ValueError(f"unknown parameters {sorted(unknown)} for {spec['template']}")
+                shape = mod.make(**params).val()
+                M = mod.META
+                proc = spec.get("process") or M["process"]
+                material = spec.get("material", M["material"])
+                tol = tol if tol is not None else M.get("tolerance_mm")
+                th = th if th is not None else {**mod.DEFAULTS, **params}.get("thickness")
+                hollow = hollow or bool(M.get("hollow"))
+                row["template"] = spec["template"]
+            elif spec.get("code"):
+                if HOSTED["on"]:
+                    raise ValueError("the hosted server does not run code; send step_base64")
+                err = build_step(spec["code"], out / f"{n}.step")
+                if err:
+                    raise ValueError(f"{err['error']}: {err.get('detail', '')[-400:]}")
+                (out / f"{n}.py").write_text(spec["code"])
+                shape = cq.importers.importStep(str(out / f"{n}.step")).val()
+            else:
+                shape, err = _load_step(spec.get("step_path"), spec.get("step_base64"))
+                if err:
+                    raise ValueError(err["error"])
+        except (ValueError, TypeError) as e:
+            row.update(status="error", error=str(e))
+            results.append(row)
+            continue
+        report = None
+        if proc == "auto":
+            rk = _rank_processes(shape, tol, th, mclass)
+            proc = rk["recommended"] or next(iter(rk["table"]), "cnc_milling")
+            report = rk["table"][proc]["report"]
+            row["process_ranking"] = {p: dict(ok=t["ok"], errors=t["errors"]) for p, t in rk["table"].items()}
+        elif proc not in checker.PROCESS_RULES:
+            row.update(status="error", error=f"unknown process {proc!r}")
+            results.append(row)
+            continue
+        files, report = _finish(shape, n, proc, out, material=material, quantity=qty, tolerance_mm=tol,
+                                thickness_mm=th, expects_hollow=hollow, report=report)
+        bb = report["facts"].get("bbox_mm")
+        _demand_log(dict(process=proc, country=c, quantity=qty, material=material, bbox_mm=bb,
+                         template=spec.get("template")))
+        row.update(status="ok" if report["ok"] else "blocked", process=proc, material=material,
+                   files=_publish(files, file_id), check=report)
+        results.append(row)
+
+    processes = sorted({r["process"] for r in results if r.get("process")})
+    per_process = {p: [m["name"] for m in _makers_for(p, c)] for p in processes}
+    one_stop = [m["name"] for m in MAKERS["makers"]
+                if processes and all(p in m["processes"] for p in processes)
+                and ("*" in m["ships_to"] or c in m["ships_to"])]
+    blocking = [dict(part=r["name"], code=i["code"], message=i["message"], fix=i["fix"],
+                     location_mm=i.get("location_mm"))
+                for r in results if r.get("check") for i in r["check"]["issues"] if i["severity"] == "error"]
+    blocking += [dict(part=r["name"], code="BUILD_FAILED", message=r["error"], fix="fix the part definition")
+                 for r in results if r.get("status") == "error"]
+    return dict(
+        ready=not blocking,
+        country=c,
+        parts=results,
+        blocking=blocking,
+        makers_by_process=per_process,
+        one_stop_makers=one_stop,
+        summary=f"{sum(r.get('status') == 'ok' for r in results)}/{len(results)} parts ready; "
+                f"{len(blocking)} blocking issue(s); {len(one_stop)} maker(s) can make everything and ship to {c}.",
+        note=MAKERS["note"] + " Upload each STEP (and PDF) on the maker's site to get quotes.",
     )
 
 

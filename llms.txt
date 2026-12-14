@@ -8,10 +8,29 @@ All dimensions are millimetres. Checks are advisory: FabRouter never edits geome
 
 ## Tools
 
+- `build_part(code, name?, process="auto", material?, material_class?, quantity?, tolerance_mm?, thickness_mm?, expects_hollow?, out_dir?)`: runs your CadQuery or build123d script (it must set `result`) in a separate process (120 s limit), exports STEP, STL, PDF drawing and the script, picks the cheapest passing process when `auto` (limit with `material_class` "metal" or "plastic") and returns the full check. Script errors come back with the traceback. Local server only.
+- `plan_project(parts, country, material_class?, out_dir?)`: every part of a build in one call. Each part: `name`, `quantity` and one of `template` (+ `parameters`), `step_path`, `step_base64` or `code`; optional `process` (default auto), `material`, `material_class`, `tolerance_mm`, `thickness_mm`. Returns per-part process, files and issues, `blocking` (every error with part, location and fix), `ready`, `makers_by_process` and `one_stop_makers` (can make every part and ship to `country`).
+- `check_part(process, step_path? | step_base64?, tolerance_mm?, thickness_mm?, expects_hollow?)`: full check of any STEP file. Processes: `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf`, `fdm`.
+- `compare_processes(step_path? | step_base64?, material_class?, tolerance_mm?, thickness_mm?)`: checks every process and recommends one; shows what fails for the others.
+- `make_drawing(step_path? | step_base64?, name?, material?, process?, quantity?, tolerance_mm?, finish?, out_dir?)`: dimensioned PDF drawing for any STEP.
 - `list_templates()`: templates with process, material and adjustable parameters.
-- `design_part(template, parameters?, out_dir?)`: builds the part, exports STEP, STL and a PDF drawing (plus `flat_dxf` for sheet metal), and returns the manufacturability check. Unknown parameters and process-rule violations come back as `{error, fix}`. When hosted, files are download URLs that expire after 24 hours.
-- `check_part(process, step_path? | step_base64?, tolerance_mm?, thickness_mm?, expects_hollow?)`: advisory check of any STEP file. Processes: `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf`, `fdm`. Issues carry `code`, `severity`, `message` and `fix`. Codes: INVALID_SOLID, SOLID_COUNT, ZERO_VOLUME, SOLID_BLOCK, TOO_BIG, UNITS, HOLE_TOO_SMALL, TOLERANCE_TIGHT.
+- `design_part(template, parameters?, out_dir?)`: builds a template part, exports STEP, STL and a PDF drawing (plus `flat_dxf` for sheet metal), and returns the check. Unknown parameters and process-rule violations come back as `{error, fix}`.
 - `find_makers(process, country, quantity?, material?, bbox_mm?, template?)`: services offering the process that ship to the ISO country code, local shops first. Logs one anonymous demand line (no files or personal data).
+
+When hosted, `build_part` and `code` parts are refused (no code execution), paths are ignored (send `step_base64`, max 3 MB) and files come back as download URLs that expire after 24 hours.
+
+## Issues
+
+Every issue has `code`, `severity` (error, warning, info), `message`, `fix`, and where it applies `location_mm` [x, y, z] in model coordinates plus `value_mm` or `count`. Errors mean a shop is likely to reject the part or it will fail; fix them and re-run.
+
+- THIN_WALL: wall below the process minimum (CNC 0.8, SLS/MJF 1.0, FDM 1.2 mm).
+- NOT_SHEET: a laser-cut-and-bent part that is not one thin sheet of constant thickness.
+- SHARP_INTERNAL_CORNER: sharp vertical inside corner an end mill cannot cut (CNC milling, tool along Z).
+- SMALL_INTERNAL_RADIUS: internal radius under 1 mm (needs a tiny, slow tool).
+- DEEP_HOLE: drilled hole deeper than 6x (blind) or 10x (through) its diameter.
+- NOT_TURNABLE / OFF_AXIS_FEATURES: not a body of revolution, or features a lathe alone cannot cut.
+- SUPPORT_NEEDED (info): FDM overhang area, with the best face to print down (`facts.best_print_face_down`).
+- INVALID_SOLID, SOLID_COUNT, ZERO_VOLUME, SOLID_BLOCK (a failed shell), TOO_BIG, UNITS, HOLE_TOO_SMALL, TOLERANCE_TIGHT.
 
 ## Templates (defaults)
 
@@ -24,10 +43,10 @@ All dimensions are millimetres. Checks are advisory: FabRouter never edits geome
 
 ## Typical flow
 
-1. `list_templates` and pick the closest template.
-2. `design_part` with overrides; fix any `{error, fix}` and retry.
-3. Read `check.issues`; tell the user about warnings rather than silently changing the design.
-4. `find_makers` with the buyer's country; give the user the STEP and PDF to upload on the maker's site for a quote.
+1. Custom part: write CadQuery/build123d code and call `build_part`. Standard part: `design_part` from a template.
+2. Several parts: call `plan_project` once with all of them.
+3. Fix every `error` at its `location_mm` and re-run until `ready` is true. Tell the user about warnings rather than silently changing the design.
+4. Give the user the STEP and PDF files and the makers that ship to them, to upload for quotes.
 
 ## Docs
 

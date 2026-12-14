@@ -19,7 +19,7 @@ def issue(code, severity, message, fix):
     return dict(code=code, severity=severity, message=message, fix=fix)
 
 
-def check(shape: cq.Shape, process: str, tolerance=None, expects_hollow=False, thickness=None):
+def check(shape: cq.Shape, process: str, tolerance=None, expects_hollow=False, thickness=None, deep=True):
     rules = PROCESS_RULES[process]
     issues, facts = [], {}
     solids = shape.Solids()
@@ -63,8 +63,42 @@ def check(shape: cq.Shape, process: str, tolerance=None, expects_hollow=False, t
         issues.append(issue("TOLERANCE_TIGHT", "warning",
                             f"Tolerance ±{tolerance} mm is tighter than typical ±{rules['min_tol']} mm for {process}.",
                             "Loosen it, or flag the critical features on the drawing (adds cost)."))
+    if deep and len(solids) == 1 and facts["valid"] and vol > 0:
+        try:
+            issues += _geometry(shape, process, thickness, facts)
+        except Exception as e:  # analysis must never break the basic check
+            facts["analysis_error"] = f"{type(e).__name__}: {e}"
     ok = not any(i["severity"] == "error" for i in issues)
     return dict(ok=ok, process=process, issues=issues, facts=facts, note="Advisory only; design responsibility stays with the customer.")
+
+
+def _geometry(shape: cq.Shape, process: str, thickness: float | None, facts: dict) -> list[dict]:
+    """Located geometric checks (see dfm.py): walls, sheet thickness, CNC corners, deep holes, FDM support."""
+    from fabrouter import dfm
+    from fabrouter.drawing import find_holes
+
+    out: list[dict] = []
+    tris = dfm.triangles(shape)
+    samples = dfm.wall_samples(shape, tris)
+    if samples:
+        facts["min_wall_mm"] = round(min(s for s, _ in samples), 2)
+    if process == "laser_cut_bend":
+        found, extra = dfm.sheet_uniformity(shape, samples, thickness)
+        out += found
+        facts.update(extra)
+    else:
+        out += dfm.thin_walls(samples, process)
+    if process == "cnc_milling":
+        out += dfm.cnc_corners(shape)
+    if process == "cnc_turning":
+        out += dfm.turnability(shape)
+    if process in ("cnc_milling", "cnc_turning"):
+        out += dfm.deep_holes(find_holes(shape), process)
+    if process == "fdm":
+        found, extra = dfm.fdm_orientation(tris)
+        out += found
+        facts.update(extra)
+    return out
 
 
 def main(argv=None):

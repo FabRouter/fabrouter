@@ -5,14 +5,17 @@
 
 FabRouter gives AI agents (Claude Code, Cursor, Codex, ChatGPT and others) what they need to turn a prompt into a real part:
 
+- **Build from your agent's own code**: CadQuery or build123d scripts become STEP, STL and a PDF drawing in one call.
+- **A real manufacturability check for any part**: thin walls, sheet parts of uneven thickness, sharp internal corners a mill can't cut, tiny radii, deep holes, non-lathe geometry, FDM overhangs and the best print orientation. Every issue says where it is (x, y, z) and how to fix it.
+- **Process choice**: checks a part against every process and recommends the cheapest one it passes.
+- **Whole projects in one call**: give it every part of a build (templates, STEP files or code); it checks each, makes the drawings, says what blocks the order, and lists makers that can make all of it and ship to you.
 - **Part templates** that encode manufacturing rules, so agents design parts a shop can actually make.
 - **Dimensioned PDF shop drawings**: third-angle views, overall dimensions, a hole table with depths, notes and a title block.
-- **A manufacturability checker** that catches the silent failures, such as a "hollow" enclosure that exported as a solid block, wrong units, or holes too small for the process.
 - **A makers directory** of services that make that process and ship to your country.
 
 It's open source (Apache-2.0) and free, and it runs locally as an MCP server.
 
-> Status: early alpha. Six templates, five processes, seven makers. Contributions welcome.
+> Status: alpha. Works on any part your agent designs, plus six ready-made templates. Contributions welcome.
 
 ## Quick start
 
@@ -25,15 +28,19 @@ For other MCP clients, run `fabrouter` (stdio) or `fabrouter --http` (streamable
 
 Then ask your agent:
 
-> "Design a 2 mm steel mounting plate, 120 mm long with a 20 mm flange, check it, and tell me who can make 10 in India."
+> "Design a mount for a NEMA 23 motor, a 10 mm drive shaft and a PETG cover for my 70×50 mm PCB. Check everything, fix any problems, and tell me who can make 5 sets in India."
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
+| `build_part` | Runs your CadQuery/build123d code (it sets `result`), exports STEP, STL and a PDF drawing, picks the process (`auto`) and runs the full check. Local server only |
+| `plan_project` | Every part of a build in one call (templates, STEP or code): per-part process, files and located issues; what blocks the order; makers that can make everything and ship to your country |
+| `check_part` | Full located check of any STEP file for `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf` or `fdm` |
+| `compare_processes` | Checks a STEP against every process and recommends the cheapest it passes (`material_class` metal/plastic) |
+| `make_drawing` | Dimensioned PDF shop drawing for any STEP |
 | `list_templates` | Templates with their process, material and adjustable parameters |
 | `design_part` | Builds a part from a template, exports STEP, STL, a PDF drawing (plus a flat DXF for sheet metal), and runs the checker |
-| `check_part` | Advisory check of any STEP file for `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf` or `fdm` |
 | `find_makers` | Services offering that process that ship to your country, with links to upload and quote |
 
 Checks are advice. FabRouter never changes your geometry, and the design stays your responsibility.
