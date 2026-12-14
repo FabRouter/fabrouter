@@ -38,11 +38,13 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from fabrouter import __version__, checker
 from fabrouter.drawing import DrawingInfo, make_pdf
 from fabrouter.parts import (
+    d_shaft_knob,
     enclosure,
     l_bracket,
     motor_plate,
     pcb_enclosure,
     sheet_flange_plate,
+    shelf_bracket,
     standoff,
 )
 
@@ -56,6 +58,8 @@ TEMPLATES = {
         motor_plate,
         standoff,
         pcb_enclosure,
+        shelf_bracket,
+        d_shaft_knob,
     )
 }
 MAKERS = json.loads((ROOT / "makers.json").read_text())
@@ -125,6 +129,11 @@ def design_part(
     if template not in TEMPLATES:
         return {"error": f"unknown template; choose one of {sorted(TEMPLATES)}"}
     mod = TEMPLATES[template]
+    qty = mod.META["qty"]
+    if quantity is not None:
+        qty, qerr = _quantity(quantity)
+        if qerr:
+            return qerr
     params, err = _check_params(mod, parameters)
     if err:
         return {"error": err, "fix": f"valid parameters and defaults: {mod.DEFAULTS}"}
@@ -180,7 +189,7 @@ def design_part(
             template,
             M["material"],
             M["finish"],
-            M["qty"],
+            qty,
             M.get("tolerance_mm"),
             M["process"],
             key_dims=merged,
@@ -197,15 +206,15 @@ def design_part(
         }
         ttl = os.environ.get("FABROUTER_FILE_TTL_HOURS", "24")
         extra["files_expire_hours"] = float(ttl)
-    res = dict(files=files, meta=M, parameters=merged, check=report, **extra)
+    res = dict(process=M["process"], material=M["material"], quantity=qty, files=files,
+               meta={**M, "qty": qty}, parameters=merged, check=report, **extra)
+    est = None
     if quantity is not None or country is not None:
-        q, qerr = _quantity(1 if quantity is None else quantity)
-        if qerr:
-            return qerr
-        est = _price(part.val(), M["process"], q, country, M["material"], report, merged.get("thickness"))
+        est = _price(part.val(), M["process"], qty, country, M["material"], report, merged.get("thickness"))
         if est:
             res["estimate"] = est
-    return res
+    return {"summary": _summary(template, M["process"], report, est)
+            + f" Template default material: {M['material']}; to use another, build it with build_part.", **res}
 
 
 @server.tool()
@@ -251,6 +260,8 @@ def find_makers(
     are a local shop there. Give city (e.g. "Mumbai") to list shops in that city first. Each maker has url, kind
     (online_instant_quote, online_quote, local_shop), city and notes on how to order. Records one anonymous demand
     line (no files or personal data)."""
+    if city is not None and (not isinstance(city, str) or len(city) > 40):
+        return {"error": "city must be text of at most 40 characters"}
     c = country.strip().upper()[:2]
     hits = _makers_for(process, c, city)
     _demand_log(
@@ -263,7 +274,12 @@ def find_makers(
             template=template,
         )
     )
+    in_city = [m for m in hits if city and city.strip().lower() in (m.get("city") or "").lower()]
+    summary = (f"{len(hits)} maker(s) offer {process} and reach {c}"
+               + (f"; {len(in_city)} in {city.strip()}" if city else "")
+               + (f": {', '.join(m['name'] for m in hits[:3])}" if hits else "") + ".")
     return dict(
+        summary=summary,
         country=c,
         process=process,
         makers=hits,
@@ -448,6 +464,19 @@ def _money(cur: str, lo: float, hi: float) -> str:
     return f"{sym}{lo:,.0f}-{hi:,.0f}" if lo >= 100 else f"{sym}{lo:,.2f}-{hi:,.2f}"
 
 
+def _material_conflict(material: str | None, process: str) -> dict | None:
+    """{error, fix} when the named material is not made by the chosen process (e.g. ABS on SLS)."""
+    from fabrouter.pricing import processes_for
+
+    if not material or material == "unspecified" or process == "auto":
+        return None
+    allowed = processes_for(material)
+    if allowed is not None and process not in allowed:
+        return {"error": f"{material} is not made by {process}",
+                "fix": f"use one of {sorted(allowed)}, a different material, or process 'auto'"}
+    return None
+
+
 def _summary(name: str, process: str | None, report: dict | None, est: dict | None) -> str:
     """One plain sentence an agent can pass straight to the user."""
     if not process or report is None:
@@ -469,7 +498,8 @@ def _summary(name: str, process: str | None, report: dict | None, est: dict | No
 
 # Warnings that mean "this process can make it, but not well": prefer a process without them.
 CAPABILITY = {"THIN_WALL", "HOLE_NEAR_EDGE", "UNDERCUT", "INTERNAL_VOID", "SHARP_BEND", "HOLE_NEAR_BEND",
-              "FEATURE_TOO_SMALL", "FIT_NOT_HELD", "THREAD_IN_PRINT", "FEATURE_TOLERANCE_TIGHT"}  # (off-axis features on a lathe are normal: priced as a second operation)
+              "FEATURE_TOO_SMALL", "FIT_NOT_HELD", "THREAD_IN_PRINT", "FEATURE_TOLERANCE_TIGHT",
+              "SHEET_THICK"}  # (off-axis features on a lathe are normal: priced as a second operation)
 
 
 def _tolerance_gap(process: str, tolerance_mm: float | None) -> float:
@@ -615,6 +645,9 @@ def build_part(code: str, name: str = "part", process: str = "auto", material: s
                 "fix": "run the script yourself, export STEP and call check_part or plan_project with step_base64"}
     if process != "auto" and process not in checker.PROCESS_RULES:
         return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
+    conflict = _material_conflict(material, process)
+    if conflict:
+        return conflict
     quantity, qerr = _quantity(quantity)
     if qerr:
         return qerr
@@ -767,6 +800,8 @@ def plan_project(parts: list[dict], country: str, material_class: str | None = N
         return {"error": "parts must be a non-empty list of part objects"}
     if not isinstance(country, str) or not re.fullmatch(r"\s*[A-Za-z]{2}\s*", country):
         return {"error": "country must be a 2-letter ISO code such as IN or US"}
+    if city is not None and (not isinstance(city, str) or len(city) > 40):
+        return {"error": "city must be text of at most 40 characters"}
     if len(parts) > MAX_PROJECT_PARTS:
         return {"error": f"at most {MAX_PROJECT_PARTS} parts per call"}
     c = country.strip().upper()[:2]
@@ -822,6 +857,9 @@ def plan_project(parts: list[dict], country: str, material_class: str | None = N
                 shape, err = _load_step(spec.get("step_path"), spec.get("step_base64"))
                 if err:
                     raise ValueError(err["error"])
+            conflict = _material_conflict(spec["material"], proc)
+            if conflict:
+                raise ValueError(f"{conflict['error']}: {conflict['fix']}")
         except (ValueError, TypeError) as e:
             row.update(status="error", error=str(e))
             results.append(row)
@@ -985,9 +1023,11 @@ def check_assembly(parts: list[dict], min_clearance_mm: float = 0.1, allow_press
     step = out / f"{_safe_name(name)}.step"
     cq.exporters.export(r.pop("compound"), str(step))
     errs = [i for i in r["issues"] if i["severity"] == "error"]
-    warns = [i for i in r["issues"] if i["severity"] != "error"]
+    warns = [i for i in r["issues"] if i["severity"] == "warning"]
+    touching = [i for i in r["issues"] if i["code"] == "ZERO_CLEARANCE"]
     r["summary"] = (f"{len(shapes)} parts: " + ("fit together" if not errs else f"{len(errs)} collision(s)")
                     + (f", {len(warns)} warning(s) ({', '.join(sorted({w['code'] for w in warns}))})" if warns else "")
+                    + (f", {len(touching)} pair(s) touching with zero clearance" if touching else "")
                     + f"; overall {' x '.join(f'{v:g}' for v in r['overall_mm'])} mm.")
     r["files"] = _publish({"assembly_step": str(step)}, file_id)
     return {"summary": r.pop("summary"), **r}
@@ -1058,15 +1098,28 @@ def request_quotes(parts: list[dict], country: str, city: str | None = None, dea
                     z.write(lp, f"{r['name']}/{lp.name}")
     processes = sorted({r["process"] for r in plan["parts"] if r.get("process")})
     by_name = {m["name"]: m for m in MAKERS["makers"]}
-    pick = list(plan["one_stop_makers"][:max_makers])
-    covers = {n: processes for n in pick}
-    if not pick:  # nobody makes everything: the best maker for each process
+    covers: dict[str, list[str]] = {}
+    city_l = (city or "").strip().lower()
+    no_local: list[str] = []
+    if city_l:  # shops in the buyer's city first, each for the processes it offers
+        for proc in processes:
+            local = [n for n in plan["makers_by_process"].get(proc, [])
+                     if city_l in (by_name[n].get("city") or "").lower()]
+            if not local:
+                no_local.append(proc)
+            for n in local[:2]:
+                covers.setdefault(n, [])
+                if proc not in covers[n]:
+                    covers[n].append(proc)
+    for n in plan["one_stop_makers"]:  # then services that make the whole order
+        covers.setdefault(n, list(processes))
+    if not plan["one_stop_makers"]:  # nobody makes everything: the best maker for each process
         for proc in processes:
             for n in plan["makers_by_process"].get(proc, [])[:2]:
                 covers.setdefault(n, [])
                 if proc not in covers[n]:
                     covers[n].append(proc)
-        pick = list(covers)[:max_makers]
+    pick = list(covers)[:max_makers]
     total = plan["estimated_cost"]
     names = ", ".join(f"{r['quantity']} x {r['name']}" for r in plan["parts"])
     makers = []
@@ -1089,7 +1142,11 @@ def request_quotes(parts: list[dict], country: str, city: str | None = None, dea
         ready=True,
         sent=False,
         summary=f"Quote pack ready for {names}{est}. {len(makers)} maker(s) to ask"
-                + (f", starting with {makers[0]['name']}" if makers else "") + ". Nothing has been sent.",
+                + (f", starting with {makers[0]['name']}" if makers else "")
+                + (f". No shop in {city} on file for {', '.join(no_local)}: those go to the services listed"
+                   if no_local else "")
+                + ". Nothing has been sent.",
+        no_local_maker_for=no_local,
         files=files,
         makers=makers,
         estimated_cost=total,

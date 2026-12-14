@@ -35,7 +35,9 @@ def test_placement_and_floating_part(tmp_path):
         dict(name="b", code=BOX, placement={"translate": [0, 0, 10]}),
         dict(name="lost", template="standoff", placement={"translate": [200, 0, 0]}),
     ], out_dir=str(tmp_path))
-    assert r["ok"] and codes(r) == {"FLOATING_PART"} and r["issues"][0]["parts"] == ["lost"]
+    assert r["ok"] and codes(r) == {"FLOATING_PART", "ZERO_CLEARANCE"}
+    assert next(i for i in r["issues"] if i["code"] == "FLOATING_PART")["parts"] == ["lost"]
+    assert "touching with zero clearance" in r["summary"]
     assert r["files"]["assembly_step"].endswith(".step")
 
 
@@ -46,3 +48,9 @@ def test_bad_input_is_an_error_not_a_crash(tmp_path):
         r = server.check_assembly(parts, out_dir=str(tmp_path))
         assert "error" in r, parts
     assert "error" in server.check_assembly([dict(code=BOX)] * 2, allow_press=[["a"]], out_dir=str(tmp_path))
+
+
+def test_line_to_line_pin_is_reported(tmp_path):
+    r = server.check_assembly([dict(name="block", code=HOLED), dict(name="pin", code=PIN.format(r=3))],
+                              out_dir=str(tmp_path))
+    assert r["ok"] and "ZERO_CLEARANCE" in codes(r)

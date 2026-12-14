@@ -19,7 +19,7 @@ FabRouter gives AI agents (Claude Code, Cursor, Codex, ChatGPT and others) what 
 
 It's open source (Apache-2.0) and free, and it runs locally as an MCP server.
 
-> Status: alpha. Works on any part your agent designs, plus six ready-made templates. Contributions welcome.
+> Status: alpha. Works on any part your agent designs, plus eight ready-made templates. Contributions welcome.
 
 ## Quick start
 
@@ -28,7 +28,24 @@ pip install fabrouter
 claude mcp add fabrouter -- fabrouter        # Claude Code
 ```
 
-For other MCP clients, run `fabrouter` (stdio) or `fabrouter --http` (streamable HTTP on :8000).
+[![Install in Cursor](https://img.shields.io/badge/Cursor-Install_MCP-black)](https://cursor.com/en/install-mcp?name=fabrouter&config=eyJjb21tYW5kIjogInV2eCIsICJhcmdzIjogWyJmYWJyb3V0ZXIiXX0=) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_MCP-0098FF)](https://insiders.vscode.dev/redirect/mcp/install?name=fabrouter&config=%7B%22command%22%3A%20%22uvx%22%2C%20%22args%22%3A%20%5B%22fabrouter%22%5D%7D)
+
+For other MCP clients, run `fabrouter` (stdio) or `fabrouter --http` (streamable HTTP on :8000). For clients that take a JSON config:
+
+```json
+{
+  "mcpServers": {
+    "fabrouter": {
+      "command": "uvx",
+      "args": [
+        "fabrouter"
+      ]
+    }
+  }
+}
+```
+
+Docs and a worked example (a six-part desk model, designed, checked, priced and packed for quotes): [fabrouter.github.io/fabrouter](https://fabrouter.github.io/fabrouter/).
 
 Then ask your agent:
 
@@ -62,6 +79,8 @@ Checks are advice. FabRouter never changes your geometry, and the design stays y
 | `motor_plate` | Laser cut, 3 mm aluminium | NEMA 17/23 pilot and screw pattern, holes ≥ thickness, edge distance |
 | `standoff` | CNC turning | Wall ≥ 0.8 mm, length ≤ 8× diameter, chamfer ≤ half the wall |
 | `pcb_enclosure` | FDM (PETG) | Sized around your PCB: wall ≥ 1.2 mm, M3 bosses, connector cutout that must fit the end wall |
+| `shelf_bracket` | CNC, 6061 aluminium | L bracket with a gusset for shelves and wall mounts: legs ≥ 3 mm, rounded joints, screw holes clear of edges and gusset |
+| `d_shaft_knob` | FDM (PETG) | Knob for a D-cut shaft: bore printed oversize, wall ≥ 1.6 mm round the bore, floor ≥ 1.2 mm, grip ribs |
 
 ## Command line
 
