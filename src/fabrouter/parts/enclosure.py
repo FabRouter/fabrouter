@@ -35,7 +35,7 @@ def make(**overrides):
 
 
 META = dict(process="sls_mjf", material="PA12 nylon", finish="as printed (bead blast)",
-            qty=3, tolerance_mm=0.3, name="enclosure")
+            qty=3, tolerance_mm=0.3, name="enclosure", hollow=True)
 
 if __name__ == "__main__":
     part = make()

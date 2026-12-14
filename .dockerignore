@@ -1,0 +1,8 @@
+.venv
+out
+dist
+tests
+**/__pycache__
+.pytest_cache
+demand.jsonl
+.git

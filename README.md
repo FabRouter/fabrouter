@@ -5,12 +5,13 @@
 FabRouter gives AI agents (Claude Code, Cursor, Codex, ChatGPT and others) what they need to turn a prompt into a real part:
 
 - **Part templates** that encode manufacturing rules, so agents design parts a shop can actually make.
+- **Dimensioned PDF shop drawings**: third-angle views, overall dimensions, a hole table with depths, notes and a title block.
 - **A manufacturability checker** that catches the silent failures, such as a "hollow" enclosure that exported as a solid block, wrong units, or holes too small for the process.
 - **A makers directory** of services that make that process and ship to your country.
 
 It's open source (Apache-2.0) and free, and it runs locally as an MCP server.
 
-> Status: early alpha. Three templates, four processes, seven makers. Contributions welcome.
+> Status: early alpha. Six templates, five processes, seven makers. Contributions welcome.
 
 ## Quick start
 
@@ -30,8 +31,8 @@ Then ask your agent:
 | Tool | What it does |
 |---|---|
 | `list_templates` | Templates with their process, material and adjustable parameters |
-| `design_part` | Builds a part from a template, exports STEP/STL (plus a flat DXF for sheet metal), and runs the checker |
-| `check_part` | Advisory check of any STEP file for `cnc_milling`, `laser_cut_bend`, `sls_mjf` or `fdm` |
+| `design_part` | Builds a part from a template, exports STEP, STL, a PDF drawing (plus a flat DXF for sheet metal), and runs the checker |
+| `check_part` | Advisory check of any STEP file for `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf` or `fdm` |
 | `find_makers` | Services offering that process that ship to your country, with links to upload and quote |
 
 Checks are advice. FabRouter never changes your geometry, and the design stays your responsibility.
@@ -43,12 +44,20 @@ Checks are advice. FabRouter never changes your geometry, and the design stays y
 | `l_bracket` | CNC, 6061 aluminium | Inner radius ≥ 3 mm, wall ≥ 1.5 mm, hole-to-edge distance |
 | `sheet_flange_plate` | Laser cut and bend, 2 mm steel | Bend radius ≥ thickness, flange ≥ 4× thickness, hole clearance from bend, K-factor flat pattern |
 | `enclosure` | SLS/MJF nylon | Wall ≥ 1 mm, boss ≥ 2× hole size; built with an explicit cut, not `shell()` |
+| `motor_plate` | Laser cut, 3 mm aluminium | NEMA 17/23 pilot and screw pattern, holes ≥ thickness, edge distance |
+| `standoff` | CNC turning | Wall ≥ 0.8 mm, length ≤ 8× diameter, chamfer ≤ half the wall |
+| `pcb_enclosure` | FDM (PETG) | Sized around your PCB: wall ≥ 1.2 mm, M3 bosses, connector cutout that must fit the end wall |
 
-## Checker from the command line
+## Command line
 
 ```bash
 fabrouter-check part.step --process sls_mjf --expects-hollow
+fabrouter-drawing part.step part.pdf --name bracket --material "Al 6061-T6" --qty 5 --tolerance 0.1
 ```
+
+## Hosting
+
+`fabrouter --http` serves streamable HTTP at `/mcp`, generated files at `/files/<id>/<name>` (expire after `FABROUTER_FILE_TTL_HOURS`, default 24) and a health check at `/healthz`. In hosted mode the server ignores caller-supplied paths: STEP files to check are sent as `step_base64` (max 3 MB). A `Dockerfile` is included; set `FABROUTER_PUBLIC_URL` to the address clients use.
 
 ## Demand log (privacy)
 
