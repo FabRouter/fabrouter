@@ -95,3 +95,28 @@ def test_unknown_parameter_rejected(hosted):
     base, _, _ = hosted
     out = _call(base, "design_part", {"template": "standoff", "parameters": {"lenght": 20}})
     assert "error" in out and "lenght" in out["error"]
+
+
+def test_hosted_plan_project(hosted):
+    base, _, _ = hosted
+    out = _call(base, "design_part", {"template": "l_bracket"})
+    step = urllib.request.urlopen(out["files"]["step"]).read()
+    plan = _call(base, "plan_project", {"country": "US", "parts": [
+        {"name": "bracket", "step_base64": base64.b64encode(step).decode(), "quantity": 3},
+        {"name": "spacer", "template": "standoff", "quantity": 10},
+        {"name": "custom", "code": "result = 1"},
+    ]})
+    by = {p["name"]: p for p in plan["parts"]}
+    assert by["bracket"]["status"] == "ok" and by["bracket"]["files"]["drawing_pdf"].startswith(base + "/files/")
+    assert len(urllib.request.urlopen(by["bracket"]["files"]["drawing_pdf"]).read()) > 1000
+    assert by["spacer"]["process"] == "cnc_turning"
+    assert "does not run code" in by["custom"]["error"]
+    tools = asyncio.run(_list_tools(base))
+    assert {"build_part", "compare_processes", "make_drawing", "plan_project"} <= tools
+
+
+async def _list_tools(base: str) -> set[str]:
+    async with streamable_http_client(base + "/mcp") as (r, w, *_):
+        async with ClientSession(r, w) as s:
+            await s.initialize()
+            return {t.name for t in (await s.list_tools()).tools}

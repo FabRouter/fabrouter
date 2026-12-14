@@ -5,14 +5,18 @@
 
 FabRouter gives AI agents (Claude Code, Cursor, Codex, ChatGPT and others) what they need to turn a prompt into a real part:
 
+- **Build from your agent's own code**: CadQuery or build123d scripts become STEP, STL and a PDF drawing in one call.
+- **A real manufacturability check for any part**: thin walls, sheet parts of uneven thickness, sharp internal corners a mill can't cut, tiny radii, deep holes, holes too close to an edge, undercuts and the number of machining setups, sealed internal cavities, non-lathe geometry, FDM overhangs and the best print orientation, plus a mass estimate. Every issue says where it is (x, y, z) and how to fix it.
+- **Instant price estimates**: a rough price range per part and per order in your currency, with what drives the cost (extra setups, tight tolerances, tiny radii), so an agent can redesign for cost before asking for quotes. It is a transparent cost model, not a quote.
+- **Process choice**: checks a part against every process and recommends the cheapest one it passes.
+- **Whole projects in one call**: give it every part of a build (templates, STEP files or code); it checks and prices each, makes the drawings, says what blocks the order, and lists makers that can make all of it and ship to you.
 - **Part templates** that encode manufacturing rules, so agents design parts a shop can actually make.
 - **Dimensioned PDF shop drawings**: third-angle views, overall dimensions, a hole table with depths, notes and a title block.
-- **A manufacturability checker** that catches the silent failures, such as a "hollow" enclosure that exported as a solid block, wrong units, or holes too small for the process.
 - **A makers directory** of services that make that process and ship to your country.
 
 It's open source (Apache-2.0) and free, and it runs locally as an MCP server.
 
-> Status: early alpha. Six templates, five processes, seven makers. Contributions welcome.
+> Status: alpha. Works on any part your agent designs, plus six ready-made templates. Contributions welcome.
 
 ## Quick start
 
@@ -25,15 +29,20 @@ For other MCP clients, run `fabrouter` (stdio) or `fabrouter --http` (streamable
 
 Then ask your agent:
 
-> "Design a 2 mm steel mounting plate, 120 mm long with a 20 mm flange, check it, and tell me who can make 10 in India."
+> "Design a mount for a NEMA 23 motor, a 10 mm drive shaft and a PETG cover for my 70×50 mm PCB. Check everything, fix any problems, and tell me who can make 5 sets in India."
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
+| `build_part` | Runs your CadQuery/build123d code (it sets `result`), exports STEP, STL and a PDF drawing, picks the process (`auto`) and runs the full check. Local server only |
+| `plan_project` | Every part of a build in one call (templates, STEP or code): per-part process, files and located issues; what blocks the order; makers that can make everything and ship to your country |
+| `estimate_cost` | Instant rough price range for any STEP part (per part and order, USD/EUR/INR by country) with the cost breakdown, cost drivers and lead time. A cost model, not a quote |
+| `check_part` | Full located check of any STEP file for `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf` or `fdm` |
+| `compare_processes` | Checks a STEP against every process, estimates each one it passes and recommends the cheapest for your quantity and country |
+| `make_drawing` | Dimensioned PDF shop drawing for any STEP |
 | `list_templates` | Templates with their process, material and adjustable parameters |
 | `design_part` | Builds a part from a template, exports STEP, STL, a PDF drawing (plus a flat DXF for sheet metal), and runs the checker |
-| `check_part` | Advisory check of any STEP file for `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf` or `fdm` |
 | `find_makers` | Services offering that process that ship to your country, with links to upload and quote |
 
 Checks are advice. FabRouter never changes your geometry, and the design stays your responsibility.
@@ -71,3 +80,17 @@ New templates, checker rules and makers are the most useful contributions. See [
 ## Licence
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+## How it is tested
+
+- **Example tests** for every check, each on a deliberately bad part, plus the templates as known-good parts.
+- **Property-based tests** ([Hypothesis](https://hypothesis.readthedocs.io)): thousands of generated parts per rule. Examples: a plate of any thickness measures that thickness; moving or rotating a part never changes the verdict; a pocket is flagged exactly when its corner radius is under 1 mm; a hole is flagged deep exactly past 6x/10x its diameter; any revolved profile passes as a lathe part; a T-slot is an undercut exactly when its ends are closed; random solids never crash the checker.
+- **Fuzzing of every input** an agent or a hosted caller controls: template parameters, STEP uploads (random bytes and broken STEP), base64 strings, part names, file routes and whole project lists.
+- **Symbolic checks** ([CrossHair](https://github.com/pschanely/CrossHair)) on the small pure rules: file names can't escape the output folder, the thin-wall and deep-hole rules, parameter and quantity validation. CrossHair found no counterexample but did not exhaustively prove them (the input spaces are floats and strings).
+
+`pytest` runs the fast version (about 3 minutes). `FABROUTER_HYPOTHESIS=deep pytest tests/test_properties.py tests/test_fuzz_inputs.py` runs 400 examples per property; CI runs it weekly with CrossHair.
+
+Price estimates are checked for consistency (more parts cost more in total and less each; bigger parts and harder materials never cost less; moving a part never changes its price) and against a few published online prices as sanity anchors. They are not calibrated against real quotes yet.
+
+The geometry kernel itself (OpenCascade, C++) is not verified by any of this, and the checks sample the surface, so a defect far smaller than the sampling density can still be missed.
+

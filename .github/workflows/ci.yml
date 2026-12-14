@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 3 * * 1"  # weekly deep fuzz + proofs
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,7 +21,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS minutes cost 10x on private repos: run it only on main, not on every pull request.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
         python: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +35,24 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libglu1-mesa
       - run: pip install -e ".[dev]"
       - run: pytest -q
+
+  deep:
+    # Long property/fuzz search (400 examples per property) and CrossHair proofs. Weekly and on demand.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libglu1-mesa
+      - run: pip install -e ".[dev]"
+      - run: pytest -q tests/test_properties.py tests/test_fuzz_inputs.py
+        env:
+          FABROUTER_HYPOTHESIS: deep
+      - run: crosshair check tests/contracts/proofs.py --analysis_kind=PEP316 --per_condition_timeout 60
 
   docker:
     runs-on: ubuntu-latest

@@ -19,11 +19,21 @@ def issue(code, severity, message, fix):
     return dict(code=code, severity=severity, message=message, fix=fix)
 
 
-def check(shape: cq.Shape, process: str, tolerance=None, expects_hollow=False, thickness=None):
+def check(shape: cq.Shape, process: str, tolerance=None, expects_hollow=False, thickness=None, deep=True):
     rules = PROCESS_RULES[process]
     issues, facts = [], {}
+    if not isinstance(shape, cq.Shape):
+        issues.append(issue("NO_SOLID", "error", "The file contains no solid geometry.",
+                            "Export the part as a solid body (not a sketch, surface or empty file)."))
+        return dict(ok=False, process=process, issues=issues, facts=facts,
+                    note="Advisory only; design responsibility stays with the customer.")
     solids = shape.Solids()
     facts["solids"] = len(solids)
+    if not solids or shape.Volume() <= 1e-9:
+        issues.append(issue("NO_SOLID", "error", "The geometry is empty: no solid material is left.",
+                            "Check boolean cuts; one may have removed the whole part."))
+        return dict(ok=False, process=process, issues=issues, facts=facts,
+                    note="Advisory only; design responsibility stays with the customer.")
     facts["valid"] = shape.isValid()
     if not facts["valid"]:
         issues.append(issue("INVALID_SOLID", "error", "Geometry is not a valid solid.",
@@ -63,8 +73,61 @@ def check(shape: cq.Shape, process: str, tolerance=None, expects_hollow=False, t
         issues.append(issue("TOLERANCE_TIGHT", "warning",
                             f"Tolerance ±{tolerance} mm is tighter than typical ±{rules['min_tol']} mm for {process}.",
                             "Loosen it, or flag the critical features on the drawing (adds cost)."))
+    if deep and len(solids) == 1 and facts["valid"] and vol > 0:
+        try:
+            issues += _geometry(shape, process, thickness, facts)
+        except Exception as e:  # analysis must never break the basic check
+            facts["analysis_error"] = f"{type(e).__name__}: {e}"
     ok = not any(i["severity"] == "error" for i in issues)
     return dict(ok=ok, process=process, issues=issues, facts=facts, note="Advisory only; design responsibility stays with the customer.")
+
+
+def _geometry(shape: cq.Shape, process: str, thickness: float | None, facts: dict) -> list[dict]:
+    """Located geometric checks (see dfm.py). Each runs on its own, so one failing analysis cannot hide the
+    findings of the others; failures are listed in facts.analysis_errors."""
+    from fabrouter import dfm
+    from fabrouter.drawing import find_holes
+
+    out: list[dict] = []
+    errors: list[str] = []
+
+    def run(name, fn):
+        try:
+            res = fn()
+        except Exception as e:
+            errors.append(f"{name}: {type(e).__name__}: {e}")
+            return
+        if isinstance(res, tuple):
+            out.extend(res[0])
+            facts.update(res[1])
+        else:
+            out.extend(res)
+
+    tris = dfm.triangles(shape)
+    samples = dfm.wall_samples(shape, tris)
+    if samples:
+        facts["min_wall_mm"] = round(min(s for s, _ in samples), 2)
+    run("voids", lambda: dfm.internal_voids(shape, process))
+    if process == "laser_cut_bend":
+        run("sheet", lambda: dfm.sheet_uniformity(shape, samples, thickness))
+    else:
+        run("walls", lambda: dfm.thin_walls(samples, process))
+    if process == "cnc_milling":
+        run("corners", lambda: dfm.cnc_corners(shape))
+        run("access", lambda: dfm.tool_access(shape, tris))
+    if process == "cnc_turning":
+        run("turning", lambda: dfm.turnability(shape))
+    if process in ("cnc_milling", "cnc_turning"):
+        run("holes", lambda: dfm.deep_holes(find_holes(shape), process))
+    if process == "fdm":
+        run("support", lambda: dfm.fdm_orientation(tris))
+    web = (thickness or facts.get("sheet_thickness_mm")) if process == "laser_cut_bend" \
+        else dfm.WALL_LIMITS.get(process, {}).get("warn")
+    if web:
+        run("webs", lambda: dfm.hole_webs(shape, web))
+    if errors:
+        facts["analysis_errors"] = errors
+    return out
 
 
 def main(argv=None):
