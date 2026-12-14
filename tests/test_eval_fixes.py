@@ -61,3 +61,11 @@ def test_plan_rows_always_have_the_same_keys(tmp_path):
     for row in plan["parts"]:
         assert {"process", "estimate", "check", "files", "summary"} <= set(row)
     assert plan["estimated_cost"]["warning"] and "bad" in plan["estimated_cost"]["warning"]
+
+
+def test_material_caveats_travel_with_the_estimate(tmp_path):
+    r = server.build_part(HUB, name="hub", material="PLA", process="fdm", out_dir=str(tmp_path))
+    notes = " ".join(r["estimate"]["material_notes"])
+    assert "55-60 C" in notes and "layers" in notes
+    steel = server.build_part(HUB, name="hub2", material="mild steel", process="cnc_turning", out_dir=str(tmp_path))
+    assert any("Rusts" in n for n in steel["estimate"]["material_notes"])

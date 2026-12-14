@@ -189,6 +189,33 @@ DEFAULT_MATERIAL = dict(
 )
 
 
+# What a buyer should know before using a material: heat, sunlight, water, food contact, load. Typical values; check
+# the maker's datasheet for anything safety-relevant.
+CAVEATS = {
+    "PLA": ["Softens from about 55-60 C: not for cars in the sun, hot drinks or near motors.",
+            "Brittle and creeps under steady load; not for structural or load-bearing clips."],
+    "PETG": ["Softens from about 75-80 C.",
+             "Printed parts are not food-safe as made: layer lines trap bacteria."],
+    "ABS": ["Yellows and gets brittle in sunlight unless painted or coated.", "Softens from about 95-100 C."],
+    "PA12 nylon": ["Absorbs some moisture, so sizes shift slightly in humid air.",
+                   "Holds load to roughly 80-95 C; grey and slightly porous unless dyed or sealed."],
+    "mild steel": ["Rusts: specify a coating (powder coat, zinc plate, paint) unless it stays dry and oiled."],
+    "stainless steel 304": ["Pits in salt water and pool chemicals: use 316 for marine or chloride exposure."],
+    "aluminium 6061": ["Anodise for wear and corrosion resistance; bare aluminium scratches easily."],
+    "aluminium 7075": ["Very strong but not weldable and cracks if bent; poor in salt air unless anodised."],
+    "brass C360": ["Contains lead: not for drinking-water or food contact."],
+    "copper": ["Tarnishes; soft, so threads and thin features damage easily."],
+    "POM (acetal)": ["Very hard to glue or paint; great for gears and sliding parts."],
+}
+PROCESS_CAVEATS = {
+    "fdm": ["FDM parts are weakest between layers: orient so the main load runs along the layers, not across them."],
+}
+
+
+def caveats(material_name: str, process: str) -> list[str]:
+    return [*CAVEATS.get(material_name, []), *PROCESS_CAVEATS.get(process, [])]
+
+
 def material_for(name: str | None, process: str) -> tuple[Material, bool]:
     """(material, guessed). Unknown names fall back to the usual material for the process."""
     m = f"{(name or '').lower()} "
@@ -391,6 +418,7 @@ def estimate(
         region=reg.name,
         material=mat.name,
         material_source="given" if not guessed else ("default (none given)" if not material else "substituted"),
+        material_notes=caveats(mat.name, process),
         quantity=q,
         unit_price=[_round(unit[0]), _round(unit[1])],
         total=[_round(total[0]), _round(total[1])],
