@@ -119,7 +119,9 @@ def check(
                     )
                 )
     comp = cq.Compound.makeCompound(list(parts.values()))
-    bb = comp.BoundingBox()
+    from fabrouter.checker import precise_bbox
+
+    bb = precise_bbox(comp)
     return dict(
         ok=not any(i["severity"] == "error" for i in issues),
         issues=issues,

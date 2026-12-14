@@ -6,13 +6,16 @@
 FabRouter gives AI agents (Claude Code, Cursor, Codex, ChatGPT and others) what they need to turn a prompt into a real part:
 
 - **Build from your agent's own code**: CadQuery or build123d scripts become STEP, STL and a PDF drawing in one call.
+- **Threads, fits and critical features**: say `M3x0.5` or `H7` on a hole, or ±0.02 on one pocket; it goes on the drawing, is checked against the process, and is priced. Holes at tap-drill size get a nudge to say whether they are threaded.
 - **A real manufacturability check for any part**: thin walls, sheet parts of uneven thickness, sharp internal corners a mill can't cut, tiny radii, deep holes, holes too close to an edge, undercuts and the number of machining setups, sealed internal cavities, non-lathe geometry, FDM overhangs and the best print orientation, plus a mass estimate. Every issue says where it is (x, y, z) and how to fix it.
-- **Instant price estimates**: a rough price range per part and per order in your currency, with what drives the cost (extra setups, tight tolerances, tiny radii), so an agent can redesign for cost before asking for quotes. It is a transparent cost model, not a quote.
-- **Process choice**: checks a part against every process and recommends the cheapest one it passes.
+- **Instant price estimates**: a rough price range per part and per order in your currency, price breaks from 1 to 500 pieces, what drives the cost (extra setups, tight tolerances, tiny radii), so an agent can redesign for cost before asking for quotes. It is a transparent cost model, not a quote.
+- **Process choice**: checks a part against every process and recommends the cheapest one it passes cleanly and can hold your tolerance, and says why the others lost.
+- **Assembly fit check**: collisions, gaps too tight to assemble and parts that touch nothing, each located.
 - **Whole projects in one call**: give it every part of a build (templates, STEP files or code); it checks and prices each, makes the drawings, says what blocks the order, and lists makers that can make all of it and ship to you.
 - **Part templates** that encode manufacturing rules, so agents design parts a shop can actually make.
 - **Dimensioned PDF shop drawings**: third-angle views, overall dimensions, a hole table with depths, notes and a title block.
-- **A makers directory** of services that make that process and ship to your country.
+- **A makers directory**: global services plus 19 verified Indian shops (Hyderabad, Mumbai, Bengaluru, Pune, Delhi NCR, Chennai, Ahmedabad and online), your city first.
+- **Quote packs**: one zip with every STEP, drawing and an RFQ sheet, plus a ready-to-paste message for each maker. Nothing is ever sent for you.
 
 It's open source (Apache-2.0) and free, and it runs locally as an MCP server.
 
@@ -35,7 +38,7 @@ Then ask your agent:
 
 | Tool | What it does |
 |---|---|
-| `build_part` | Runs your CadQuery/build123d code (it sets `result`), exports STEP, STL and a PDF drawing, picks the process (`auto`) and runs the full check. Local server only |
+| `build_part` | Runs your CadQuery/build123d code (it imports `cadquery as cq` and sets `result`), exports STEP, STL and a PDF drawing, picks the process (`auto`) and runs the full check. Local server only |
 | `plan_project` | Every part of a build in one call (templates, STEP or code): per-part process, files and located issues; what blocks the order; makers that can make everything and ship to your country |
 | `estimate_cost` | Instant rough price range for any STEP part (per part and order, USD/EUR/INR by country) with the cost breakdown, cost drivers and lead time. A cost model, not a quote |
 | `check_part` | Full located check of any STEP file for `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf` or `fdm` |
@@ -43,7 +46,9 @@ Then ask your agent:
 | `make_drawing` | Dimensioned PDF shop drawing for any STEP |
 | `list_templates` | Templates with their process, material and adjustable parameters |
 | `design_part` | Builds a part from a template, exports STEP, STL, a PDF drawing (plus a flat DXF for sheet metal), and runs the checker |
-| `find_makers` | Services offering that process that ship to your country, with links to upload and quote |
+| `find_makers` | Services offering that process that reach your country (shops in your `city` first), with links to upload and how each takes orders |
+| `check_assembly` | Parts in assembled position: collisions, tight clearances, floating parts, and the assembled STEP |
+| `request_quotes` | Quote pack (zip of STEPs, drawings, RFQ sheet) and a drafted message per maker. Never sends anything |
 
 Checks are advice. FabRouter never changes your geometry, and the design stays your responsibility.
 

@@ -19,6 +19,20 @@ def issue(code, severity, message, fix):
     return dict(code=code, severity=severity, message=message, fix=fix)
 
 
+def precise_bbox(shape: cq.Shape) -> cq.BoundBox:
+    """Exact bounding box. The default one is padded by the shape's tolerance, so a 10 mm part imported from STEP
+    reads 10.01 or more; this one uses the geometry itself."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+
+    b = Bnd_Box()
+    try:
+        BRepBndLib.AddOptimal_s(shape.wrapped, b, False, False)
+        return cq.BoundBox(b)
+    except Exception:
+        return shape.BoundingBox()
+
+
 def check(shape: cq.Shape, process: str, tolerance=None, expects_hollow=False, thickness=None, deep=True,
           callouts: list[dict] | None = None):
     rules = PROCESS_RULES[process]
@@ -43,7 +57,7 @@ def check(shape: cq.Shape, process: str, tolerance=None, expects_hollow=False, t
         issues.append(issue("SOLID_COUNT", "error", f"Expected 1 solid, found {len(solids)}.",
                             "Union the bodies or split into separate parts."))
     vol = shape.Volume()
-    bb = shape.BoundingBox()
+    bb = precise_bbox(shape)
     box_vol = bb.xlen * bb.ylen * bb.zlen
     facts.update(volume_mm3=round(vol, 1), bbox_mm=[round(bb.xlen, 2), round(bb.ylen, 2), round(bb.zlen, 2)],
                  fill_ratio=round(vol / box_vol, 3) if box_vol else None)

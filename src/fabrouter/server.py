@@ -61,7 +61,7 @@ TEMPLATES = {
 MAKERS = json.loads((ROOT / "makers.json").read_text())
 MAX_STEP_BYTES = 3 * 1024 * 1024
 _FILE_ID = re.compile(r"^[0-9a-f]{32}$")
-_FILE_NAME = re.compile(r"^[a-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|\.py)$")
+_FILE_NAME = re.compile(r"^[a-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|\.py|\.zip|\.md)$")
 
 # Set by main() when serving over HTTP.
 HOSTED: dict[str, Any] = {"on": False, "files_dir": None, "public_url": None}
@@ -991,6 +991,112 @@ def check_assembly(parts: list[dict], min_clearance_mm: float = 0.1, allow_press
                     + f"; overall {' x '.join(f'{v:g}' for v in r['overall_mm'])} mm.")
     r["files"] = _publish({"assembly_step": str(step)}, file_id)
     return {"summary": r.pop("summary"), **r}
+
+
+def _local_file(path_or_url: str) -> pathlib.Path:
+    """A file a tool returned, as a local path (hosted results are URLs into files_dir)."""
+    if HOSTED["on"] and "/files/" in path_or_url:
+        file_id, name = path_or_url.rsplit("/", 2)[-2:]
+        return HOSTED["files_dir"] / file_id / name
+    return pathlib.Path(path_or_url)
+
+
+def _rfq_text(plan: dict, country: str, deadline: str | None, note: str | None) -> str:
+    rows = [r for r in plan["parts"] if r.get("status") != "error"]
+    lines = ["# Request for quotation", "",
+             f"Delivery to: {country}" + (f". Needed: {deadline}" if deadline else ""), "",
+             "| Part | Qty | Process | Material | Overall (mm) | Files |", "|---|---|---|---|---|---|"]
+    for r in rows:
+        f = r.get("files") or {}
+        files = ", ".join(_local_file(v).name for v in f.values() if not str(v).endswith(".py"))
+        ov = (r.get("check") or {}).get("facts", {}).get("bbox_mm")
+        lines.append(f"| {r['name']} | {r['quantity']} | {r.get('process')} | {r.get('material') or '-'} | "
+                     f"{' x '.join(f'{v:g}' for v in ov) if ov else '-'} | {files} |")
+    lines += ["", "Each part has a STEP file (master geometry) and a PDF drawing with tolerances, hole table, threads,"
+              " fits and notes. Flat parts also have a DXF.", ""]
+    if note:
+        lines += [note.strip(), ""]
+    lines += ["Please quote unit price, tooling or setup charges, shipping, tax, and lead time. "
+              "Tell us about any change you recommend for manufacturability.", ""]
+    return "\n".join(lines)
+
+
+@server.tool()
+def request_quotes(parts: list[dict], country: str, city: str | None = None, deadline: str | None = None,
+                   note: str | None = None, max_makers: int = 5, out_dir: str | None = None) -> dict:
+    """Prepare everything needed to get real quotes, WITHOUT sending anything. Takes the same parts as plan_project,
+    builds and checks them, and returns: a zip (STEPs, PDF drawings, DXFs and an RFQ sheet listing every part's
+    quantity, process, material and tolerance), the makers that can make the whole order (or each process) and reach
+    the buyer, city first, each with its upload page and how it takes orders, and a ready-to-paste message for each.
+    The person uploads the zip or pastes the message on the maker's site; FabRouter never contacts a maker.
+    deadline is free text (e.g. "by 15 Jan"); note is added to the RFQ (e.g. finish or packing needs)."""
+    import zipfile
+
+    for k, v, cap in (("deadline", deadline, 40), ("note", note, 600), ("city", city, 40)):
+        if v is not None and (not isinstance(v, str) or len(v) > cap):
+            return {"error": f"{k} must be text of at most {cap} characters"}
+    if isinstance(max_makers, bool) or not isinstance(max_makers, int) or not 1 <= max_makers <= 15:
+        return {"error": "max_makers must be a whole number from 1 to 15"}
+    plan = plan_project(parts, country, out_dir=out_dir, city=city)
+    if "error" in plan:
+        return plan
+    c = plan["country"]
+    if plan["blocking"]:
+        return dict(ready=False, blocking=plan["blocking"], parts=plan["parts"],
+                    summary=f"Not ready to quote: {len(plan['blocking'])} blocking issue(s). Fix them, then call "
+                            "request_quotes again.")
+    out, file_id = _out_dir(out_dir)
+    rfq = _rfq_text(plan, c, deadline, note)
+    (out / "rfq.md").write_text(rfq)
+    zpath = out / "rfq_pack.zip"
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+        z.write(out / "rfq.md", "RFQ.md")
+        for r in plan["parts"]:
+            for k, v in (r.get("files") or {}).items():
+                lp = _local_file(v)
+                if lp.is_file() and lp.suffix != ".py":
+                    z.write(lp, f"{r['name']}/{lp.name}")
+    processes = sorted({r["process"] for r in plan["parts"] if r.get("process")})
+    by_name = {m["name"]: m for m in MAKERS["makers"]}
+    pick = list(plan["one_stop_makers"][:max_makers])
+    covers = {n: processes for n in pick}
+    if not pick:  # nobody makes everything: the best maker for each process
+        for proc in processes:
+            for n in plan["makers_by_process"].get(proc, [])[:2]:
+                covers.setdefault(n, [])
+                if proc not in covers[n]:
+                    covers[n].append(proc)
+        pick = list(covers)[:max_makers]
+    total = plan["estimated_cost"]
+    names = ", ".join(f"{r['quantity']} x {r['name']}" for r in plan["parts"])
+    makers = []
+    for n in pick:
+        m = by_name[n]
+        mine = [r for r in plan["parts"] if r.get("process") in covers[n]]
+        msg = (f"Hello {n} team, please quote the attached parts: "
+               + ", ".join(f"{r['quantity']} x {r['name']} ({r['process']}, {r.get('material') or 'material open'})"
+                           for r in mine)
+               + f", delivered to {city + ', ' if city else ''}{c}"
+               + (f", needed {deadline}" if deadline else "")
+               + ". STEP files, PDF drawings and an RFQ sheet are in the zip. Please include setup, shipping, "
+                 "tax and lead time, and any manufacturability suggestions. Thank you.")
+        makers.append(dict(name=n, url=m["url"], kind=m["kind"], city=m.get("city"), parts=[r["name"] for r in mine],
+                           how_to_order=m.get("notes", ""), message=msg))
+    files = _publish({"rfq_zip": str(zpath), "rfq_sheet": str(out / "rfq.md")}, file_id)
+    est = (f"; FabRouter estimate {total['currency']} {total['total'][0]:,.0f}-{total['total'][1]:,.0f}"
+           if total else "")
+    return dict(
+        ready=True,
+        sent=False,
+        summary=f"Quote pack ready for {names}{est}. {len(makers)} maker(s) to ask"
+                + (f", starting with {makers[0]['name']}" if makers else "") + ". Nothing has been sent.",
+        files=files,
+        makers=makers,
+        estimated_cost=total,
+        parts=plan["parts"],
+        next_step="Open each maker's url, upload the zip (or the STEP and PDF per part) or paste the message. "
+                  "Compare the replies with estimated_cost; a quote far outside it usually means a misread drawing.",
+    )
 
 
 def main() -> None:
