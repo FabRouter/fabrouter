@@ -1,6 +1,7 @@
 """Tools for agents doing real work: custom code, any STEP, process choice and multi-part projects."""
 import base64
 
+import cadquery as cq
 import pytest
 from fabrouter import server
 
@@ -76,3 +77,20 @@ def test_plan_project_mixed_sources(tmp_path):
 def test_plan_project_limits():
     assert "error" in server.plan_project([], "US")
     assert "error" in server.plan_project([{"template": "standoff"}] * 51, "US")
+
+
+def test_custom_flat_laser_part_gets_a_cutting_dxf(tmp_path):
+    code = ("import cadquery as cq\nresult = cq.Workplane().polyline([(0, 0), (90, 0), (70, 40), (0, 25)]).close()"
+            ".extrude(2).faces('>Z').workplane().center(20, 10).hole(5)")
+    r = server.build_part(code, name="tab", process="laser_cut_bend", thickness_mm=2, out_dir=str(tmp_path))
+    dxf = r["files"]["flat_dxf"]
+    flat = cq.importers.importDXF(dxf).wires().toPending().extrude(2).val()
+    assert abs(flat.Volume() - cq.importers.importStep(r["files"]["step"]).val().Volume()) < 1
+
+
+def test_powder_bed_material_is_never_sent_to_fdm(tmp_path):
+    step = server.design_part("enclosure", None, str(tmp_path))["files"]["step"]
+    c = server.compare_processes(step_path=step, material="PA12 nylon", quantity=5)
+    assert "fdm" not in c["processes"] and c["recommended"] == "sls_mjf"
+    c = server.compare_processes(step_path=step, material="PLA", quantity=5)
+    assert set(c["processes"]) == {"fdm"}
