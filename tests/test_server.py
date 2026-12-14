@@ -34,7 +34,11 @@ def test_find_makers_and_anonymous_log(tmp_path, monkeypatch):
     monkeypatch.setenv("FABROUTER_DEMAND_LOG", str(log))
     r = server.find_makers("laser_cut_bend", "in", 10, "steel", [150, 80, 20], "sheet_flange_plate")
     names = [m["name"] for m in r["makers"]]
-    assert "SendCutSend" not in names and names[0] == "iMake (Hyderabad)"
+    assert "SendCutSend" not in names
+    first = r["makers"][0]
+    assert first.get("country") == "IN" or "IN" in first["ships_to"]  # Indian makers before foreign services
+    hyd = server.find_makers("laser_cut_bend", "IN", city="Hyderabad")["makers"]
+    assert "Hyderabad" in (hyd[0].get("city") or "")
     us = [m["name"] for m in server.find_makers("laser_cut_bend", "US")["makers"]]
     assert "SendCutSend" in us
     rec = json.loads(log.read_text().splitlines()[0])

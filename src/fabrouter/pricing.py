@@ -1,0 +1,447 @@
+"""Instant rough price estimates: a transparent cost model, not a quote.
+
+price = per-order setup (programming, fixturing, machine prep) / quantity
+      + material (stock or powder, with waste)
+      + machine time x regional hourly rate
+      + small per-feature extras (bends, pierces)
+      x difficulty multipliers from the manufacturability check (setups, tight tolerance, tiny radii, deep holes)
+
+Every rate is a (low, high) band, so the answer is a range. Sources for the bands: machine-hour rates by country
+(vendor blogs, 2026: US $75-250/h CNC, DE $70-160, CN $30-90, India Rs 600-1,800); published online-service prices
+used as sanity anchors (MakerVerse 7075 L-bracket EUR 107 for 1 / EUR 74 each for 10; RapidDirect aluminium
+prototype $180 for 1, $50-60 each for 10; SendCutSend 1.6 mm aluminium bent part $70 for 1, $32 each for 10;
+UK MJF PA12 about GBP 0.20/cm3). Real quotes vary by +-50% or more with geometry, finish, material stock and shop load.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import cadquery as cq
+
+RATES_AS_OF = "2026-12"
+
+
+@dataclass(frozen=True)
+class Region:
+    name: str
+    currency: str
+    per_usd: float  # local currency per USD (fixed, for display; dated RATES_AS_OF)
+    cnc: tuple[float, float]  # machine + operator, local currency per hour
+    laser: tuple[float, float]
+    material: float  # material price factor vs US
+    print_factor: float  # additive service price factor vs US
+    setup_factor: float  # programming / admin labour factor vs US
+    minimum: tuple[float, float]  # order minimum, local currency: (machining, sheet/print)
+    lead_days: dict
+
+
+US_LEAD = dict(
+    cnc_milling=(5, 12),
+    cnc_turning=(5, 12),
+    laser_cut_bend=(3, 8),
+    sls_mjf=(4, 8),
+    fdm=(2, 6),
+)
+IN_LEAD = dict(cnc_milling=(3, 8), cnc_turning=(3, 8), laser_cut_bend=(3, 7), sls_mjf=(4, 8), fdm=(2, 5))
+CN_LEAD = dict(cnc_milling=(7, 15), cnc_turning=(7, 15), laser_cut_bend=(6, 12), sls_mjf=(5, 10), fdm=(5, 10))
+REGIONS = {
+    "US": Region(name="United States / Canada", currency="USD", per_usd=1.0, cnc=(75, 150), laser=(90, 180),
+                 material=1.0, print_factor=1.0, setup_factor=1.0, minimum=(30, 15), lead_days=US_LEAD),
+    "EU": Region(name="Europe / UK", currency="EUR", per_usd=0.92, cnc=(65, 130), laser=(80, 160),
+                 material=1.0, print_factor=0.95, setup_factor=0.95, minimum=(30, 15), lead_days=US_LEAD),
+    "CN": Region(name="China", currency="USD", per_usd=1.0, cnc=(25, 60), laser=(30, 70),
+                 material=0.8, print_factor=0.45, setup_factor=0.35, minimum=(15, 5), lead_days=CN_LEAD),
+    "IN": Region(name="India", currency="INR", per_usd=85.0, cnc=(700, 1800), laser=(900, 2200),
+                 material=0.85, print_factor=0.35, setup_factor=0.3, minimum=(800, 300), lead_days=IN_LEAD),
+}
+EU = {
+    "AT",
+    "BE",
+    "BG",
+    "CH",
+    "CY",
+    "CZ",
+    "DE",
+    "DK",
+    "EE",
+    "ES",
+    "FI",
+    "FR",
+    "GB",
+    "GR",
+    "HR",
+    "HU",
+    "IE",
+    "IS",
+    "IT",
+    "LT",
+    "LU",
+    "LV",
+    "MT",
+    "NL",
+    "NO",
+    "PL",
+    "PT",
+    "RO",
+    "SE",
+    "SI",
+    "SK",
+    "UK",
+}
+
+
+def region_for(country: str | None) -> Region:
+    c = (country or "US").strip().upper()[:2]
+    if c in REGIONS:
+        return REGIONS[c]
+    if c in EU:
+        return REGIONS["EU"]
+    return REGIONS["US"]  # online services price most of the world like the US
+
+
+@dataclass(frozen=True)
+class Material:
+    name: str
+    density: float  # g/cm3
+    usd_per_kg: tuple[float, float]  # small-quantity stock price
+    mrr: float  # roughing removal rate, cm3/min (3-axis, typical small-shop)
+    finish: float  # finishing rate, cm2/min
+    laser_m_min: float  # laser cut speed at ~2 mm, m/min
+    kind: str  # metal / plastic
+
+
+MATERIALS = {  # density g/cm3, USD/kg small-qty stock, roughing cm3/min, finishing cm2/min, laser m/min @2mm
+    "aluminium": Material("aluminium 6061", 2.70, (7, 14), 12, 25, 6, "metal"),
+    "aluminium_5052": Material("aluminium 5052", 2.68, (6, 12), 12, 25, 6, "metal"),
+    "aluminium_7075": Material("aluminium 7075", 2.81, (12, 22), 10, 20, 5, "metal"),
+    "steel": Material("mild steel", 7.85, (2.5, 6), 3.5, 10, 4, "metal"),
+    "stainless": Material("stainless steel 304", 8.0, (7, 14), 2, 6, 3, "metal"),
+    "brass": Material("brass C360", 8.5, (12, 18), 9, 20, 2, "metal"),
+    "copper": Material("copper", 8.96, (14, 22), 5, 12, 1.5, "metal"),
+    "titanium": Material("titanium Ti-6Al-4V", 4.43, (45, 90), 1, 3, 2, "metal"),
+    "pom": Material("POM (acetal)", 1.41, (12, 22), 20, 30, 0, "plastic"),
+    "nylon": Material("PA12 nylon", 1.01, (60, 120), 20, 30, 0, "plastic"),
+    "petg": Material("PETG", 1.27, (20, 35), 20, 30, 0, "plastic"),
+    "pla": Material("PLA", 1.24, (18, 30), 20, 30, 0, "plastic"),
+    "abs": Material("ABS", 1.04, (20, 35), 20, 30, 0, "plastic"),
+    "peek": Material("PEEK", 1.30, (150, 300), 12, 20, 0, "plastic"),
+}
+KEYWORDS = [
+    ("7075", "aluminium_7075"),
+    ("5052", "aluminium_5052"),
+    ("stainless", "stainless"),
+    ("304", "stainless"),
+    ("316", "stainless"),
+    ("alumin", "aluminium"),
+    ("6061", "aluminium"),
+    ("brass", "brass"),
+    ("copper", "copper"),
+    ("titan", "titanium"),
+    ("steel", "steel"),
+    ("ms ", "steel"),
+    ("pa12", "nylon"),
+    ("nylon", "nylon"),
+    ("pom", "pom"),
+    ("delrin", "pom"),
+    ("acetal", "pom"),
+    ("petg", "petg"),
+    ("pla", "pla"),
+    ("abs", "abs"),
+    ("asa", "abs"),
+    ("tpu", "petg"),
+    ("peek", "peek"),
+]
+# Which processes can actually use a material. Matched like KEYWORDS (first hit wins); unknown = any process.
+MATERIAL_PROCESSES = [
+    ("pa12", {"sls_mjf", "cnc_milling", "cnc_turning"}),  # PA12 is a powder-bed material, not an FDM filament
+    ("pa11", {"sls_mjf", "cnc_milling", "cnc_turning"}),
+    ("tpu", {"sls_mjf", "fdm"}),
+    ("nylon", {"sls_mjf", "fdm", "cnc_milling", "cnc_turning"}),
+    ("petg", {"fdm"}), ("pla", {"fdm"}), ("asa", {"fdm"}),
+    ("abs", {"fdm", "cnc_milling", "cnc_turning"}),
+    ("pom", {"cnc_milling", "cnc_turning"}), ("delrin", {"cnc_milling", "cnc_turning"}),
+    ("acetal", {"cnc_milling", "cnc_turning"}), ("peek", {"cnc_milling", "cnc_turning", "fdm"}),
+    ("titan", {"cnc_milling", "cnc_turning"}),
+    ("7075", {"cnc_milling", "cnc_turning"}),  # too crack-prone to bend
+    ("alumin", {"cnc_milling", "cnc_turning", "laser_cut_bend"}), ("steel", {"cnc_milling", "cnc_turning",
+                                                                             "laser_cut_bend"}),
+    ("brass", {"cnc_milling", "cnc_turning", "laser_cut_bend"}),
+    ("copper", {"cnc_milling", "cnc_turning", "laser_cut_bend"}),
+]
+
+
+def processes_for(material: str | None) -> set[str] | None:
+    m = (material or "").lower()
+    for kw, procs in MATERIAL_PROCESSES:
+        if kw in m:
+            return procs
+    return None
+
+
+DEFAULT_MATERIAL = dict(
+    cnc_milling="aluminium",
+    cnc_turning="aluminium",
+    laser_cut_bend="steel",
+    sls_mjf="nylon",
+    fdm="petg",
+)
+
+
+# What a buyer should know before using a material: heat, sunlight, water, food contact, load. Typical values; check
+# the maker's datasheet for anything safety-relevant.
+CAVEATS = {
+    "PLA": ["Softens from about 55-60 C: not for cars in the sun, hot drinks or near motors.",
+            "Brittle and creeps under steady load; not for structural or load-bearing clips."],
+    "PETG": ["Softens from about 75-80 C.",
+             "Printed parts are not food-safe as made: layer lines trap bacteria."],
+    "ABS": ["Yellows and gets brittle in sunlight unless painted or coated.", "Softens from about 95-100 C."],
+    "PA12 nylon": ["Absorbs some moisture, so sizes shift slightly in humid air.",
+                   "Holds load to roughly 80-95 C; grey and slightly porous unless dyed or sealed."],
+    "mild steel": ["Rusts: specify a coating (powder coat, zinc plate, paint) unless it stays dry and oiled."],
+    "stainless steel 304": ["Pits in salt water and pool chemicals: use 316 for marine or chloride exposure."],
+    "aluminium 6061": ["Anodise for wear and corrosion resistance; bare aluminium scratches easily."],
+    "aluminium 7075": ["Very strong but not weldable and cracks if bent; poor in salt air unless anodised."],
+    "brass C360": ["Contains lead: not for drinking-water or food contact."],
+    "copper": ["Tarnishes; soft, so threads and thin features damage easily."],
+    "POM (acetal)": ["Very hard to glue or paint; great for gears and sliding parts."],
+}
+PROCESS_CAVEATS = {
+    "fdm": ["FDM parts are weakest between layers: orient so the main load runs along the layers, not across them."],
+}
+
+
+def caveats(material_name: str, process: str) -> list[str]:
+    return [*CAVEATS.get(material_name, []), *PROCESS_CAVEATS.get(process, [])]
+
+
+def material_for(name: str | None, process: str) -> tuple[Material, bool]:
+    """(material, guessed). Unknown names fall back to the usual material for the process."""
+    m = f"{(name or '').lower()} "
+    for kw, key in KEYWORDS:
+        if kw in m:
+            return MATERIALS[key], False
+    return MATERIALS[DEFAULT_MATERIAL[process]], True
+
+
+def _bends(shape: cq.Shape, t: float) -> int:
+    """A bend is a pair of coaxial partial cylinders (inner and outer) about one sheet thickness apart in radius.
+    Rounded plate corners are single faces, so they are not counted."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+
+    cyls = []
+    for f in shape.Faces():
+        if f.geomType() != "CYLINDER":
+            continue
+        u0, u1, _, _ = f._uvBounds()
+        if abs(u1 - u0) >= math.pi * 1.9:
+            continue
+        c = BRepAdaptor_Surface(f.wrapped).Cylinder()
+        ax = c.Axis()
+        d, o = ax.Direction(), ax.Location()
+        cyls.append(((d.X(), d.Y(), d.Z()), (o.X(), o.Y(), o.Z()), c.Radius()))
+    used, bends = set(), 0
+    for a in range(len(cyls)):
+        if a in used:
+            continue
+        da, oa, ra = cyls[a]
+        for b in range(a + 1, len(cyls)):
+            if b in used:
+                continue
+            db, ob, rb = cyls[b]
+            if abs(abs(sum(x * y for x, y in zip(da, db))) - 1) > 1e-4:
+                continue
+            v = tuple(ob[k] - oa[k] for k in range(3))
+            along = sum(v[k] * da[k] for k in range(3))
+            off = math.sqrt(max(sum(x * x for x in v) - along * along, 0))
+            if off < 1e-3 and 0.5 * t <= abs(ra - rb) <= 1.5 * t:
+                used |= {a, b}
+                bends += 1
+                break
+    return bends
+
+
+def _holes(shape: cq.Shape) -> int:
+    return (
+        sum(1 for e in shape.Edges() if e.geomType() == "CIRCLE" and e.IsClosed()) // 2
+    )
+
+
+def _difficulty(report: dict | None) -> tuple[float, float, list[str]]:
+    """Cost multipliers (low, high) and the reasons, from the manufacturability check."""
+    lo = hi = 1.0
+    why = []
+    if not report:
+        return lo, hi, why
+    codes = {i["code"]: i for i in report.get("issues", [])}
+    setups = report.get("facts", {}).get("setups_needed")
+    if setups and setups > 2:
+        lo, hi = lo * (1 + 0.1 * (setups - 2)), hi * (1 + 0.2 * (setups - 2))
+        why.append(f"{setups} machining setups (each flip adds fixturing and handling)")
+    if "TOLERANCE_TIGHT" in codes:
+        lo, hi = lo * 1.2, hi * 1.5
+        why.append("tolerance tighter than standard (slower cuts, inspection)")
+    if "SMALL_INTERNAL_RADIUS" in codes:
+        lo, hi = lo * 1.1, hi * 1.3
+        why.append("internal radii under 1 mm need small, slow tools")
+    if "DEEP_HOLE" in codes:
+        lo, hi = lo * 1.05, hi * 1.15
+        why.append("deep holes need peck drilling or gun drills")
+    if "UNDERCUT" in codes:
+        lo, hi = lo * 1.3, hi * 2.0
+        why.append("undercuts need special cutters or 5-axis")
+    if "OFF_AXIS_FEATURES" in codes:
+        lo, hi = lo * 1.15, hi * 1.4
+        why.append("off-axis holes or flats need live tooling or a second (milling) operation")
+    return lo, hi, why
+
+
+def estimate(
+    shape: cq.Shape,
+    process: str,
+    quantity: int = 1,
+    country: str | None = None,
+    material: str | None = None,
+    report: dict | None = None,
+    thickness: float | None = None,
+) -> dict:
+    """Rough price range per part and for the order, in the buyer's region currency."""
+    reg = region_for(country)
+    mat, guessed = material_for(material, process)
+    warnings: list[str] = []
+    allowed = processes_for(material)
+    if material and not guessed and allowed is not None and process not in allowed:
+        warnings.append(f"{material} is not made by {process}; priced as {MATERIALS[DEFAULT_MATERIAL[process]].name}. "
+                        f"{material} suits: {', '.join(sorted(allowed))}.")
+        mat, guessed = MATERIALS[DEFAULT_MATERIAL[process]], True
+    elif not material:
+        warnings.append(f"No material given; priced as {mat.name}, the usual choice for {process}. Say the material "
+                        "if the part must take heat, sun, load, chemicals or food contact.")
+    elif guessed:
+        warnings.append(f"Material '{material}' not recognised; priced as {mat.name}.")
+    q = max(int(quantity), 1)
+    bb = shape.BoundingBox()
+    dims = sorted((bb.xlen, bb.ylen, bb.zlen))
+    vol = shape.Volume() / 1000  # cm3
+    area = shape.Area() / 100  # cm2
+    usd = 1 / reg.per_usd
+    # each component as (low, high) in local currency: setup is per order, the rest per part
+    setup = material_cost = machine = extras = (0.0, 0.0)
+    assumptions = []
+    if process in ("cnc_milling", "cnc_turning"):
+        if process == "cnc_milling":
+            stock = (bb.xlen + 4) * (bb.ylen + 4) * (bb.zlen + 4) / 1000
+            setups = (report or {}).get("facts", {}).get("setups_needed") or 2
+            prog_h = (0.4 + 0.2 * setups, 0.8 + 0.4 * setups)
+            handling_min = 6 * setups
+        else:
+            dia, length = (
+                dims[1] + 3,
+                dims[2] + 5,
+            )  # round bar over the largest cross-section
+            stock = math.pi * (dia / 2) ** 2 * length / 1000
+            prog_h = (0.3, 0.7)
+            handling_min = 4
+        removed = max(stock - vol, 0)
+        ops = (report or {}).get("facts", {}).get("callout_ops", {})
+        cutting = (removed / mat.mrr + area / mat.finish + 0.5 * _holes(shape)
+                   + 0.6 * ops.get("taps", 0) + 1.0 * ops.get("reams", 0) + 4.0 * ops.get("tight_features", 0))
+        # batches: cutting gets faster (tuned toolpaths, fixtures), loading much faster (bar feeder, pallets)
+        minutes = cutting * max(q ** -0.1, 0.6) + handling_min * max(q ** -0.35, 0.12)
+        setup = tuple(h * r for h, r in zip(prog_h, reg.cnc))  # programming + fixturing
+        kg = stock * mat.density / 1000 * 1.15
+        material_cost = tuple(kg * p * reg.material / usd for p in mat.usd_per_kg)
+        machine = tuple(minutes / 60 * r for r in reg.cnc)
+        assumptions.append(
+            f"stock {stock:.0f} cm3, about {minutes:.0f} machine-minutes per part"
+        )
+    elif process == "laser_cut_bend":
+        t = thickness or (report or {}).get("facts", {}).get("sheet_thickness_mm") or dims[0]
+        t = max(t, 0.3)
+        sheet_area = vol * 1000 / t / 100  # cm2 of sheet; exact for constant thickness
+        cut_m = (
+            max(area - 2 * sheet_area, 0) * 100 / t / 1000
+        )  # edge area / thickness = cut length
+        bends = _bends(shape, t)
+        holes = _holes(shape)
+        speed = max(mat.laser_m_min * 2.0 / max(t, 0.5), 0.3)
+        minutes = (cut_m / speed + 0.02 * holes) + (1.5 + 0.7 * bends) * max(q ** -0.3, 0.2)  # handling shrinks
+        setup = tuple(r * (0.25 + 0.15 * bends) for r in reg.laser)
+        kg = sheet_area * t / 10 * mat.density / 1000 * 1.6  # nesting waste
+        material_cost = tuple(kg * p * reg.material / usd for p in mat.usd_per_kg)
+        machine = tuple(minutes / 60 * r for r in reg.laser)
+        extras = tuple(bends * b * r / us for b, r, us in zip((1.0, 3.0), reg.laser, REGIONS["US"].laser))
+        assumptions.append(
+            f"{t:.1f} mm sheet, {sheet_area:.0f} cm2 blank, {cut_m:.2f} m cut, {bends} bend(s)"
+        )
+    elif process == "sls_mjf":
+        box = dims[0] * dims[1] * dims[2] / 1000
+        material_cost = tuple(x * vol * reg.print_factor / usd for x in (0.30, 0.70))  # powder
+        machine = tuple((b * box + c) * reg.print_factor / usd for b, c in ((0.02, 2), (0.05, 6)))  # build space
+        setup = (15, 40)
+        setup = tuple(x * reg.print_factor / usd for x in setup)
+        assumptions.append(
+            f"{vol:.1f} cm3 of powder-bed nylon, {box:.0f} cm3 build box"
+        )
+    elif process == "fdm":
+        grams = vol * mat.density * 0.6  # ~60% of solid with walls + infill
+        hours = vol * 0.6 / 12 + 0.25
+        material_cost = tuple(grams * g * reg.print_factor / usd for g in (0.06, 0.15))  # filament at service rates
+        machine = tuple(hours * h * reg.print_factor / usd for h in (2, 5))
+        setup = tuple(x * reg.print_factor / usd for x in (2, 8))
+        assumptions.append(f"about {grams:.0f} g of filament, {hours:.1f} h print")
+    else:
+        raise ValueError(f"unknown process {process}")
+    dlo, dhi, why = _difficulty(report)
+    ops = (report or {}).get("facts", {}).get("callout_ops", {})
+    if ops.get("taps"):
+        why.append(f"{ops['taps']} tapped hole(s)")
+    if ops.get("reams"):
+        why.append(f"{ops['reams']} reamed/fitted bore(s)")
+    if ops.get("tight_features"):
+        why.append(f"{ops['tight_features']} feature(s) with a tight tolerance (inspection)")
+    per_part = (
+        material_cost[0] + machine[0] + extras[0],
+        material_cost[1] + machine[1] + extras[1],
+    )
+    unit = ((setup[0] / q + per_part[0]) * dlo, (setup[1] / q + per_part[1]) * dhi)
+    total = (unit[0] * q, unit[1] * q)
+    minimum = reg.minimum[0 if process in ("cnc_milling", "cnc_turning") else 1]
+    if total[0] < minimum:  # online services have an order minimum
+        total = (minimum, max(total[1], minimum))
+        unit = (total[0] / q, total[1] / q)
+    mid = lambda p: round((p[0] + p[1]) / 2, 2)  # noqa: E731
+    lead = reg.lead_days.get(process)
+    return dict(
+        currency=reg.currency,
+        region=reg.name,
+        material=mat.name,
+        material_source="given" if not guessed else ("default (none given)" if not material else "substituted"),
+        material_notes=caveats(mat.name, process),
+        quantity=q,
+        unit_price=[_round(unit[0]), _round(unit[1])],
+        total=[_round(total[0]), _round(total[1])],
+        breakdown_mid=dict(
+            setup_per_order=mid(setup),
+            material_per_part=mid(material_cost),
+            machine_per_part=mid(machine),
+            extras_per_part=mid(extras),
+        ),
+        cost_drivers=why or ["no unusual cost drivers found"],
+        lead_time_business_days=list(lead) if lead else None,
+        assumptions=assumptions
+        + ["excludes finishing (anodise, paint), hardware, shipping and duties"],
+        rates_as_of=RATES_AS_OF,
+        **({"warnings": warnings} if warnings else {}),
+        note="Rough estimate from a cost model, not a quote: real prices commonly differ by +-50%. "
+        "Upload the STEP (and PDF drawing) to a maker for a binding price.",
+    )
+
+
+def _round(x: float) -> float:
+    if x >= 1000:
+        return float(round(x, -1))
+    if x >= 100:
+        return float(round(x))
+    return round(x, 2)
