@@ -69,3 +69,17 @@ def test_blind_vs_thru():
     m = server.TEMPLATES["enclosure"]
     hs = find_holes(m.make().val())
     assert sum(not h.thru for h in hs) == 4 and sum(h.thru for h in hs) == 1
+
+
+def test_hole_entering_a_curved_surface_has_its_real_depth():
+    rod = cq.Workplane("YZ").circle(9).extrude(100)
+    rod = rod.cut(cq.Workplane("XY").circle(3.1).extrude(8).translate((50, 0, -9.5))).val()  # socket from below
+    (h,) = find_holes(rod)
+    assert h.diameter == 6.2 and not h.thru and 7 < h.depth < 8.5
+
+
+def test_cross_hole_through_a_tube_is_one_through_hole():
+    tube = cq.Workplane("YZ").circle(10).extrude(50).faces("<X").workplane().hole(12)
+    tube = tube.cut(cq.Workplane("XY").circle(2).extrude(30).translate((25, 0, -15))).val()
+    cross = [h for h in find_holes(tube) if h.diameter == 4.0]
+    assert len(cross) == 1 and cross[0].thru

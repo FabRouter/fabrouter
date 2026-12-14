@@ -1,105 +1,358 @@
 {
-  "last_checked": "2026-12-14",
-  "note": "Public info only; ships_to '*' = worldwide per the service. Verify current terms before ordering. No affiliation unless stated.",
-  "makers": [
-    {
-      "name": "SendCutSend",
-      "url": "https://sendcutsend.com",
-      "processes": [
-        "laser_cut_bend"
-      ],
-      "ships_to": [
-        "US",
-        "CA"
-      ],
-      "kind": "online_instant_quote",
-      "notes": "No third-party carrier accounts."
-    },
-    {
-      "name": "OSH Cut",
-      "url": "https://www.oshcut.com",
-      "processes": [
-        "laser_cut_bend"
-      ],
-      "ships_to": [
-        "US"
-      ],
-      "kind": "online_instant_quote",
-      "notes": "International policy not confirmed."
-    },
-    {
-      "name": "Xometry",
-      "url": "https://www.xometry.com",
-      "processes": [
-        "cnc_milling",
-        "cnc_turning",
-        "laser_cut_bend",
-        "sls_mjf",
-        "fdm"
-      ],
-      "ships_to": [
-        "*"
-      ],
-      "kind": "marketplace",
-      "notes": "Outside US: your own FedEx/UPS/DHL account; you pay duties."
-    },
-    {
-      "name": "Protolabs Network (Hubs)",
-      "url": "https://www.hubs.com",
-      "processes": [
-        "cnc_milling",
-        "cnc_turning",
-        "laser_cut_bend",
-        "sls_mjf",
-        "fdm"
-      ],
-      "ships_to": [
-        "*"
-      ],
-      "kind": "marketplace",
-      "notes": "Customs handled for US/UK/EU; elsewhere buyer clears customs."
-    },
-    {
-      "name": "Craftcloud",
-      "url": "https://craftcloud3d.com",
-      "processes": [
-        "sls_mjf",
-        "fdm"
-      ],
-      "ships_to": [
-        "*"
-      ],
-      "kind": "marketplace",
-      "notes": "Compares 3D-printing vendors incl. local ones (e.g. India)."
-    },
-    {
-      "name": "JLC3DP / JLCCNC",
-      "url": "https://jlc3dp.com",
-      "processes": [
-        "cnc_milling",
-        "cnc_turning",
-        "sls_mjf",
-        "fdm"
-      ],
-      "ships_to": [
-        "*"
-      ],
-      "kind": "online_instant_quote",
-      "notes": "Ships from China; recipient pays duties; ~1-3 weeks."
-    },
-    {
-      "name": "iMake (Hyderabad)",
-      "url": "https://www.imake.in",
-      "processes": [
-        "cnc_milling",
-        "laser_cut_bend",
-        "fdm"
-      ],
-      "ships_to": [
-        "IN"
-      ],
-      "kind": "local_shop",
-      "notes": "STEP by email/WhatsApp; 3-5 working days claimed; 50% advance first order."
-    }
-  ]
+ "last_checked": "2026-12-14",
+ "note": "Public info only; ships_to '*' = worldwide per the service. Verify current terms before ordering. No affiliation unless stated.",
+ "makers": [
+  {
+   "name": "SendCutSend",
+   "url": "https://sendcutsend.com",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "ships_to": [
+    "US",
+    "CA"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "No third-party carrier accounts."
+  },
+  {
+   "name": "OSH Cut",
+   "url": "https://www.oshcut.com",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "ships_to": [
+    "US"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "International policy not confirmed."
+  },
+  {
+   "name": "Xometry",
+   "url": "https://www.xometry.com",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning",
+    "laser_cut_bend",
+    "sls_mjf",
+    "fdm"
+   ],
+   "ships_to": [
+    "*"
+   ],
+   "kind": "marketplace",
+   "notes": "Outside US: your own FedEx/UPS/DHL account; you pay duties."
+  },
+  {
+   "name": "Protolabs Network (Hubs)",
+   "url": "https://www.hubs.com",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning",
+    "laser_cut_bend",
+    "sls_mjf",
+    "fdm"
+   ],
+   "ships_to": [
+    "*"
+   ],
+   "kind": "marketplace",
+   "notes": "Customs handled for US/UK/EU; elsewhere buyer clears customs."
+  },
+  {
+   "name": "Craftcloud",
+   "url": "https://craftcloud3d.com",
+   "processes": [
+    "sls_mjf",
+    "fdm"
+   ],
+   "ships_to": [
+    "*"
+   ],
+   "kind": "marketplace",
+   "notes": "Compares 3D-printing vendors incl. local ones (e.g. India)."
+  },
+  {
+   "name": "JLC3DP / JLCCNC",
+   "url": "https://jlc3dp.com",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning",
+    "sls_mjf",
+    "fdm"
+   ],
+   "ships_to": [
+    "*"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Ships from China; recipient pays duties; ~1-3 weeks."
+  },
+  {
+   "name": "Makenica",
+   "url": "https://makenica.com/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning",
+    "fdm",
+    "sls_mjf"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": null,
+   "kind": "online_instant_quote",
+   "notes": "Upload CAD at console.makenica.com for an instant quote (CNC and 3D printing). Min order 1 part. GST invoice and PAN-India shipping stated. Bengaluru HQ. No laser or sheet metal.",
+   "country": "IN"
+  },
+  {
+   "name": "iamRapid (Dexterous Manufacturing Lab)",
+   "url": "https://iamrapid.com/",
+   "processes": [
+    "fdm",
+    "sls_mjf"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": null,
+   "kind": "online_instant_quote",
+   "notes": "Instant quote for FDM, SLA, SLS and MJF from STL/STEP/IGES. India-wide tracked delivery, GST invoices. Published: PLA from Rs3/g, PA12 SLS Rs30/cm3, MJF Rs35/cm3 (Apr 2026).",
+   "country": "IN"
+  },
+  {
+   "name": "Thingbits 3D Printing",
+   "url": "https://www.thingbits.in/3d-printing",
+   "processes": [
+    "fdm"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": null,
+   "kind": "online_instant_quote",
+   "notes": "Instant quote without an account; STL/OBJ up to 50 MB; PLA, PETG, ABS; prices include GST; ships across India.",
+   "country": "IN"
+  },
+  {
+   "name": "Unique3D",
+   "url": "https://unique3d.in/",
+   "processes": [
+    "fdm",
+    "laser_cut_bend"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Bengaluru",
+   "kind": "online_instant_quote",
+   "notes": "Instant browser price. Printing from STL/STEP/3MF; laser from DXF/SVG; bending up to 3 mm. Minimum Rs249 (print) / Rs999 (laser) incl. delivery; GST invoice; 2-3 (print) / 4-6 (laser) working days.",
+   "country": "IN"
+  },
+  {
+   "name": "TensorCut",
+   "url": "https://tensorcut.in/",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Bengaluru",
+   "kind": "online_instant_quote",
+   "notes": "Instant laser-cutting quote from DXF (up to 100 MB); bending quoted by their team. No MOQ; delivery across India in 3-7 days.",
+   "country": "IN"
+  },
+  {
+   "name": "247 Cut Bend (Rishi Laser)",
+   "url": "https://247cutbend.in/",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Vadodara",
+   "kind": "online_quote",
+   "notes": "Upload STEP/DXF/DWG/PDF without an account; quote within 3 hours. No MOQ for mild steel/stainless; aluminium and copper need 20+ pieces. GST invoice; 2-3 days to Maharashtra, 8-10 to the south.",
+   "country": "IN"
+  },
+  {
+   "name": "iMake",
+   "url": "https://www.imake.in",
+   "processes": [
+    "cnc_milling",
+    "laser_cut_bend",
+    "fdm",
+    "sls_mjf"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Hyderabad",
+   "kind": "online_quote",
+   "notes": "Upload CAD on the site or send STEP/DXF; engineers quote, usually same business day. Min 1 piece. 3-axis milling (no turning listed), fibre and CO2 lasers, SLS. Delivers across India.",
+   "country": "IN"
+  },
+  {
+   "name": "Imaginarium",
+   "url": "https://imaginarium.io",
+   "processes": [
+    "sls_mjf",
+    "cnc_milling"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Mumbai",
+   "kind": "online_quote",
+   "notes": "Andheri (E), Mumbai. Quote form takes STL/STEP/IGES/3MF/DXF up to 250 MB. Min order 1; MJF 3-7 days, CNC 5-14 days. Also DMLS, SLA, vacuum casting; 3- and 5-axis milling.",
+   "country": "IN"
+  },
+  {
+   "name": "Venus Metal Craft",
+   "url": "https://venusmetalcraft.com/",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Mumbai",
+   "kind": "local_shop",
+   "notes": "Vasai East. Fibre laser (MS to 12 mm, SS to 6 mm, Al/brass/copper to 3 mm) and press brake. Request-a-quote form or send DXF/PDF. GST-registered.",
+   "country": "IN"
+  },
+  {
+   "name": "Regal Profile",
+   "url": "https://regalprofile.in/services/laser-cutting",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Mumbai",
+   "kind": "local_shop",
+   "notes": "Mazgaon, Mumbai. Laser cutting of mild steel only (no bending). Upload DXF/DWG/PDF. Minimum order Rs5,000; indicative Rs84-90/kg. GST-registered.",
+   "country": "IN"
+  },
+  {
+   "name": "Khan Steels & Profile",
+   "url": "https://khansteelsandprofile.com/laser-cutting-mumbai/",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "ships_to": [],
+   "city": "Mumbai",
+   "kind": "local_shop",
+   "notes": "Govandi, Mumbai. Laser cutting (steel, SS, Al, copper, brass, acrylic); bending not mentioned. Send DXF/DWG/STEP. Min 1 piece; courier within Maharashtra.",
+   "country": "IN"
+  },
+  {
+   "name": "Robocon CNC",
+   "url": "https://roboconcnc.com/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning"
+   ],
+   "ships_to": [],
+   "city": "Pune",
+   "kind": "local_shop",
+   "notes": "Katraj, Pune. Quote form for STEP/IGES/PDF/DXF, reply within 24 h. No MOQ (small setup charge for 1-10 pieces). 5-axis milling, turning, mill-turn.",
+   "country": "IN"
+  },
+  {
+   "name": "Steelshift Technologies",
+   "url": "https://www.steelshift.in/sheet-metal-fabrication-bangalore",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "ships_to": [],
+   "city": "Bengaluru",
+   "kind": "local_shop",
+   "notes": "Fibre laser and CNC press brake. Email DXF/DWG/STEP/PDF, quote within 24 business hours. Min 1 piece. GST-registered.",
+   "country": "IN"
+  },
+  {
+   "name": "NEX-G Laser Fab",
+   "url": "https://nexglaserfab.com/",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Bengaluru",
+   "kind": "local_shop",
+   "notes": "Jigani. 3 kW fibre laser (MS 16, SS 10, Al 8 mm), 340 t press brake. Upload DXF/DWG/PDF. No minimum; supplies across India. GST-registered.",
+   "country": "IN"
+  },
+  {
+   "name": "TruLight LaserTech",
+   "url": "https://www.trulightlasertech.com/truelight-haryana-city.php",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Sonipat (Delhi NCR)",
+   "kind": "local_shop",
+   "notes": "HSIIDC Rai, Sonipat. Laser cutting and CNC bending; send DXF/DWG with material, thickness and quantity. No MOQ; supplies pan-India.",
+   "country": "IN"
+  },
+  {
+   "name": "Sakshi Tools",
+   "url": "https://sakshitools.com/cnc-laser-cutting-faridabad/",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "ships_to": [],
+   "city": "Faridabad (Delhi NCR)",
+   "kind": "local_shop",
+   "notes": "Laser cutting, press-brake forming and rolling. Quote form takes DXF/DWG/STEP/PDF.",
+   "country": "IN"
+  },
+  {
+   "name": "Inspray Systems",
+   "url": "https://www.inspraysystems.com/sheet-metal-fabrication.html",
+   "processes": [
+    "laser_cut_bend",
+    "cnc_milling",
+    "cnc_turning"
+   ],
+   "ships_to": [],
+   "city": "Hyderabad",
+   "kind": "local_shop",
+   "notes": "Cherlapally, Hyderabad. Fibre laser, press-brake bending, CNC turning and milling. Send STEP/DXF/PDF; same-day quote and free DFM. GST-registered.",
+   "country": "IN"
+  },
+  {
+   "name": "Printlay",
+   "url": "https://printlay.in/get-a-quote",
+   "processes": [
+    "fdm",
+    "sls_mjf"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Chennai",
+   "kind": "online_quote",
+   "notes": "Engineer-prepared quote within about 1 business day; upload STL/STEP (5 MB each). FDM, SLA, SLS, DMLS.",
+   "country": "IN"
+  },
+  {
+   "name": "Sanjay Industries",
+   "url": "https://www.sanjayindustries.net/services/cnc-laser-cutting-services/1",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "ships_to": [],
+   "city": "Ahmedabad",
+   "kind": "local_shop",
+   "notes": "Vatva GIDC, Ahmedabad. Fibre, CO2 and tube lasers plus press brake. Send DXF/DWG/PDF; same-day quote. Delivery in Ahmedabad/Gandhinagar.",
+   "country": "IN"
+  }
+ ]
 }

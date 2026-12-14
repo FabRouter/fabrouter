@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fabrouter"
-version = "0.2.0"
+version = "0.3.0"
 description = "Your agent designs it. FabRouter gets it made. Open part templates, manufacturability checks and an MCP connector for AI agents."
 readme = "README.md"
 license = "Apache-2.0"
@@ -29,7 +29,7 @@ fabrouter-check = "fabrouter.checker:main"
 fabrouter-drawing = "fabrouter.drawing:main"
 
 [project.urls]
-Homepage = "https://fabrouter.ai"
+Homepage = "https://github.com/FabRouter/fabrouter"
 Repository = "https://github.com/fabrouter/fabrouter"
 
 [tool.hatch.build.targets.wheel]

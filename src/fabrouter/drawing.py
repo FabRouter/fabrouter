@@ -66,6 +66,7 @@ class DrawingInfo:
     notes: list[str] = field(default_factory=list)
     revision: str = "A"
     key_dims: dict[str, float] = field(default_factory=dict)
+    callouts: list[dict] = field(default_factory=list)
 
 
 def _polylines(shapes: list[cq.Shape]) -> list[Polyline]:
@@ -119,64 +120,69 @@ class Hole:
     thru: bool = True
 
 
+def _callout_notes(callouts: list[dict]) -> list[str]:
+    from fabrouter.callouts import drawing_notes
+
+    return drawing_notes(callouts)
+
+
+def _spec(diameter: float, callouts: list[dict]) -> str:
+    from fabrouter.callouts import spec_for
+
+    return spec_for(diameter, callouts)
+
+
 def find_holes(shape: cq.Shape) -> list[Hole]:
-    """Round holes/bores: one entry per hole axis, centre at the lowest end along the axis."""
-    groups: dict[tuple, list[tuple[float, float, float]]] = {}
-    for e in shape.Edges():
-        if e.geomType() != "CIRCLE" or not e.IsClosed():
-            continue
-        circ = e._geomAdaptor().Circle()
-        d = round(2 * circ.Radius(), 3)
-        ax = circ.Axis().Direction()
-        axis = max(
-            (("X", abs(ax.X())), ("Y", abs(ax.Y())), ("Z", abs(ax.Z()))),
-            key=lambda t: t[1],
-        )[0]
-        c = circ.Location()
-        ctr = (round(c.X(), 3), round(c.Y(), 3), round(c.Z(), 3))
-        line = tuple(v for k, v in zip("XYZ", ctr) if k != axis)
-        groups.setdefault((d, axis, line), []).append(ctr)
-    # keep only true holes: a cylindrical face bounded by the circle that is concave (material outside)
-    holes = []
-    for (d, axis, _), centres in groups.items():
-        i = "XYZ".index(axis)
-        lo = min(centres, key=lambda c: c[i])
-        hi = max(centres, key=lambda c: c[i])
-        depth = hi[i] - lo[i]
-        step = [0.0, 0.0, 0.0]
-        step[i] = 0.05
-        beyond_lo = cq.Vector(*lo) - cq.Vector(*step)
-        beyond_hi = cq.Vector(*hi) + cq.Vector(*step)
-        thru = not (shape.isInside(beyond_lo) or shape.isInside(beyond_hi))
-        holes.append(Hole(d, axis, lo, round(depth, 3), thru))
-    inner = _concave_diameters(shape)
-    return sorted(
-        (h for h in holes if h.diameter in inner), key=lambda h: (h.diameter, h.center)
-    )
-
-
-def _concave_diameters(shape: cq.Shape) -> set[float]:
-    """Diameters of cylindrical faces whose normal points to the axis (holes, not bosses)."""
-    out: set[float] = set()
+    """Round, axis-aligned holes and bores, one entry per hole: centre at the lowest end along the axis, depth
+    from the hole wall itself. Works from the cylindrical wall faces, not their rim circles, so a hole that
+    starts on a curved surface (no circular entry edge) still gets its true depth, and a wall split into
+    several faces (common in imported STEP) still counts as one hole."""
+    groups: dict[tuple, dict] = {}
     for f in shape.Faces():
-        if f.geomType() != "CYLINDER":
+        if f.geomType() != "CYLINDER" or not _is_concave(f):
             continue
         cyl = BRepAdaptor_Surface(f.wrapped).Cylinder()
-        r = cyl.Radius()
-        u0, u1, v0, v1 = f._uvBounds()
-        if abs(u1 - u0) < math.pi * 1.9:  # partial arc: fillet/bend, not a hole
+        dv = cyl.Axis().Direction()
+        comps = (abs(dv.X()), abs(dv.Y()), abs(dv.Z()))
+        i = max(range(3), key=lambda k: comps[k])
+        if comps[i] < 0.999:  # tilted hole: not representable in an axis-based hole table
             continue
-        p = f.positionAt(0.5, 0.5)
-        nrm = f.normalAt(p)
-        ax = cyl.Axis()
-        o = ax.Location()
-        dvec = ax.Direction()
-        v = cq.Vector(p.x - o.X(), p.y - o.Y(), p.z - o.Z())
-        along = v.dot(cq.Vector(dvec.X(), dvec.Y(), dvec.Z()))
-        radial = v - cq.Vector(dvec.X(), dvec.Y(), dvec.Z()) * along
-        if radial.Length > 0 and nrm.dot(radial) < 0:
-            out.add(round(2 * r, 3))
-    return out
+        o = cyl.Axis().Location()
+        oc = (o.X(), o.Y(), o.Z())
+        line = tuple(round(oc[k], 2) for k in range(3) if k != i)
+        bb = f.BoundingBox()
+        lo, hi = (bb.xmin, bb.ymin, bb.zmin)[i], (bb.xmax, bb.ymax, bb.zmax)[i]
+        u0, u1, _, _ = f._uvBounds()
+        g = groups.setdefault((round(2 * cyl.Radius(), 3), "XYZ"[i], line), dict(span=0.0, lo=lo, hi=hi))
+        g["span"] += abs(u1 - u0)
+        g["lo"], g["hi"] = min(g["lo"], lo), max(g["hi"], hi)
+    holes = []
+    for (d, axis, line), g in groups.items():
+        if g["span"] < math.pi * 1.9:  # partial arc: fillet, slot end or bend, not a hole
+            continue
+        i = "XYZ".index(axis)
+        it = iter(line)
+        lo = tuple(round(g["lo"], 3) if k == i else next(it) for k in range(3))
+        hi = tuple(round(g["hi"], 3) if k == i else v for k, v in enumerate(lo))
+        step = [0.0, 0.0, 0.0]
+        step[i] = 0.05
+        thru = not (shape.isInside(cq.Vector(*lo) - cq.Vector(*step)) or shape.isInside(cq.Vector(*hi) + cq.Vector(*step)))
+        holes.append(Hole(d, axis, lo, round(g["hi"] - g["lo"], 3), thru))
+    return sorted(holes, key=lambda h: (h.diameter, h.center))
+
+
+def _is_concave(f: cq.Face) -> bool:
+    """True when the cylinder's material is outside it (a hole), false for a boss or shaft."""
+    cyl = BRepAdaptor_Surface(f.wrapped).Cylinder()
+    u0, u1, v0, v1 = f._uvBounds()
+    p = f.positionAt(0.5, 0.5)
+    nrm = f.normalAt(p)
+    ax = cyl.Axis()
+    o, dvec = ax.Location(), ax.Direction()
+    dv = cq.Vector(dvec.X(), dvec.Y(), dvec.Z())
+    v = cq.Vector(p.x - o.X(), p.y - o.Y(), p.z - o.Z())
+    radial = v - dv * v.dot(dv)
+    return radial.Length > 0 and nrm.dot(radial) < 0
 
 
 def _pick_scale(projs: dict[str, Projection], cell_w: float, cell_h: float) -> float:
@@ -287,7 +293,8 @@ def _dim(
 
 
 def _fmt(v: float) -> str:
-    return f"{v:.2f}".rstrip("0").rstrip(".")
+    out = f"{v:.2f}".rstrip("0").rstrip(".")
+    return "0" if out in ("-0", "") else out
 
 
 @dataclass
@@ -370,11 +377,12 @@ def make_pdf(
         "3D STEP MODEL IS THE MASTER GEOMETRY; THIS SHEET IS FOR REFERENCE AND INSPECTION.",
         *(extra_notes or []),
         *info.notes,
-        "DESIGN RESPONSIBILITY: CUSTOMER. GENERATED WITH FABROUTER (fabrouter.ai).",
+        *_callout_notes(info.callouts),
+        "DESIGN RESPONSIBILITY: CUSTOMER. GENERATED WITH FABROUTER (github.com/FabRouter/fabrouter).",
     ]
     key_items = list(info.key_dims.items())
     key_rows = math.ceil(len(key_items) / 3)
-    hole_rows = [("ID", "DIA", "X", "Y", "Z", "AXIS", "DEPTH")] + [
+    hole_rows = [("ID", "DIA", "X", "Y", "Z", "AXIS", "DEPTH", "SPEC")] + [
         (
             f"H{i + 1}",
             "Ø" + _fmt(h.diameter),
@@ -383,6 +391,7 @@ def make_pdf(
             _fmt(h.center[2] - bb.zmin),
             h.axis,
             "THRU" if h.thru else _fmt(h.depth),
+            _spec(h.diameter, info.callouts),
         )
         for i, h in enumerate(holes)
     ]
@@ -490,7 +499,7 @@ def make_pdf(
             if col == 2 or i == len(key_items) - 1:
                 y -= line_h
     y -= line_h / 2
-    cols = [0, 16, 40, 64, 88, 112, 130]
+    cols = [0, 12, 30, 50, 70, 90, 104, 124]
 
     def table(rows: list[tuple[str, ...]]) -> None:
         nonlocal y

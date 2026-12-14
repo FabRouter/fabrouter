@@ -1,22 +1,26 @@
 # FabRouter
 
-> Open-source MCP server (Apache-2.0) that lets AI agents design manufacturable parts from templates, check them for manufacturability, produce STEP/STL/PDF shop drawings (plus flat DXF for sheet metal), and find services that make the process and ship to the buyer's country.
+> Open-source MCP server (Apache-2.0) that lets AI agents design manufacturable parts from templates, check them for manufacturability, produce STEP/STL/PDF shop drawings (plus flat DXF for sheet metal), check that parts fit together, find services that make the process and reach the buyer (19 verified Indian shops plus global services, city first), and prepare quote packs. It never contacts a maker.
 
 Install: `pip install fabrouter`, then `claude mcp add fabrouter -- fabrouter` (stdio). Hosted mode: `fabrouter --http` serves streamable HTTP at `/mcp`.
 
-All dimensions are millimetres. Checks are advisory: FabRouter never edits geometry, and the design stays the user's responsibility.
+All dimensions are millimetres. Every result starts with a one-line `summary` you can show the user as is. Checks are advisory: FabRouter never edits geometry, and the design stays the user's responsibility.
 
 ## Tools
 
-- `build_part(code, name?, process="auto", material?, material_class?, quantity?, tolerance_mm?, thickness_mm?, expects_hollow?, country="US", out_dir?)`: runs your CadQuery or build123d script (it must set `result`) in a separate process (120 s limit), exports STEP, STL, PDF drawing and the script, picks the cheapest passing process when `auto` (limit with `material`, or `material_class` "metal" or "plastic") and returns the full check and a price `estimate`. Flat laser-cut plates also get a cutting outline (`flat_dxf`); unfolding custom bent parts is not supported yet. Materials limit the process: PA12 is powder-bed only, PLA/PETG are FDM only, 7075 is not bent. Script errors come back with the traceback. Local server only.
-- `plan_project(parts, country, material_class?, out_dir?)`: every part of a build in one call. Each part: `name`, `quantity` and one of `template` (+ `parameters`), `step_path`, `step_base64` or `code`; optional `process` (default auto), `material`, `material_class`, `tolerance_mm`, `thickness_mm`. Returns per-part process, files, issues and price `estimate`, `estimated_cost` (order total and lead time), `blocking` (every error with part, location and fix), `ready`, `makers_by_process` and `one_stop_makers` (can make every part and ship to `country`).
-- `estimate_cost(process="auto", step_path? | step_base64?, material?, quantity=1, country="US", tolerance_mm?, thickness_mm?)`: instant rough price range per part and for the order, in USD, EUR or INR by country, with a cost breakdown (setup, material, machine time), `cost_drivers` (extra setups, tight tolerance, tiny radii, deep holes, undercuts), typical lead time and assumptions. `auto` prices the cheapest process the part passes. A cost model, not a quote: real prices commonly differ by +-50%, and finishing, hardware, shipping and duties are excluded.
-- `check_part(process, step_path? | step_base64?, tolerance_mm?, thickness_mm?, expects_hollow?)`: full check of any STEP file. Processes: `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf`, `fdm`.
+- `build_part(code, name?, process="auto", material?, material_class?, quantity?, tolerance_mm?, thickness_mm?, expects_hollow?, country="US", out_dir?, callouts?)`: runs your CadQuery or build123d script (it must `import cadquery as cq` itself and set `result`) in a separate process (120 s limit), exports STEP, STL, PDF drawing and the script, picks a process when `auto`: the cheapest that passes without capability warnings and can hold the tolerance, with `why` saying what lost (limit with `material`, or `material_class` "metal" or "plastic") and returns the full check and a price `estimate`. Flat laser-cut plates also get a cutting outline (`flat_dxf`); unfolding custom bent parts is not supported yet. Materials limit the process: PA12 is powder-bed only, PLA/PETG/ABS are FDM only, 7075 is not bent; an impossible pair is an error, and a missing or guessed material is a warning in `estimate.warnings` with `material_source`, and `estimate.material_notes` says what to watch (heat, sunlight, rust, food contact, layer strength). Script errors come back with the traceback. Local server only.
+- `plan_project(parts, country, material_class?, out_dir?, city?)`: every part of a build in one call. Each part: `name`, `quantity` and one of `template` (+ `parameters`), `step_path`, `step_base64` or `code`; optional `process` (default auto), `material`, `material_class`, `tolerance_mm`, `thickness_mm`, `callouts`. Every row has the same keys. Returns per-part process, files, issues and price `estimate`, `estimated_cost` (order total and lead time; `warning` names any part left out of the total), `blocking` (every error with part, location and fix), `ready`, `makers_by_process` and `one_stop_makers` (can make every part and ship to `country`).
+- `estimate_cost(process="auto", step_path? | step_base64?, material?, quantity=1, country="US", tolerance_mm?, thickness_mm?, callouts?)`: instant rough price range per part and for the order, `unit_price_by_quantity` breaks (1, 10, 50, 100, 500), in USD, EUR or INR by country, with a cost breakdown (setup, material, machine time), `cost_drivers` (extra setups, tight tolerance, tiny radii, deep holes, undercuts), typical lead time and assumptions. `auto` prices the cheapest process the part passes. A cost model, not a quote: real prices commonly differ by +-50%, and finishing, hardware, shipping and duties are excluded.
+- `check_part(process, step_path? | step_base64?, tolerance_mm?, thickness_mm?, expects_hollow?, callouts?)`: full check of any STEP file. Processes: `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf`, `fdm`.
 - `compare_processes(step_path? | step_base64?, material?, material_class?, quantity=1, country="US", tolerance_mm?, thickness_mm?)`: checks every process, estimates each one the part passes, and recommends the cheapest; shows what fails for the others. Without a material it may pick plastic printing, which is usually cheapest.
-- `make_drawing(step_path? | step_base64?, name?, material?, process?, quantity?, tolerance_mm?, finish?, out_dir?)`: dimensioned PDF drawing for any STEP.
+- `make_drawing(step_path? | step_base64?, name?, material?, process?, quantity?, tolerance_mm?, finish?, out_dir?, callouts?)`: dimensioned PDF drawing for any STEP; the hole table has THRU/depth and a SPEC column for threads and fits.
 - `list_templates()`: templates with process, material and adjustable parameters.
 - `design_part(template, parameters?, out_dir?, quantity?, country?)`: with quantity or country also returns a price `estimate`; builds a template part, exports STEP, STL and a PDF drawing (plus `flat_dxf` for sheet metal), and returns the check. Unknown parameters and process-rule violations come back as `{error, fix}`.
-- `find_makers(process, country, quantity?, material?, bbox_mm?, template?)`: services offering the process that ship to the ISO country code, local shops first. Logs one anonymous demand line (no files or personal data).
+- `find_makers(process, country, quantity?, material?, bbox_mm?, template?, city?)`: services offering the process that reach the ISO country code: shops in `city` first, then nationwide shippers, other cities, then services abroad. Each has `url`, `kind` (online_instant_quote, online_quote, local_shop), `city` and `notes` on how it takes orders.
+- `check_assembly(parts, min_clearance_mm=0.1, allow_press?, name?, out_dir?)`: parts in assembled position (each `name` + one source, optional `placement` {`rotate_deg`, `translate`}); reports COLLISION (located, with overlap volume), TIGHT_CLEARANCE, FLOATING_PART, every touching pair's gap, and writes the assembled STEP. List deliberate press fits in `allow_press`.
+- `request_quotes(parts, country, city?, deadline?, note?, max_makers=5, out_dir?)`: builds and checks the parts like `plan_project`, then returns a zip (STEPs, PDFs, DXFs, RFQ sheet), the makers to ask (one-stop first, city first) with their upload page and a ready-to-paste message each. `sent` is always false: the user uploads or pastes it.
+
+`callouts` (all of the above that take it): `[{"hole_dia": 2.5, "thread": "M3x0.5", "depth_mm"?: 6}, {"hole_dia": 22, "fit": "H7"}, {"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]`. Model a tapped hole at its tap-drill size. They go on the drawing, are checked against the holes and the process, and are priced (tapping, reaming, inspection). Logs one anonymous demand line (no files or personal data).
 
 When hosted, `build_part` and `code` parts are refused (no code execution), paths are ignored (send `step_base64`, max 3 MB) and files come back as download URLs that expire after 24 hours.
 
@@ -37,6 +41,7 @@ Every issue has `code`, `severity` (error, warning, info), `message`, `fix`, and
 - INTERNAL_VOID: sealed cavity inside the part (error for machining and sheet, warning for SLS/MJF trapped powder, info for FDM).
 - HOLE_NEAR_EDGE: too little material between a hole and the nearest wall (sheet: under 1x thickness; others: under the wall minimum).
 - NO_SOLID: empty geometry or a STEP file with no solid.
+- THREAD_CANDIDATE (info: holes at tap-drill size with no callout), THREAD_DRILL_MISMATCH, THREAD_IN_PRINT, FIT_NOT_HELD, FEATURE_TOLERANCE_TIGHT, CALLOUT_NO_MATCH: from `callouts`.
 - INVALID_SOLID, SOLID_COUNT, ZERO_VOLUME, SOLID_BLOCK (a failed shell), TOO_BIG, UNITS, HOLE_TOO_SMALL, TOLERANCE_TIGHT.
 
 ## Templates (defaults)
@@ -52,8 +57,8 @@ Every issue has `code`, `severity` (error, warning, info), `message`, `fix`, and
 
 1. Custom part: write CadQuery/build123d code and call `build_part`. Standard part: `design_part` from a template.
 2. Several parts: call `plan_project` once with all of them.
-3. Fix every `error` at its `location_mm` and re-run until `ready` is true. Tell the user about warnings rather than silently changing the design.
-4. Give the user the rough price, the STEP and PDF files and the makers that ship to them, to upload for binding quotes.
+3. Several parts that go together: `check_assembly`. Fix every `error` at its `location_mm` and re-run until `ready` is true. Tell the user about warnings rather than silently changing the design.
+4. `request_quotes` for the pack and messages; give the user the rough price, the zip and the makers. They upload or send it for binding quotes.
 
 ## Docs
 

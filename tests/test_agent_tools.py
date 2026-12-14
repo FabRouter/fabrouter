@@ -70,7 +70,7 @@ def test_plan_project_mixed_sources(tmp_path):
     codes = {(b["part"], b["code"]) for b in plan["blocking"]}
     assert ("cover", "THIN_WALL") in codes and ("typo", "BUILD_FAILED") in codes
     assert all(b.get("location_mm") for b in plan["blocking"] if b["code"] == "THIN_WALL")
-    assert "iMake (Hyderabad)" in plan["makers_by_process"]["laser_cut_bend"]
+    assert "iMake" in plan["makers_by_process"]["laser_cut_bend"]
     assert plan["one_stop_makers"], plan["makers_by_process"]
 
 
