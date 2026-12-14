@@ -913,6 +913,86 @@ async def healthz(request: Request) -> Response:
     return JSONResponse({"ok": True, "version": __version__})
 
 
+@server.tool()
+def check_assembly(parts: list[dict], min_clearance_mm: float = 0.1, allow_press: list[list[str]] | None = None,
+                   name: str = "assembly", out_dir: str | None = None) -> dict:
+    """Do the parts fit together? Give each part in its assembled position: a name and ONE of template (+ parameters),
+    step_path, step_base64 or code (local only), plus an optional placement {"rotate_deg": [rx, ry, rz],
+    "translate": [x, y, z]} in mm. Reports COLLISION (overlapping material, with location and volume),
+    TIGHT_CLEARANCE (gaps under min_clearance_mm that tolerances can close) and FLOATING_PART (touches nothing),
+    every touching pair with its gap, and writes the assembled STEP. List deliberate press fits in allow_press, e.g.
+    [["pin", "bracket"]]."""
+    from fabrouter import assembly
+    from fabrouter.codebuild import build_step
+
+    if not isinstance(parts, list) or not 2 <= len(parts) <= 30:
+        return {"error": "parts must be a list of 2 to 30 parts"}
+    if isinstance(min_clearance_mm, bool) or not isinstance(min_clearance_mm, (int, float)) \
+            or not 0 <= min_clearance_mm <= 10:
+        return {"error": "min_clearance_mm must be a number from 0 to 10"}
+    press = []
+    for pr in allow_press or []:
+        if not isinstance(pr, (list, tuple)) or len(pr) != 2 or not all(isinstance(x, str) for x in pr):
+            return {"error": "allow_press must be pairs of part names, e.g. [[\"pin\", \"bracket\"]]"}
+        press.append((_safe_name(pr[0]), _safe_name(pr[1])))
+    out, file_id = _out_dir(out_dir)
+    shapes: dict[str, cq.Shape] = {}
+    for i, spec in enumerate(parts):
+        if not isinstance(spec, dict):
+            return {"error": f"part {i} must be an object"}
+        n = _safe_name(spec.get("name") or f"part{i + 1}")
+        while n in shapes:
+            n = _safe_name(f"{n}_{i + 1}")
+        try:
+            if spec.get("template"):
+                mod = TEMPLATES.get(spec["template"])
+                if not mod:
+                    return {"error": f"part {n}: unknown template {spec['template']!r}"}
+                params, perr = _check_params(mod, spec.get("parameters"))
+                shape, perr = (None, perr) if perr else _make_template(mod, params)
+                if perr:
+                    return {"error": f"part {n}: {perr}"}
+            elif spec.get("code"):
+                if HOSTED["on"]:
+                    return {"error": "the hosted server does not run code; send step_base64"}
+                if not isinstance(spec["code"], str):
+                    return {"error": f"part {n}: code must be text"}
+                err = build_step(spec["code"], out / f"{n}.step")
+                if err:
+                    return {"error": f"part {n}: {err['error']}", "detail": err.get("detail", "")[-400:]}
+                shape = cq.importers.importStep(str(out / f"{n}.step")).val()
+            else:
+                shape, err = _load_step(spec.get("step_path"), spec.get("step_base64"))
+                if err:
+                    return {"error": f"part {n}: {err['error']}"}
+            pl = spec.get("placement")
+            if pl is not None:
+                if not isinstance(pl, dict):
+                    return {"error": f"part {n}: placement must be an object"}
+                for k in ("rotate_deg", "translate"):
+                    v = pl.get(k)
+                    if v is not None and (not isinstance(v, (list, tuple)) or len(v) != 3 or not all(
+                            isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+                            and abs(x) <= 1e5 for x in v)):
+                        return {"error": f"part {n}: placement.{k} must be three numbers"}
+                shape = assembly.place(shape, pl)
+        except (ValueError, TypeError) as e:
+            return {"error": f"part {n}: {e}"}
+        if not isinstance(shape, cq.Shape) or shape.Volume() <= 0:
+            return {"error": f"part {n}: no solid geometry"}
+        shapes[n] = shape
+    r = assembly.check(shapes, float(min_clearance_mm), allow_press=press)
+    step = out / f"{_safe_name(name)}.step"
+    cq.exporters.export(r.pop("compound"), str(step))
+    errs = [i for i in r["issues"] if i["severity"] == "error"]
+    warns = [i for i in r["issues"] if i["severity"] != "error"]
+    r["summary"] = (f"{len(shapes)} parts: " + ("fit together" if not errs else f"{len(errs)} collision(s)")
+                    + (f", {len(warns)} warning(s) ({', '.join(sorted({w['code'] for w in warns}))})" if warns else "")
+                    + f"; overall {' x '.join(f'{v:g}' for v in r['overall_mm'])} mm.")
+    r["files"] = _publish({"assembly_step": str(step)}, file_id)
+    return {"summary": r.pop("summary"), **r}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(prog="fabrouter", description="FabRouter MCP server")
     ap.add_argument(
