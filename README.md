@@ -1,3 +1,4 @@
+<!-- mcp-name: io.github.FabRouter/fabrouter -->
 # FabRouter
 
 **Your agent designs it. FabRouter gets it made.**
