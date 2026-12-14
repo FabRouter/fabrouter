@@ -21,6 +21,8 @@ When hosted, `build_part` and `code` parts are refused (no code execution), path
 
 ## Issues
 
+`facts` also carries `min_wall_mm`, `volume_mm3`, `bbox_mm` and, when the material is known, `mass_g`. If one analysis fails, the others still run and `facts.analysis_errors` lists what failed.
+
 Every issue has `code`, `severity` (error, warning, info), `message`, `fix`, and where it applies `location_mm` [x, y, z] in model coordinates plus `value_mm` or `count`. Errors mean a shop is likely to reject the part or it will fail; fix them and re-run.
 
 - THIN_WALL: wall below the process minimum (CNC 0.8, SLS/MJF 1.0, FDM 1.2 mm).
@@ -30,6 +32,10 @@ Every issue has `code`, `severity` (error, warning, info), `message`, `fix`, and
 - DEEP_HOLE: drilled hole deeper than 6x (blind) or 10x (through) its diameter.
 - NOT_TURNABLE / OFF_AXIS_FEATURES: not a body of revolution, or features a lathe alone cannot cut.
 - SUPPORT_NEEDED (info): FDM overhang area, with the best face to print down (`facts.best_print_face_down`).
+- UNDERCUT: surface a 3-axis mill cannot reach from any side (CNC milling). `facts.setups_needed` and `facts.setup_directions` give the fewest part flips; MANY_SETUPS (info) when more than 2.
+- INTERNAL_VOID: sealed cavity inside the part (error for machining and sheet, warning for SLS/MJF trapped powder, info for FDM).
+- HOLE_NEAR_EDGE: too little material between a hole and the nearest wall (sheet: under 1x thickness; others: under the wall minimum).
+- NO_SOLID: empty geometry or a STEP file with no solid.
 - INVALID_SOLID, SOLID_COUNT, ZERO_VOLUME, SOLID_BLOCK (a failed shell), TOO_BIG, UNITS, HOLE_TOO_SMALL, TOLERANCE_TIGHT.
 
 ## Templates (defaults)

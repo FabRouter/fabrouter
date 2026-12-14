@@ -19,6 +19,7 @@ import base64
 import binascii
 import datetime
 import json
+import math
 import os
 import pathlib
 import re
@@ -123,17 +124,13 @@ def design_part(
     if template not in TEMPLATES:
         return {"error": f"unknown template; choose one of {sorted(TEMPLATES)}"}
     mod = TEMPLATES[template]
-    params = parameters or {}
-    unknown = set(params) - set(mod.DEFAULTS)
-    if unknown:
-        return {
-            "error": f"unknown parameters {sorted(unknown)}",
-            "fix": f"use only {sorted(mod.DEFAULTS)}",
-        }
-    try:
-        part = mod.make(**params)
-    except (ValueError, TypeError) as e:
-        return {"error": str(e), "fix": "adjust the parameter to meet the process rule"}
+    params, err = _check_params(mod, parameters)
+    if err:
+        return {"error": err, "fix": f"valid parameters and defaults: {mod.DEFAULTS}"}
+    shape, err = _make_template(mod, params)
+    if err:
+        return {"error": err, "fix": "adjust the parameter to meet the process rule"}
+    part = cq.Workplane().add(shape)
 
     file_id = None
     if HOSTED["on"]:
@@ -264,6 +261,41 @@ MATERIAL_PROCESSES = {
     "plastic": {"cnc_milling", "cnc_turning", "fdm", "sls_mjf"},
 }
 MAX_PROJECT_PARTS = 50
+MAX_DIM_MM = 10_000.0
+
+
+def _check_params(mod, params: Any) -> tuple[dict, str | None]:
+    """Template parameters must be known names with finite numbers in a sane range. Dimensions whose default is
+    positive must stay positive (0 mm walls and radii make the geometry kernel fail)."""
+    if params is None:
+        return {}, None
+    if not isinstance(params, dict):
+        return {}, "parameters must be an object of name: number"
+    unknown = set(params) - set(mod.DEFAULTS)
+    if unknown:
+        return {}, f"unknown parameters {sorted(map(str, unknown))}; use only {sorted(mod.DEFAULTS)}"
+    out = {}
+    for k, v in params.items():
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            return {}, f"{k} must be a finite number (mm), got {v!r}"
+        if abs(v) > MAX_DIM_MM:
+            return {}, f"{k}={v} is out of range (max {MAX_DIM_MM:.0f} mm)"
+        if mod.DEFAULTS[k] > 0 and v <= 0:
+            return {}, f"{k} must be greater than 0, got {v}"
+        out[k] = type(mod.DEFAULTS[k])(v) if isinstance(mod.DEFAULTS[k], int) and float(v).is_integer() else v
+    return out, None
+
+
+def _make_template(mod, params: dict) -> tuple[cq.Shape | None, str | None]:
+    try:
+        shape = mod.make(**params).val()
+    except (ValueError, TypeError) as e:
+        return None, str(e)
+    except Exception:  # OpenCascade refuses some combinations (e.g. a fillet larger than the wall)
+        return None, "this combination of parameters cannot be built (the CAD kernel rejected it)"
+    if not isinstance(shape, cq.Shape) or not shape.isValid():
+        return None, "this combination of parameters produces invalid geometry"
+    return shape, None
 
 
 def _load_step(step_path: str | None, step_base64: str | None) -> tuple[cq.Shape | None, dict | None]:
@@ -277,16 +309,58 @@ def _load_step(step_path: str | None, step_base64: str | None) -> tuple[cq.Shape
         with tempfile.TemporaryDirectory() as td:
             p = pathlib.Path(td) / "upload.step"
             p.write_bytes(data)
-            try:
-                return cq.importers.importStep(str(p)).val(), None
-            except Exception:
-                return None, {"error": "could not read the STEP data"}
+            return _import_step(str(p))
     if step_path and not HOSTED["on"]:
-        try:
-            return cq.importers.importStep(step_path).val(), None
-        except Exception:
-            return None, {"error": f"could not read STEP file {step_path}"}
+        return _import_step(step_path)
     return None, {"error": "send step_base64" if HOSTED["on"] else "pass step_path or step_base64"}
+
+
+_SPEC_TEXT = ("name", "template", "step_path", "step_base64", "code", "process", "material", "material_class")
+
+
+def _check_spec(spec: Any) -> tuple[dict, str | None]:
+    """Normalise one plan_project part. Every field an agent sends is checked for type before it is used."""
+    if not isinstance(spec, dict):
+        return {}, "each part must be an object"
+    out: dict[str, Any] = {}
+    for k in _SPEC_TEXT:
+        v = spec.get(k)
+        if v is not None and not isinstance(v, str):
+            return {}, f"{k} must be a string"
+        out[k] = v or None
+    q = spec.get("quantity", 1)
+    if isinstance(q, bool) or not isinstance(q, (int, float)) or not math.isfinite(q) or q < 1 or q != int(q) \
+            or q > 1_000_000:
+        return {}, f"quantity must be a whole number from 1 to 1000000, got {q!r}"
+    out["quantity"] = int(q)
+    for k in ("tolerance_mm", "thickness_mm"):
+        v = spec.get(k)
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+                              or not 0 < v <= MAX_DIM_MM):
+            return {}, f"{k} must be a positive number of mm, got {v!r}"
+        out[k] = v
+    h = spec.get("expects_hollow", False)
+    if not isinstance(h, bool):
+        return {}, "expects_hollow must be true or false"
+    out["expects_hollow"] = h
+    out["process"] = out["process"] or "auto"
+    if out["process"] != "auto" and out["process"] not in checker.PROCESS_RULES:
+        return {}, f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"
+    out["parameters"] = spec.get("parameters")
+    sources = [k for k in ("template", "step_path", "step_base64", "code") if out[k]]
+    if len(sources) != 1:
+        return {}, "give exactly one of template, step_path, step_base64 or code"
+    return out, None
+
+
+def _import_step(path: str) -> tuple[cq.Shape | None, dict | None]:
+    try:
+        shapes = [o for o in cq.importers.importStep(path).vals() if isinstance(o, cq.Shape)]
+    except Exception:
+        return None, {"error": "could not read the STEP data", "fix": "export the part again as STEP (AP214/AP242)"}
+    if not shapes or not any(sh.Solids() for sh in shapes):
+        return None, {"error": "the STEP file contains no solid", "fix": "export the part as a solid body"}
+    return (shapes[0] if len(shapes) == 1 else cq.Compound.makeCompound(shapes)), None
 
 
 def _safe_name(name: str | None) -> str:
@@ -343,6 +417,11 @@ def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, mate
         files[ext] = str(p)
     if report is None:
         report = checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm)
+    from fabrouter.dfm import mass_grams
+
+    m = mass_grams(report["facts"].get("volume_mm3", 0), material)
+    if m:
+        report["facts"]["mass_g"], report["facts"]["mass_density_from"] = m
     pdf = out / f"{name}.pdf"
     make_pdf(shape, str(pdf), DrawingInfo(name, material, finish, quantity, tolerance_mm, process))
     files["drawing_pdf"] = str(pdf)
@@ -441,8 +520,10 @@ def plan_project(parts: list[dict], country: str, material_class: str | None = N
     For every part: builds it, picks or checks the process, exports STEP/STL/PDF, and lists located issues.
     For the whole order: which parts block it, and makers that ship to `country` and can make every part
     (one_stop_makers) or each process. Records one anonymous demand line per part."""
-    if not parts:
-        return {"error": "parts is empty"}
+    if not isinstance(parts, list) or not parts:
+        return {"error": "parts must be a non-empty list of part objects"}
+    if not isinstance(country, str) or not re.fullmatch(r"\s*[A-Za-z]{2}\s*", country):
+        return {"error": "country must be a 2-letter ISO code such as IN or US"}
     if len(parts) > MAX_PROJECT_PARTS:
         return {"error": f"at most {MAX_PROJECT_PARTS} parts per call"}
     c = country.strip().upper()[:2]
@@ -451,30 +532,37 @@ def plan_project(parts: list[dict], country: str, material_class: str | None = N
 
     results, used = [], set()
     for i, spec in enumerate(parts):
-        n = _safe_name(spec.get("name") or f"part_{i + 1}")
+        raw_name = spec.get("name") if isinstance(spec, dict) else None
+        n = _safe_name(raw_name if isinstance(raw_name, str) else f"part_{i + 1}")
+        base, k = n, 2
         while n in used:
-            n = f"{n}_{i + 1}"
+            n, k = f"{base[:36]}_{k}", k + 1
         used.add(n)
-        qty = int(spec.get("quantity", 1))
-        proc = spec.get("process") or "auto"
-        tol, th = spec.get("tolerance_mm"), spec.get("thickness_mm")
-        mclass = spec.get("material_class", material_class)
-        material = spec.get("material", "unspecified")
-        hollow = bool(spec.get("expects_hollow", False))
+        spec, serr = _check_spec(spec)
+        if serr:
+            results.append(dict(name=n, quantity=1, status="error", error=serr))
+            continue
+        qty = spec["quantity"]
+        proc = spec["process"]
+        tol, th = spec["tolerance_mm"], spec["thickness_mm"]
+        mclass = spec["material_class"] or material_class
+        material = spec["material"] or "unspecified"
+        hollow = spec["expects_hollow"]
         row: dict[str, Any] = dict(name=n, quantity=qty)
         try:
             if spec.get("template"):
                 mod = TEMPLATES.get(spec["template"])
                 if not mod:
                     raise ValueError(f"unknown template {spec['template']!r}; choose one of {sorted(TEMPLATES)}")
-                params = spec.get("parameters") or {}
-                unknown = set(params) - set(mod.DEFAULTS)
-                if unknown:
-                    raise ValueError(f"unknown parameters {sorted(unknown)} for {spec['template']}")
-                shape = mod.make(**params).val()
+                params, perr = _check_params(mod, spec.get("parameters"))
+                if perr:
+                    raise ValueError(f"{spec['template']}: {perr}")
+                shape, perr = _make_template(mod, params)
+                if perr:
+                    raise ValueError(f"{spec['template']}: {perr}")
                 M = mod.META
-                proc = spec.get("process") or M["process"]
-                material = spec.get("material", M["material"])
+                proc = spec["process"] if spec["process"] != "auto" else M["process"]
+                material = spec["material"] or M["material"]
                 tol = tol if tol is not None else M.get("tolerance_mm")
                 th = th if th is not None else {**mod.DEFAULTS, **params}.get("thickness")
                 hollow = hollow or bool(M.get("hollow"))

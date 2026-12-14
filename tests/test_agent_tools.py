@@ -6,7 +6,7 @@ from fabrouter import server
 
 BRACKET_CODE = """
 import cadquery as cq
-result = (cq.Workplane().box(80, 40, 8).faces(">Z").workplane().rarray(50, 20, 2, 2).hole(5)
+result = (cq.Workplane().box(80, 40, 8).faces(">Z").workplane().rarray(50, 16, 2, 2).hole(5)
           .edges("|Z").fillet(3))
 """
 SHAFT_CODE = """
@@ -40,6 +40,7 @@ def test_compare_and_drawing_for_any_step(tmp_path):
     step = r["files"]["step"]
     cmp = server.compare_processes(step_path=step, material_class="metal")
     assert cmp["recommended"] == "laser_cut_bend"  # an 8 mm flat plate with holes: cut it from sheet
+    assert cmp["processes"]["laser_cut_bend"]["warnings"] == []
     cmp = server.compare_processes(step_base64=base64.b64encode(open(step, "rb").read()).decode(),
                                    material_class="plastic")
     assert cmp["recommended"] in ("fdm", "sls_mjf") and "laser_cut_bend" not in cmp["processes"]

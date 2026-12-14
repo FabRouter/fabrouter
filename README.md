@@ -6,7 +6,7 @@
 FabRouter gives AI agents (Claude Code, Cursor, Codex, ChatGPT and others) what they need to turn a prompt into a real part:
 
 - **Build from your agent's own code**: CadQuery or build123d scripts become STEP, STL and a PDF drawing in one call.
-- **A real manufacturability check for any part**: thin walls, sheet parts of uneven thickness, sharp internal corners a mill can't cut, tiny radii, deep holes, non-lathe geometry, FDM overhangs and the best print orientation. Every issue says where it is (x, y, z) and how to fix it.
+- **A real manufacturability check for any part**: thin walls, sheet parts of uneven thickness, sharp internal corners a mill can't cut, tiny radii, deep holes, holes too close to an edge, undercuts and the number of machining setups, sealed internal cavities, non-lathe geometry, FDM overhangs and the best print orientation, plus a mass estimate. Every issue says where it is (x, y, z) and how to fix it.
 - **Process choice**: checks a part against every process and recommends the cheapest one it passes.
 - **Whole projects in one call**: give it every part of a build (templates, STEP files or code); it checks each, makes the drawings, says what blocks the order, and lists makers that can make all of it and ship to you.
 - **Part templates** that encode manufacturing rules, so agents design parts a shop can actually make.
@@ -78,3 +78,15 @@ New templates, checker rules and makers are the most useful contributions. See [
 ## Licence
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+## How it is tested
+
+- **Example tests** for every check, each on a deliberately bad part, plus the templates as known-good parts.
+- **Property-based tests** ([Hypothesis](https://hypothesis.readthedocs.io)): thousands of generated parts per rule. Examples: a plate of any thickness measures that thickness; moving or rotating a part never changes the verdict; a pocket is flagged exactly when its corner radius is under 1 mm; a hole is flagged deep exactly past 6x/10x its diameter; any revolved profile passes as a lathe part; a T-slot is an undercut exactly when its ends are closed; random solids never crash the checker.
+- **Fuzzing of every input** an agent or a hosted caller controls: template parameters, STEP uploads (random bytes and broken STEP), base64 strings, part names, file routes and whole project lists.
+- **Symbolic checks** ([CrossHair](https://github.com/pschanely/CrossHair)) on the small pure rules: file names can't escape the output folder, the thin-wall and deep-hole rules, parameter and quantity validation. CrossHair found no counterexample but did not exhaustively prove them (the input spaces are floats and strings).
+
+`pytest` runs the fast version (about 3 minutes). `FABROUTER_HYPOTHESIS=deep pytest tests/test_properties.py tests/test_fuzz_inputs.py` runs 400 examples per property; CI runs it weekly with CrossHair.
+
+The geometry kernel itself (OpenCascade, C++) is not verified by any of this, and the checks sample the surface, so a defect far smaller than the sampling density can still be missed.
+

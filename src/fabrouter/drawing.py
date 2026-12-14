@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 import cadquery as cq
 from OCP.Bnd import Bnd_Box
+from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepLib import BRepLib
 from OCP.GCPnts import GCPnts_QuasiUniformDeflection
@@ -160,7 +161,7 @@ def _concave_diameters(shape: cq.Shape) -> set[float]:
     for f in shape.Faces():
         if f.geomType() != "CYLINDER":
             continue
-        cyl = f._geomAdaptor().Cylinder()
+        cyl = BRepAdaptor_Surface(f.wrapped).Cylinder()
         r = cyl.Radius()
         u0, u1, v0, v1 = f._uvBounds()
         if abs(u1 - u0) < math.pi * 1.9:  # partial arc: fillet/bend, not a hole

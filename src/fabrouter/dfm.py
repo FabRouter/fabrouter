@@ -6,13 +6,15 @@ Every finding carries a location (mm, model coordinates) so an agent can find an
 - small internal fillet radii that need tiny, slow tools (CNC milling)
 - deep drilled holes (CNC)
 - FDM overhangs that need support, and the print orientation that needs the least
+- 3-axis tool access: undercuts no side can reach, and the number of setups (part flips)
+- the web of material between each hole and the nearest wall
 """
 
 from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cadquery as cq
 from OCP.BRep import BRep_Tool
@@ -59,6 +61,23 @@ class Tri:
     n: Vec  # outward unit normal
     area: float
     face: int  # index into shape.Faces()
+    v: tuple[Vec, Vec, Vec] = ((0.0, 0.0, 0.0),) * 3  # corners
+
+
+def sample_points(tris: list[Tri], k: int, seed: int) -> list[Tri]:
+    """k points spread uniformly over the surface (area-weighted triangle, then a uniform point inside it).
+    Each comes back as a Tri whose `c` is the sampled point. Probing only triangle centres would miss most of a
+    large flat face, which meshes into a couple of huge triangles."""
+    rng = random.Random(seed)
+    out = []
+    for t in rng.choices(tris, weights=[t.area for t in tris], k=k):
+        a, b = rng.random(), rng.random()
+        if a + b > 1:
+            a, b = 1 - a, 1 - b
+        p0, p1, p2 = t.v
+        pt = tuple(p0[i] + a * (p1[i] - p0[i]) + b * (p2[i] - p0[i]) for i in range(3))
+        out.append(replace(t, c=pt))
+    return out
 
 
 def _sub(a: Vec, b: Vec) -> Vec:
@@ -117,6 +136,7 @@ def triangles(shape: cq.Shape) -> list[Tri]:
                     n=(n[0] / ln, n[1] / ln, n[2] / ln),
                     area=ln / 2,
                     face=fi,
+                    v=(p1, p2, p3),
                 )
             )
     return out
@@ -128,10 +148,7 @@ def wall_samples(
     """Thickness at sampled surface points: distance along the inward normal to the first opposing wall."""
     if not tris:
         return []
-    rng = random.Random(0)
-    picks = rng.choices(
-        tris, weights=[t.area for t in tris], k=min(n, max(len(tris), 200))
-    )
+    picks = sample_points(tris, n, seed=0)
     inter = IntCurvesFace_ShapeIntersector()
     inter.Load(shape.wrapped, 1e-6)
     eps = 1e-3
@@ -272,7 +289,7 @@ def cnc_corners(shape: cq.Shape) -> list[dict]:
     for f in shape.Faces():
         if f.geomType() != "CYLINDER":
             continue
-        cyl = f._geomAdaptor().Cylinder()
+        cyl = BRepAdaptor_Surface(f.wrapped).Cylinder()
         ax = cyl.Axis().Direction()
         if abs(ax.Z()) < 0.99:
             continue
@@ -415,3 +432,162 @@ def turnability(shape: cq.Shape) -> list[dict]:
                     else " A lathe cannot cut them; they need a mill-turn machine or a second milling setup."),
                  fix="Mill it instead, or remove off-axis holes and flats." if sev == "error"
                  else "Accept the extra operation (adds cost) or move these features onto the axis.")]
+
+
+def _hits(inter: IntCurvesFace_ShapeIntersector, o: Vec, d: Vec) -> list[tuple[float, Vec]]:
+    """All intersections of the ray o + w*d (w > 0) with the shape: (distance, outward normal there)."""
+    inter.Perform(gp_Lin(gp_Pnt(*o), gp_Dir(*d)), 0.0, 1e6)
+    out = []
+    if not inter.IsDone():
+        return out
+    for k in range(1, inter.NbPnt() + 1):
+        w = inter.WParameter(k)
+        if w < 1e-4:
+            continue
+        p, nv = gp_Pnt(), gp_Vec()
+        BRepGProp_Face(inter.Face(k)).Normal(inter.UParameter(k), inter.VParameter(k), p, nv)
+        if nv.Magnitude() < 1e-12:
+            continue
+        nv.Normalize()
+        out.append((w, (nv.X(), nv.Y(), nv.Z())))
+    return out
+
+
+def tool_access(shape: cq.Shape, tris: list[Tri], n: int = 900) -> tuple[list[dict], dict]:
+    """Which of the six axis directions a 3-axis mill could reach each surface point from, the fewest setups
+    (part flips) that reach everything, and the surfaces no direction reaches (undercuts)."""
+    if not tris:
+        return [], {}
+    picks = sample_points(tris, n, seed=1)
+    inter = IntCurvesFace_ShapeIntersector()
+    inter.Load(shape.wrapped, 1e-6)
+    eps = 1e-3
+    reach: list[set[str]] = []
+    for t in picks:
+        o = (t.c[0] + t.n[0] * eps, t.c[1] + t.n[1] * eps, t.c[2] + t.n[2] * eps)
+        seen = set()
+        for k, d in ORIENTATIONS.items():
+            if _dot(t.n, d) < -1e-3:  # the surface faces away from a tool coming from d
+                continue
+            # blocked only if the ray ENTERS material; an exit hit means the sample sat a hair inside a curved
+            # surface (a flat mesh triangle cuts the chord of a round), not that something is in the way
+            if not any(_dot(hn, d) < -0.05 for _, hn in _hits(inter, o, d)):
+                seen.add(k)
+        reach.append(seen)
+    # samples are already spread by area, so each one stands for an equal share of the surface
+    unreached = [t for t, s in zip(picks, reach) if not s]
+    left = [(t, s) for t, s in zip(picks, reach) if s]
+    setups: list[str] = []
+    def gain(k: str) -> float:  # surfaces the tool faces count fully, ones it only grazes with its flank half
+        d = ORIENTATIONS[k]
+        return sum(1.0 if _dot(t.n, d) > 0.3 else 0.5 for t, s in left if k in s)
+
+    noise = 0.005 * len(picks)  # stop once what is left is sampling noise at edges, not a real feature
+    while left and len(left) > noise:  # greedy set cover
+        best = max(ORIENTATIONS, key=lambda k: (round(gain(k), 3), k == "+Z", k == "-Z"))
+        setups.append(best)
+        left = [(t, s) for t, s in left if best not in s]
+    share = len(unreached) / len(picks)
+    facts = dict(setups_needed=len(setups), setup_directions=setups, unreachable_share=round(share, 4))
+    issues = []
+    if share > 0.002:
+        worst = max(unreached, key=lambda t: t.area)
+        issues.append(dict(
+            code="UNDERCUT", severity="error" if share > 0.02 else "warning", location_mm=_r(worst.c),
+            value_mm2=round(share * sum(t.area for t in tris), 1),
+            message=f"About {share:.1%} of the surface cannot be reached by a 3-axis mill from any side "
+                    "(an undercut or an enclosed pocket).",
+            fix="Open the feature to one side, split the part, or ask for 5-axis milling / a T-slot cutter "
+                "(adds cost)."))
+    if len(setups) > 2:
+        issues.append(dict(
+            code="MANY_SETUPS", severity="info", count=len(setups), location_mm=None,
+            message=f"Needs {len(setups)} setups (tool from {', '.join(setups)}); each extra setup adds cost.",
+            fix="Move features onto the top and bottom faces where you can."))
+    return issues, facts
+
+
+def hole_webs(shape: cq.Shape, limit: float, rays: int = 16) -> list[dict]:
+    """Material left between each round hole and the nearest other wall (edge, neighbouring hole, pocket),
+    measured directly with radial rays, so thin webs next to small holes are never missed by sampling."""
+    inter = IntCurvesFace_ShapeIntersector()
+    inter.Load(shape.wrapped, 1e-6)
+    found: list[tuple[float, Vec, float]] = []  # (web, where, hole diameter)
+    for f in shape.Faces():
+        if f.geomType() != "CYLINDER":
+            continue
+        u0, u1, v0, v1 = f._uvBounds()
+        if abs(u1 - u0) < math.pi * 1.9:
+            continue
+        cyl = BRepAdaptor_Surface(f.wrapped).Cylinder()
+        ax = cyl.Axis()
+        a = (ax.Direction().X(), ax.Direction().Y(), ax.Direction().Z())
+        loc = (ax.Location().X(), ax.Location().Y(), ax.Location().Z())
+        vm = (v0 + v1) / 2
+        best = None
+        for i in range(rays):
+            u = u0 + (u1 - u0) * i / rays
+            gp, gv = gp_Pnt(), gp_Vec()
+            BRepGProp_Face(f.wrapped).Normal(u, vm, gp, gv)
+            if gv.Magnitude() < 1e-12:
+                continue
+            gv.Normalize()
+            pt, nn = (gp.X(), gp.Y(), gp.Z()), (gv.X(), gv.Y(), gv.Z())
+            radial = _sub(pt, loc)
+            radial = _sub(radial, tuple(a_ * _dot(radial, a) for a_ in a))
+            if _dot(nn, radial) >= 0:  # normal points away from the axis: a boss, not a hole
+                best = None
+                break
+            d = tuple(-x for x in nn)  # into the material
+            o = (pt[0] + d[0] * 1e-3, pt[1] + d[1] * 1e-3, pt[2] + d[2] * 1e-3)
+            exits = [w for w, hn in _hits(inter, o, d) if _dot(hn, d) > 0.2]
+            if exits:
+                w = min(exits) + 1e-3
+                if best is None or w < best[0]:
+                    best = (w, tuple(pt[j] + d[j] * w / 2 for j in range(3)))
+        if best:
+            found.append((best[0], best[1], 2 * cyl.Radius()))
+    issues = []
+    for web, where, dia in sorted(found)[:5]:
+        if web < limit:
+            issues.append(dict(
+                code="HOLE_NEAR_EDGE", severity="warning", value_mm=round(web, 2), location_mm=_r(where),
+                message=f"Only {web:.2f} mm of material between the Ø{dia:.1f} mm hole and the next wall; "
+                        f"the minimum here is {limit:.2f} mm.",
+                fix="Move the hole away from the edge or neighbouring feature, or make it smaller."))
+    return issues
+
+
+DENSITY_G_CM3 = {  # matched against the material name, first match wins
+    "stainless": 8.0, "steel": 7.85, "alumin": 2.70, "brass": 8.5, "copper": 8.96, "titanium": 4.43,
+    "pa12": 1.01, "nylon": 1.01, "petg": 1.27, "pla": 1.24, "abs": 1.04, "asa": 1.07, "pom": 1.41,
+    "delrin": 1.41, "peek": 1.30, "polycarbonate": 1.20, "resin": 1.15,
+}
+
+
+def mass_grams(volume_mm3: float, material: str | None) -> tuple[float, str] | None:
+    m = (material or "").lower()
+    for key, rho in DENSITY_G_CM3.items():
+        if key in m:
+            return round(volume_mm3 / 1000 * rho, 1), key
+    return None
+
+
+def internal_voids(shape: cq.Shape, process: str) -> list[dict]:
+    """A solid with more than one shell has a sealed cavity inside."""
+    voids = []
+    for sol in shape.Solids():
+        shells = sol.Shells()
+        if len(shells) > 1:
+            outer = max(shells, key=lambda sh: sh.BoundingBox().DiagonalLength)
+            voids += [sh for sh in shells if not sh.isSame(outer)]
+    if not voids:
+        return []
+    sev, why = {
+        "fdm": ("info", "it prints as a sealed void, which is fine if intended"),
+        "sls_mjf": ("warning", "unsintered powder stays trapped inside it"),
+    }.get(process, ("error", f"{process} cannot reach a sealed cavity"))
+    c = voids[0].Center()
+    return [dict(code="INTERNAL_VOID", severity=sev, count=len(voids), location_mm=_r((c.x, c.y, c.z)),
+                 message=f"{len(voids)} sealed cavit{'y' if len(voids) == 1 else 'ies'} inside the part; {why}.",
+                 fix="Open the cavity to the outside (add escape holes for SLS/MJF) or make the part solid.")]

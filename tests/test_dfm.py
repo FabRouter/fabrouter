@@ -15,7 +15,7 @@ def test_templates_have_no_geometry_errors(name):
     issues, r = codes(m.make().val(), m.META["process"], tolerance=m.META.get("tolerance_mm"),
                       thickness=m.DEFAULTS.get("thickness"), expects_hollow=bool(m.META.get("hollow")))
     assert r["ok"], r["issues"]
-    assert "analysis_error" not in r["facts"]
+    assert "analysis_error" not in r["facts"] and "analysis_errors" not in r["facts"], r["facts"]
     assert not {"THIN_WALL", "NOT_SHEET", "SHARP_INTERNAL_CORNER", "NOT_TURNABLE", "DEEP_HOLE"} & set(issues)
 
 
@@ -72,3 +72,35 @@ def test_fdm_support_and_orientation():
     issues, r = codes(tee, "fdm")
     assert "SUPPORT_NEEDED" in issues
     assert r["facts"]["best_print_face_down"] == "+Z"
+
+
+def test_undercut_and_setups():
+    box = cq.Workplane().box(60, 40, 20).faces(">Z").workplane().rect(30, 20).cutBlind(-10).edges("|Z").fillet(2)
+    issues, r = codes(box.val(), "cnc_milling")
+    assert "UNDERCUT" not in issues and r["facts"]["setups_needed"] == 2
+    closed_t = (cq.Workplane().box(60, 40, 30).cut(cq.Workplane().box(40, 8, 20).translate((0, 0, 5)))
+                .cut(cq.Workplane().box(40, 24, 6).translate((0, 0, -2))).val())
+    issues, r = codes(closed_t, "cnc_milling")
+    assert issues["UNDERCUT"]["severity"] == "error" and not r["ok"]
+    loc = issues["UNDERCUT"]["location_mm"]
+    assert abs(loc[0]) <= 20.5 and abs(loc[1]) <= 12.5 and -5.5 <= loc[2] <= 1.5  # inside the hidden wings
+
+
+@pytest.mark.parametrize("process,severity", [("cnc_milling", "error"), ("sls_mjf", "warning"), ("fdm", "info")])
+def test_sealed_cavity(process, severity):
+    cav = cq.Workplane().box(40, 40, 40).cut(cq.Workplane().box(10, 10, 10)).val()
+    assert codes(cav, process)[0]["INTERNAL_VOID"]["severity"] == severity
+
+
+def test_hole_too_close_to_edge():
+    near = cq.Workplane().box(40, 20, 3).faces(">Z").workplane().center(16.5, 0).hole(6).val()
+    i = codes(near, "laser_cut_bend", thickness=3)[0]["HOLE_NEAR_EDGE"]
+    assert i["value_mm"] == pytest.approx(0.5, abs=0.02) and i["location_mm"][0] == pytest.approx(19.75, abs=0.1)
+    fine = cq.Workplane().box(40, 20, 3).faces(">Z").workplane().hole(6).val()
+    assert "HOLE_NEAR_EDGE" not in codes(fine, "laser_cut_bend", thickness=3)[0]
+
+
+def test_mass_estimate(tmp_path):
+    r = server.build_part("import cadquery as cq\nresult = cq.Workplane().box(100, 50, 10)", material="Aluminium 6061",
+                          process="cnc_milling", out_dir=str(tmp_path))
+    assert r["check"]["facts"]["mass_g"] == pytest.approx(135.0, abs=0.1)  # 50 cm3 x 2.70 g/cm3

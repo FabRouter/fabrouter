@@ -21,7 +21,7 @@ classifiers = [
 dependencies = ["cadquery>=2.5", "mcp>=2.3", "reportlab>=4"]
 
 [project.optional-dependencies]
-dev = ["pytest", "pypdf"]
+dev = ["pytest", "pypdf", "hypothesis", "crosshair-tool"]
 
 [project.scripts]
 fabrouter = "fabrouter.server:main"
