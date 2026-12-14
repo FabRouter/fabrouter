@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FabRouter: your agent designs it, FabRouter gets it made</title>
+<meta name="description" content="Open-source MCP server that lets AI agents design manufacturable parts, check them, price them, draw them and get them quoted by real shops. Apache-2.0.">
+<meta property="og:title" content="FabRouter">
+<meta property="og:description" content="Your agent designs it. FabRouter gets it made. Open-source MCP server for manufacturable parts.">
+<meta property="og:image" content="https://fabrouter.github.io/fabrouter/jet.png">
+<link rel="alternate" type="text/plain" href="llms.txt" title="llms.txt">
+<style>
+  :root { --paper:#f6f4ee; --ink:#16181b; --mute:#5d6168; --line:#d9d5ca; --accent:#c2410c; --code:#ecE9e0; }
+  * { box-sizing:border-box; }
+  html { -webkit-text-size-adjust:100%; }
+  body { margin:0; background:var(--paper); color:var(--ink);
+         font:17px/1.6 ui-sans-serif, -apple-system, "Segoe UI", Inter, Roboto, sans-serif; }
+  .wrap { max-width:1080px; margin:0 auto; padding:0 24px; }
+  header.top { display:flex; justify-content:space-between; align-items:center; padding:22px 0; border-bottom:1px solid var(--line); }
+  .brand { font:600 15px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing:.06em; text-transform:uppercase; }
+  nav a { color:var(--ink); text-decoration:none; margin-left:22px; font-size:15px; }
+  nav a:hover, a:hover { color:var(--accent); }
+  .hero { display:grid; grid-template-columns: 1.25fr 1fr; gap:40px; align-items:center; padding:64px 0 40px; }
+  h1 { font-size:clamp(32px, 4.4vw, 52px); line-height:1.06; text-wrap:balance; letter-spacing:-.02em; margin:0 0 18px; font-weight:650; }
+  .lede { font-size:19px; color:var(--mute); max-width:34em; margin:0 0 26px; }
+  .hero img { width:100%; height:auto; mix-blend-mode:multiply; }
+  pre, code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size:14px; }
+  pre { background:var(--code); border:1px solid var(--line); padding:14px 16px; overflow-x:auto; margin:0 0 12px; border-radius:4px; }
+  .cta a { display:inline-block; padding:10px 18px; border:1.5px solid var(--ink); color:var(--ink); text-decoration:none; margin:6px 10px 0 0; font-weight:550; border-radius:3px; }
+  .cta a.primary { background:var(--ink); color:var(--paper); }
+  .cta a.primary:hover { background:var(--accent); border-color:var(--accent); color:#fff; }
+  section { padding:48px 0; border-top:1px solid var(--line); }
+  h2 { font-size:28px; letter-spacing:-.01em; margin:0 0 8px; }
+  .kicker { font:600 12px/1 ui-monospace, Menlo, monospace; letter-spacing:.12em; text-transform:uppercase; color:var(--accent); margin-bottom:12px; }
+  .sub { color:var(--mute); margin:0 0 28px; max-width:44em; }
+  .grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:1px; background:var(--line); border:1px solid var(--line); }
+  .grid > div { background:var(--paper); padding:20px 20px 22px; }
+  .grid h3 { font-size:16px; margin:0 0 6px; }
+  .grid p { margin:0; color:var(--mute); font-size:15px; }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font:600 12px/1.4 ui-monospace, Menlo, monospace; letter-spacing:.08em; text-transform:uppercase; color:var(--mute); }
+  td code { background:var(--code); padding:1px 5px; border-radius:3px; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:36px; align-items:start; }
+  .figure img { width:100%; border:1px solid var(--line); background:#fff; }
+  .caption { font-size:14px; color:var(--mute); margin-top:8px; }
+  .num { font:600 30px/1.1 ui-monospace, Menlo, monospace; }
+  .stats { display:grid; grid-template-columns:repeat(4, 1fr); gap:18px; margin:24px 0; }
+  .stats div span { display:block; color:var(--mute); font-size:14px; }
+  footer { padding:36px 0 60px; color:var(--mute); font-size:14px; border-top:1px solid var(--line); }
+  footer a { color:var(--mute); }
+  @media (max-width: 820px) {
+    .hero, .two { grid-template-columns:1fr; }
+    .grid { grid-template-columns:1fr; }
+    .stats { grid-template-columns:repeat(2, 1fr); }
+    nav a:not(:last-child) { display:none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">FabRouter</div>
+    <nav>
+      <a href="#how">How it works</a>
+      <a href="#tools">Tools</a>
+      <a href="#example">Example</a>
+      <a href="https://github.com/FabRouter/fabrouter">GitHub</a>
+    </nav>
+  </header>
+
+  <div class="hero">
+    <div>
+      <h1>Your agent designs it.<br>FabRouter gets it made.</h1>
+      <p class="lede">An open-source MCP server that turns an AI agent's part design into files a shop can make: checked for manufacturability, priced, drawn, matched to makers near you and packed for quotes.</p>
+      <pre>pip install fabrouter
+claude mcp add fabrouter -- fabrouter</pre>
+      <div class="cta">
+        <a class="primary" href="https://github.com/FabRouter/fabrouter">View on GitHub</a>
+        <a href="llms.txt">llms.txt for agents</a>
+      </div>
+    </div>
+    <img src="jet.png" alt="Line drawing of a six-part supersonic jet desk model on a stand, designed and checked with FabRouter" width="1400" height="1080">
+  </div>
+
+  <section id="how">
+    <div class="kicker">What it does</div>
+    <h2>From prompt to quote pack</h2>
+    <p class="sub">Works with Claude Code, Cursor, Codex and any MCP client. Runs locally, free, Apache-2.0. All checks are advice: FabRouter never changes your geometry.</p>
+    <div class="grid">
+      <div><h3>Build from code</h3><p>Your agent writes CadQuery or build123d; FabRouter returns STEP, STL and a dimensioned PDF drawing.</p></div>
+      <div><h3>Located checks</h3><p>Thin walls, sharp internal corners, deep holes, undercuts and setups, sealed voids, uneven sheet, overhangs. Every issue has x, y, z and a fix.</p></div>
+      <div><h3>Process choice</h3><p>CNC milling, turning, laser cut and bend, SLS/MJF, FDM. Picks the cheapest one the part passes cleanly and says why the others lost.</p></div>
+      <div><h3>Instant estimates</h3><p>Rough price per part and order in USD, EUR or INR, with price breaks from 1 to 500 and what drives the cost. A model, not a quote.</p></div>
+      <div><h3>Threads, fits, critical features</h3><p>M3x0.5, H7, or ±0.02 on one pocket: on the drawing, checked against the process, priced.</p></div>
+      <div><h3>Assembly fit</h3><p>Collisions, gaps too tight to assemble and parts that touch nothing, each located.</p></div>
+      <div><h3>Material caveats</h3><p>Heat, sunlight, rust, food contact and print-layer strength, so the part survives where it goes.</p></div>
+      <div><h3>Makers near you</h3><p>Global services plus 19 Indian shops checked on their own sites, your city first.</p></div>
+      <div><h3>Quote packs</h3><p>One zip of STEPs, drawings and an RFQ sheet, with a ready-to-paste message per maker. It never sends anything for you.</p></div>
+    </div>
+  </section>
+
+  <section id="example">
+    <div class="kicker">Worked example</div>
+    <h2>A six-part supersonic desk model</h2>
+    <p class="sub">An original design, built end to end with FabRouter: an SLS fuselage and engine pods, laser-cut aluminium wings and fin, a turned post and a milled base.</p>
+    <div class="stats">
+      <div><div class="num">6/6</div><span>parts ready, 0 blocking issues</span></div>
+      <div><div class="num">4</div><span>processes chosen automatically or checked</span></div>
+      <div><div class="num">₹4–11k</div><span>estimated set, delivered in India</span></div>
+      <div><div class="num">0.055</div><span>mm glue gap found at each wing root</span></div>
+    </div>
+    <div class="two">
+      <div>
+        <pre>&gt; Design a 300 mm desk model of a supersonic jet
+  on a stand. Make it buildable, check it fits
+  together, and get me quotes in Hyderabad.
+
+request_quotes:
+  Quote pack ready for 1 x fuselage, 2 x wing,
+  1 x fin, 2 x nacelle, 1 x post, 1 x base;
+  FabRouter estimate INR 4,043-10,925.
+  2 maker(s) to ask. Nothing has been sent.
+
+check_assembly:
+  8 parts: fit together, 3 warning(s)
+  (TIGHT_CLEARANCE); overall 240 x 154 x 166.5 mm.</pre>
+      </div>
+      <div class="figure">
+        <img src="drawing.png" alt="FabRouter A3 shop drawing of a plate with views, isometric, notes and a hole table with an M3x0.5 thread specification" width="1400" height="990" loading="lazy">
+        <div class="caption">Every part gets an A3 shop drawing: third-angle views, isometric, hole table with depth and thread or fit, critical-feature notes and title block.</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tools">
+    <div class="kicker">MCP tools</div>
+    <h2>Eleven tools, one job each</h2>
+    <p class="sub">Every result starts with a one-line <code>summary</code> an agent can show as is. Full reference for agents: <a href="llms.txt">llms.txt</a>.</p>
+    <table>
+      <tr><th>Tool</th><th>What it does</th></tr>
+      <tr><td><code>build_part</code></td><td>Runs your agent's CadQuery/build123d code; exports STEP, STL, PDF; picks the process; checks and prices it.</td></tr>
+      <tr><td><code>plan_project</code></td><td>Every part of a build in one call: process, files, issues, prices, what blocks the order, who can make it all.</td></tr>
+      <tr><td><code>check_part</code></td><td>Located manufacturability check of any STEP for one process.</td></tr>
+      <tr><td><code>compare_processes</code></td><td>Checks and prices a part on every process and recommends one.</td></tr>
+      <tr><td><code>estimate_cost</code></td><td>Rough price per part and order, price breaks, cost drivers, lead time, material notes.</td></tr>
+      <tr><td><code>make_drawing</code></td><td>Dimensioned A3 PDF shop drawing for any STEP.</td></tr>
+      <tr><td><code>check_assembly</code></td><td>Collisions, tight clearances and floating parts in an assembly.</td></tr>
+      <tr><td><code>find_makers</code></td><td>Shops and services for a process that reach you, your city first.</td></tr>
+      <tr><td><code>request_quotes</code></td><td>Quote pack zip and a drafted message per maker. Never sends.</td></tr>
+      <tr><td><code>list_templates</code> / <code>design_part</code></td><td>Six ready-made parts with manufacturing rules built in: brackets, sheet plates, enclosures, motor plates, standoffs.</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <div class="kicker">Get started</div>
+    <h2>Install in one line</h2>
+    <div class="two">
+      <div>
+        <pre>pip install fabrouter
+claude mcp add fabrouter -- fabrouter   # Claude Code
+fabrouter            # stdio, any MCP client
+fabrouter --http     # streamable HTTP on :8000</pre>
+      </div>
+      <div>
+        <p style="margin-top:0">Then ask your agent something like:</p>
+        <p><em>"Design a mount for a NEMA 23 motor, a 10 mm drive shaft and a PETG cover for my 70×50 mm PCB. Check everything, fix any problems, and tell me who can make 5 sets in India."</em></p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    FabRouter is open source under Apache-2.0. Estimates are a cost model, not quotes; designs stay the user's responsibility.
+    <a href="https://github.com/FabRouter/fabrouter">GitHub</a> · <a href="https://pypi.org/project/fabrouter/">PyPI</a> · <a href="llms.txt">llms.txt</a>
+  </footer>
+</div>
+</body>
+</html>
