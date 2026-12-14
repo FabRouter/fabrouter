@@ -80,3 +80,46 @@ def test_loose_letter_islands_are_explained_for_laser():
     r = checker.check(shape, "laser_cut_bend")
     sc = next(x for x in r["issues"] if x["code"] == "SOLID_COUNT")
     assert "bridges" in sc["fix"] and i["SOLID_COUNT"] == "error"
+
+
+def test_tubes_and_thick_plate_are_not_laser_sheet(tmp_path):
+    tube = cq.Workplane().rect(20, 20).rect(16, 16).extrude(200).val()
+    assert codes(tube, "laser_cut_bend").get("CLOSED_SECTION") == "error"
+    assert "SHEET_THICK" not in codes(cq.Workplane().box(100, 60, 8).val(), "laser_cut_bend")
+    assert codes(cq.Workplane().box(100, 60, 12).val(), "laser_cut_bend").get("SHEET_THICK") == "warning"
+    assert "error" in codes(cq.Workplane().box(400, 300, 25).val(), "laser_cut_bend").values()
+    for t in ("sheet_flange_plate", "motor_plate"):
+        assert codes(server.TEMPLATES[t].make().val(), "laser_cut_bend") == {}
+    plate = ("import cadquery as cq\nresult = cq.Workplane().box(100, 60, 12).faces('>Z').workplane()"
+             ".rarray(70, 30, 2, 2).hole(6)")
+    r = server.build_part(plate, name="thick", material="aluminium", out_dir=str(tmp_path))
+    assert r["process"] != "laser_cut_bend"
+
+
+def test_impossible_material_is_refused_when_building(tmp_path):
+    r = server.build_part(HUB, name="hub", material="ABS", process="sls_mjf", out_dir=str(tmp_path))
+    assert "error" in r and "fdm" in r["fix"]
+    plan = server.plan_project([dict(name="x", template="standoff", material="PLA", process="cnc_turning")], "IN",
+                               out_dir=str(tmp_path))
+    assert plan["parts"][0]["status"] == "error" and "not made by" in plan["parts"][0]["error"]
+
+
+def test_design_part_uses_the_quantity_asked_for(tmp_path):
+    r = server.design_part("l_bracket", quantity=2, country="IN", out_dir=str(tmp_path))
+    assert r["quantity"] == 2 and r["meta"]["qty"] == 2 and r["estimate"]["quantity"] == 2
+    assert r["summary"].startswith("l_bracket: ready for cnc_milling") and r["process"] == "cnc_milling"
+
+
+def test_new_templates_pass_their_own_process():
+    for t in ("shelf_bracket", "d_shaft_knob"):
+        m = server.TEMPLATES[t]
+        r = checker.check(m.make().val(), m.META["process"], m.META["tolerance_mm"])
+        assert r["ok"] and not [i for i in r["issues"] if i["severity"] == "warning"], (t, r["issues"])
+
+
+def test_request_quotes_asks_local_shops_first(tmp_path):
+    r = server.request_quotes([dict(name="plate", template="motor_plate", quantity=50),
+                               dict(name="spacer", template="standoff", quantity=500)],
+                              "IN", city="Mumbai", out_dir=str(tmp_path))
+    assert r["makers"][0]["city"] == "Mumbai" and r["makers"][0]["parts"] == ["plate"]
+    assert r["no_local_maker_for"] == ["cnc_turning"] and "No shop in Mumbai" in r["summary"]

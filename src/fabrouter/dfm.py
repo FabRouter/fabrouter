@@ -661,3 +661,58 @@ def internal_voids(shape: cq.Shape, process: str) -> list[dict]:
     return [dict(code="INTERNAL_VOID", severity=sev, count=len(voids), location_mm=_r((c.x, c.y, c.z)),
                  message=f"{len(voids)} sealed cavit{'y' if len(voids) == 1 else 'ies'} inside the part; {why}.",
                  fix="Open the cavity to the outside (add escape holes for SLS/MJF) or make the part solid.")]
+
+
+def sheet_form(shape: cq.Shape, t: float | None) -> list[dict]:
+    """Laser cut and bend needs a part that unfolds flat from one sheet a laser can cut. A tube or closed box
+    (a cut across its length is a closed ring) cannot be unfolded; very thick plate is beyond most shops' lasers."""
+    out: list[dict] = []
+    bb = shape.BoundingBox()
+    dims = [(bb.xlen, 0), (bb.ylen, 1), (bb.zlen, 2)]
+    _, ax = max(dims)
+    c = bb.center
+    normal = [cq.Vector(1, 0, 0), cq.Vector(0, 1, 0), cq.Vector(0, 0, 1)][ax]
+    for frac in (0.3, 0.5, 0.7):
+        origin = cq.Vector(c.x, c.y, c.z)
+        lo = [bb.xmin, bb.ymin, bb.zmin][ax]
+        span = [bb.xlen, bb.ylen, bb.zlen][ax]
+        if ax == 0:
+            origin.x = lo + frac * span
+        elif ax == 1:
+            origin.y = lo + frac * span
+        else:
+            origin.z = lo + frac * span
+        try:
+            sec = shape.intersect(_slab(origin, normal))
+            faces = [f for f in sec.Faces() if abs(f.normalAt().dot(normal)) > 0.99]
+        except Exception:
+            continue
+        if any(f.innerWires() for f in faces):
+            out.append(dict(code="CLOSED_SECTION", severity="error", location_mm=_r((origin.x, origin.y, origin.z)),
+                            message="This is a tube or closed box: a cut across it is a closed ring, so it cannot "
+                                    "be cut flat from one sheet and bent.",
+                            fix="Buy tube or box-section stock and cut it to length (tube laser or saw), leave an "
+                                "open seam to weld, or split it into flat parts."))
+            break
+    if t:
+        if t > 20:
+            out.append(dict(code="SHEET_TOO_THICK", severity="error", value_mm=round(t, 2), location_mm=None,
+                            message=f"{t:g} mm is beyond what laser shops cut and bend.",
+                            fix="Mill it from plate, or waterjet or flame-cut it (and drop the bends)."))
+        elif t > 8:
+            out.append(dict(code="SHEET_THICK", severity="warning", value_mm=round(t, 2), location_mm=None,
+                            message=f"{t:g} mm plate: lasers cut mild steel this thick, but most shops stop at "
+                                    "6-8 mm for aluminium and stainless, and bending it needs a large press brake.",
+                            fix="Check the maker's thickness limit for your material, or mill it from plate."))
+    return out
+
+
+def _slab(origin: cq.Vector, normal: cq.Vector) -> cq.Solid:
+    """A thin, very large slab through origin, perpendicular to normal (a cutting plane with volume)."""
+    big, th = 1e4, 1e-3
+    box = cq.Solid.makeBox(big, big, th, pnt=cq.Vector(-big / 2, -big / 2, -th / 2))
+    if abs(normal.x) > 0.5:
+        box = box.rotate(cq.Vector(), cq.Vector(0, 1, 0), 90)
+    elif abs(normal.y) > 0.5:
+        box = box.rotate(cq.Vector(), cq.Vector(1, 0, 0), 90)
+    return box.translate(origin)

@@ -91,7 +91,14 @@ def check(
         if gap > near_mm:
             continue
         pairs.append(dict(a=na, b=nb, gap_mm=round(gap, 3), location_mm=where))
-        if 1e-3 < gap < min_clearance_mm:
+        if gap <= 1e-3:
+            issues.append(dict(code="ZERO_CLEARANCE", severity="info", parts=[na, nb], location_mm=where,
+                               value_mm=0.0,
+                               message=f"{na} and {nb} touch with zero clearance.",
+                               fix="Fine where faces rest, bolt or glue together. For a pin, shaft, slot or lid "
+                                   "that must slide in, give clearance (e.g. 0.1-0.2 mm per side), or list the "
+                                   "pair in allow_press if it is meant to be a press fit."))
+        elif gap < min_clearance_mm:
             issues.append(
                 dict(
                     code="TIGHT_CLEARANCE",

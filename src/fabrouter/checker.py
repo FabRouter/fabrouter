@@ -140,6 +140,8 @@ def _geometry(shape: cq.Shape, process: str, thickness: float | None, facts: dic
     run("voids", lambda: dfm.internal_voids(shape, process))
     if process == "laser_cut_bend":
         run("sheet", lambda: dfm.sheet_uniformity(shape, samples, thickness))
+        if not any(i["code"] == "NOT_SHEET" for i in out):
+            run("sheet_form", lambda: dfm.sheet_form(shape, thickness or facts.get("sheet_thickness_mm")))
     else:
         run("walls", lambda: dfm.thin_walls(samples, process))
     if process == "cnc_milling":
