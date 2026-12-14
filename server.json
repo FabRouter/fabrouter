@@ -4,7 +4,7 @@
   "title": "FabRouter",
   "description": "Design manufacturable parts from templates, check them, export STEP/PDF drawings, find makers.",
   "version": "0.2.0",
-  "websiteUrl": "https://fabrouter.ai",
+  "websiteUrl": "https://github.com/FabRouter/fabrouter",
   "repository": {
     "url": "https://github.com/FabRouter/fabrouter",
     "source": "github"

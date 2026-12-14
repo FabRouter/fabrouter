@@ -29,7 +29,7 @@ fabrouter-check = "fabrouter.checker:main"
 fabrouter-drawing = "fabrouter.drawing:main"
 
 [project.urls]
-Homepage = "https://fabrouter.ai"
+Homepage = "https://github.com/FabRouter/fabrouter"
 Repository = "https://github.com/fabrouter/fabrouter"
 
 [tool.hatch.build.targets.wheel]
