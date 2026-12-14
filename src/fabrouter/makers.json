@@ -1,0 +1,13 @@
+{
+  "last_checked": "2026-12-14",
+  "note": "Public info only; ships_to '*' = worldwide per the service. Verify current terms before ordering. No affiliation unless stated.",
+  "makers": [
+    {"name": "SendCutSend", "url": "https://sendcutsend.com", "processes": ["laser_cut_bend"], "ships_to": ["US", "CA"], "kind": "online_instant_quote", "notes": "No third-party carrier accounts."},
+    {"name": "OSH Cut", "url": "https://www.oshcut.com", "processes": ["laser_cut_bend"], "ships_to": ["US"], "kind": "online_instant_quote", "notes": "International policy not confirmed."},
+    {"name": "Xometry", "url": "https://www.xometry.com", "processes": ["cnc_milling", "laser_cut_bend", "sls_mjf", "fdm"], "ships_to": ["*"], "kind": "marketplace", "notes": "Outside US: your own FedEx/UPS/DHL account; you pay duties."},
+    {"name": "Protolabs Network (Hubs)", "url": "https://www.hubs.com", "processes": ["cnc_milling", "laser_cut_bend", "sls_mjf", "fdm"], "ships_to": ["*"], "kind": "marketplace", "notes": "Customs handled for US/UK/EU; elsewhere buyer clears customs."},
+    {"name": "Craftcloud", "url": "https://craftcloud3d.com", "processes": ["sls_mjf", "fdm"], "ships_to": ["*"], "kind": "marketplace", "notes": "Compares 3D-printing vendors incl. local ones (e.g. India)."},
+    {"name": "JLC3DP / JLCCNC", "url": "https://jlc3dp.com", "processes": ["cnc_milling", "sls_mjf", "fdm"], "ships_to": ["*"], "kind": "online_instant_quote", "notes": "Ships from China; recipient pays duties; ~1-3 weeks."},
+    {"name": "iMake (Hyderabad)", "url": "https://www.imake.in", "processes": ["cnc_milling", "laser_cut_bend", "fdm"], "ships_to": ["IN"], "kind": "local_shop", "notes": "STEP by email/WhatsApp; 3-5 working days claimed; 50% advance first order."}
+  ]
+}
