@@ -19,6 +19,17 @@ def issue(code, severity, message, fix):
     return dict(code=code, severity=severity, message=message, fix=fix)
 
 
+def _bend_checks(shape: cq.Shape, t: float) -> list[dict]:
+    """Bend rules for a bent sheet part: sharp bends, flanges too short to grip, holes too close to a bend."""
+    from fabrouter import sheet
+
+    bends = sheet.find_bends(shape, t)
+    if not bends:
+        return []
+    keep = ("SHARP_BEND", "SHORT_FLANGE", "HOLE_NEAR_BEND")  # hole-to-edge distance is already checked by webs
+    return [i for i in sheet.bend_issues(shape, t, bends) if i["code"] in keep]
+
+
 def precise_bbox(shape: cq.Shape) -> cq.BoundBox:
     """Exact bounding box. The default one is padded by the shape's tolerance, so a 10 mm part imported from STEP
     reads 10.01 or more; this one uses the geometry itself."""
@@ -142,6 +153,9 @@ def _geometry(shape: cq.Shape, process: str, thickness: float | None, facts: dic
         run("sheet", lambda: dfm.sheet_uniformity(shape, samples, thickness))
         if not any(i["code"] == "NOT_SHEET" for i in out):
             run("sheet_form", lambda: dfm.sheet_form(shape, thickness or facts.get("sheet_thickness_mm")))
+            t_sheet = thickness or facts.get("sheet_thickness_mm")
+            if t_sheet:
+                run("bends", lambda: _bend_checks(shape, t_sheet))
     else:
         run("walls", lambda: dfm.thin_walls(samples, process))
     if process == "cnc_milling":

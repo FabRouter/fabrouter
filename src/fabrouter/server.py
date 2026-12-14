@@ -581,16 +581,34 @@ def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, mate
                                           callouts=callouts or []))
     files["drawing_pdf"] = str(pdf)
     if process == "laser_cut_bend":
-        dxf = _flat_plate_dxf(shape, out / f"{name}_flat.dxf",
-                              thickness_mm or report["facts"].get("sheet_thickness_mm"))
+        t = thickness_mm or report["facts"].get("sheet_thickness_mm")
+        dxf = _flat_plate_dxf(shape, out / f"{name}_flat.dxf", t)
+        if not dxf and t and not any(i["code"] in ("NOT_SHEET", "CLOSED_SECTION") for i in report["issues"]):
+            dxf, info = _unfolded_dxf(shape, out / f"{name}_flat.dxf", t)
+            report["facts"]["flat_pattern"] = info
         if dxf:
             files["flat_dxf"] = dxf
     return files, report
 
 
+def _unfolded_dxf(shape: cq.Shape, path: pathlib.Path, t: float) -> tuple[str | None, dict]:
+    """Flat pattern of a bent sheet part (K-factor 0.44) with bend lines on their own DXF layer."""
+    from fabrouter import sheet
+
+    try:
+        face, info = sheet.unfold(shape, t)
+        if face is None:
+            return None, {"unfolded": False, **info}
+        sheet.dxf_with_bend_lines(face, info["bends"], str(path))
+        return str(path), {"unfolded": True, "flat_size_mm": info["flat_size_mm"], "bends": len(info["bends"]),
+                           "k_factor": info["k_factor"]}
+    except Exception as e:
+        return None, {"unfolded": False, "reason": f"{type(e).__name__}: {e}"}
+
+
 def _flat_plate_dxf(shape: cq.Shape, path: pathlib.Path, t: float | None) -> str | None:
-    """Cutting outline for a flat (unbent) plate: its largest face, laid onto XY, as DXF. Bent parts are skipped:
-    unfolding a custom bent part is not supported yet."""
+    """Cutting outline for a flat (unbent) plate: its largest face, laid onto XY, as DXF. Bent parts go to
+    _unfolded_dxf."""
     from fabrouter.pricing import _bends
 
     try:
