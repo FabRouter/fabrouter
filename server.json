@@ -3,7 +3,7 @@
   "name": "io.github.FabRouter/fabrouter",
   "title": "FabRouter",
   "description": "Design manufacturable parts from templates, check them, export STEP/PDF drawings, find makers.",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "websiteUrl": "https://github.com/FabRouter/fabrouter",
   "repository": {
     "url": "https://github.com/FabRouter/fabrouter",
@@ -14,7 +14,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "fabrouter",
-      "version": "0.3.6",
+      "version": "0.3.7",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
