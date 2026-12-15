@@ -13,7 +13,13 @@ permissions:
 
 jobs:
   registry:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # Only after a release published from this repository: never for code from a fork or a pull request,
+    # since this job can publish to the registry under the FabRouter name.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'release' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
       id-token: write
