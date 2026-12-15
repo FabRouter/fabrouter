@@ -1131,6 +1131,10 @@ def plan_project(
                                                             "set its own process or material.")] = None,
     out_dir: OutDir = None,
     city: City = None,
+    budget: Annotated[dict | None, Field(description='Optional: {"amount": number, "currency": "INR"} to check '
+                                                     "the order against. Stays private to this result -- never "
+                                                     "sent to a maker or put on the RFQ (use request_quotes's "
+                                                     "`note` for maker-facing text).")] = None,
 ) -> dict:
     """Use for TWO OR MORE parts (or one part from start to finish): build, check, price and find makers for the
     whole order in one call. It sends nothing and builds no quote pack; when the plan has no blockers, call
@@ -1143,10 +1147,15 @@ def plan_project(
     buyer's currency), and makers that ship to `country` and can make every part (one_stop_makers) or each
     process (makers_by_process), already dropped when their own notes rule them out (wrong material, sheet too
     thick, no bending, quantity below their minimum). makers_detail has, per maker name, cross_border,
-    capability_note (why it is kept despite some uncertainty) and min_order_value. Records one anonymous demand
-    line per part."""
+    capability_note (why it is kept despite some uncertainty) and min_order_value.
+    Pass `budget` to also get an over/under check and a ranked list of the changes most likely to bring it down,
+    drawn from each part's own cost drivers. Records one anonymous demand line per part."""
     if not isinstance(parts, list) or not parts:
         return {"error": "parts must be a non-empty list of part objects"}
+    if budget is not None and (not isinstance(budget, dict) or not isinstance(budget.get("amount"), (int, float))
+                               or isinstance(budget.get("amount"), bool) or budget["amount"] <= 0
+                               or not isinstance(budget.get("currency"), str)):
+        return {"error": 'budget must be {"amount": positive number, "currency": "INR"}'}
     if not isinstance(country, str) or not re.fullmatch(r"\s*[A-Za-z]{2}\s*", country):
         return {"error": "country must be a 2-letter ISO code such as IN or US"}
     if city is not None and (not isinstance(city, str) or len(city) > 40):
@@ -1243,6 +1252,14 @@ def plan_project(
                      th if proc == "laser_cut_bend" else None)
         if est:
             row["estimate"] = est
+            mat_arg = material if material != "unspecified" else None
+            th_arg = th if proc == "laser_cut_bend" else None
+            breaks = {}
+            for bq in sorted({1, 10, qty}):
+                e = est if bq == qty else _price(shape, proc, bq, c, mat_arg, report, th_arg)
+                if e:
+                    breaks[str(bq)] = e["unit_price"]
+            est["unit_price_by_quantity"] = breaks
         results.append(row)
 
     for r in results:  # same keys on every row, so agent code never hits a missing key
@@ -1282,7 +1299,39 @@ def plan_project(
             lead_time_business_days=[max(x[0] for x in leads), max(x[1] for x in leads)] if leads else None,
             note="Sum of per-part rough estimates if each part is ordered separately; one shop making the whole "
                  "order usually costs less (shared setup and shipping). Not a quote.",
+            minimum_order_note="Each part's own price already floors at that process's typical per-order minimum "
+                               "(see that part's estimate.order_minimum); this total does NOT add a further "
+                               "combined minimum for the whole order, and most shops charge one minimum (or "
+                               "setup) per distinct part design, not per order, so summing is usually closer to "
+                               "real than one shared floor would be.",
         )
+    budget_check = None
+    if budget is not None:
+        amt, bcur = float(budget["amount"]), budget["currency"].strip().upper()
+        if not cost:
+            budget_check = dict(error="no part could be priced; nothing to check against the budget")
+        elif bcur != cost["currency"]:
+            budget_check = dict(error=f"budget currency {bcur} does not match the estimate's currency "
+                                     f"{cost['currency']}; pass budget in {cost['currency']} to check it")
+        else:
+            mid_total = (cost["total"][0] + cost["total"][1]) / 2
+            savings = sorted((dict(part=r["name"], **s) for r in priced
+                              for s in r["estimate"].get("cost_driver_savings", [])),
+                             key=lambda d: -d["est_savings_if_changed"])[:5]
+            over = mid_total - amt
+            budget_check = dict(
+                currency=bcur,
+                budget=amt,
+                estimated_mid_total=round(mid_total, 2),
+                status="over budget" if over > 0 else "within budget",
+                over_by=round(over, 2) if over > 0 else 0,
+                under_by=round(-over, 2) if over < 0 else 0,
+                top_cost_drivers_to_change=savings or [
+                    "no flagged cost drivers; the bulk of the price is ordinary material/machine time"],
+                note="Checked against the MID of the estimate's range, which is itself a rough model, not a "
+                     "quote; savings are each driver's OWN estimated effect alone, not necessarily additive if "
+                     "several are fixed together.",
+            )
     return dict(
         ready=not blocking,
         country=c,
@@ -1295,6 +1344,7 @@ def plan_project(
         summary=f"{sum(r.get('status') == 'ok' for r in results)}/{len(results)} parts ready; "
                 f"{len(blocking)} blocking issue(s); {len(one_stop)} maker(s) can make everything and ship to {c}.",
         note=MAKERS["note"] + " Upload each STEP (and PDF) on the maker's site to get quotes.",
+        **({"budget_check": budget_check} if budget is not None else {}),
     )
 
 
@@ -1449,6 +1499,22 @@ def _local_file(path_or_url: str) -> pathlib.Path:
     return pathlib.Path(path_or_url)
 
 
+_BUDGET_RE = re.compile(r"(?i)\bbudget\b|[₹$€£]\s?\d|\b(?:rs\.?|inr|usd|eur|gbp)\s?\d")
+
+
+def _strip_budget(note: str | None) -> tuple[str | None, bool]:
+    """Drop any sentence of `note` that states a budget or a money figure. `note` is extra requirements
+    (finish, packing) that go straight onto the maker-facing RFQ text; a buyer's budget should never be
+    disclosed there (it only weakens any negotiation) and belongs in plan_project's own `budget` parameter,
+    which stays private to the buyer's own cost-vs-budget check."""
+    if not note:
+        return note, False
+    pieces = re.split(r"(?<=[.;\n])\s*", note)
+    kept = [p for p in pieces if p.strip() and not _BUDGET_RE.search(p)]
+    cleaned = " ".join(kept).strip()
+    return (cleaned or None), len(kept) != len([p for p in pieces if p.strip()])
+
+
 def _rfq_text(plan: dict, country: str, deadline: str | None, note: str | None) -> str:
     rows = [r for r in plan["parts"] if r.get("status") != "error"]
     lines = ["# Request for quotation", "",
@@ -1512,6 +1578,7 @@ def request_quotes(
                     summary=f"Not ready to quote: {len(plan['blocking'])} blocking issue(s). Fix them, then call "
                             "request_quotes again.")
     out, file_id = _out_dir(out_dir)
+    note, budget_stripped = _strip_budget(note)
     rfq = _rfq_text(plan, c, deadline, note)
     (out / "rfq.md").write_text(rfq)
     zpath = out / "rfq_pack.zip"
@@ -1588,6 +1655,10 @@ def request_quotes(
         parts=plan["parts"],
         next_step="Open each maker's url, upload the zip (or the STEP and PDF per part) or paste the message. "
                   "Compare the replies with estimated_cost; a quote far outside it usually means a misread drawing.",
+        **({"warnings": ["Removed a sentence from `note` that looked like it stated a budget or money figure: "
+                        "that text is not on the RFQ or in the maker messages. Use plan_project's `budget` "
+                        "parameter to check cost against a budget privately; don't put it in `note`."]}
+           if budget_stripped else {}),
     )
 
 
