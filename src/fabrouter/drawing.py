@@ -67,6 +67,7 @@ class DrawingInfo:
     revision: str = "A"
     key_dims: dict[str, float] = field(default_factory=dict)
     callouts: list[dict] = field(default_factory=list)
+    thickness_mm: float | None = None  # sheet parts (laser_cut_bend): stated in the title block and notes
 
 
 def _polylines(shapes: list[cq.Shape]) -> list[Polyline]:
@@ -151,8 +152,8 @@ def find_holes(shape: cq.Shape) -> list[Hole]:
         o = cyl.Axis().Location()
         oc = (o.X(), o.Y(), o.Z())
         line = tuple(round(oc[k], 2) for k in range(3) if k != i)
-        bb = f.BoundingBox()
-        lo, hi = (bb.xmin, bb.ymin, bb.zmin)[i], (bb.xmax, bb.ymax, bb.zmax)[i]
+        bb = _exact_bounds(f)
+        lo, hi = bb[i], bb[3 + i]
         u0, u1, _, _ = f._uvBounds()
         g = groups.setdefault((round(2 * cyl.Radius(), 3), "XYZ"[i], line),
                               dict(span=0.0, lo=lo, hi=hi, faces=[], axis_pt=oc))
@@ -182,6 +183,15 @@ def find_holes(shape: cq.Shape) -> list[Hole]:
         thru = not (shape.isInside(cq.Vector(*lo) - cq.Vector(*step)) or shape.isInside(cq.Vector(*hi) + cq.Vector(*step)))
         holes.append(Hole(d, axis, lo, round(g["hi"] - g["lo"], 3), thru, flat))
     return sorted(holes, key=lambda h: (h.diameter, h.center))
+
+
+def _exact_bounds(s: cq.Shape) -> tuple[float, ...]:
+    """Exact (xmin, ymin, zmin, xmax, ymax, zmax) from the geometry. Shape.BoundingBox() uses the mesh once
+    the part has been triangulated (any STL export does that) and pads it, so a hole that starts on the
+    part's base read as starting at Z -0.01."""
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(s.wrapped, box, False, False)
+    return box.Get()
 
 
 def _d_flat(walls: list[cq.Face], edge_map, i: int, axis_pt: tuple, r: float) -> float | None:
@@ -343,6 +353,38 @@ def _fmt(v: float) -> str:
     return "0" if out in ("-0", "") else out
 
 
+SNAP_MM = 0.05  # hole-table positions this close to the datum are the datum (modelling noise, not geometry)
+
+
+def _coord(v: float) -> str:
+    """A hole-table position: 2 decimals, and anything within SNAP_MM of zero is printed as 0."""
+    return _fmt(0.0 if abs(v) < SNAP_MM else v)
+
+
+def sheet_summary(shape: cq.Shape, t: float | None) -> dict | None:
+    """Thickness and bends of a sheet part, for the drawing and the RFQ sheet: {thickness_mm, bends: [{angle_deg,
+    inner_radius_mm, count}]}, grouped by angle and radius. None without a thickness. Bends that sheet.py cannot
+    find (unsupported shape) are simply left out; the thickness is still stated."""
+    if not t:
+        return None
+    groups: dict[tuple[float, float], int] = {}
+    try:
+        from fabrouter.sheet import find_bends
+
+        for b in find_bends(shape, t):
+            k = (round(b.angle_deg, 1), round(b.inner_radius, 2))
+            groups[k] = groups.get(k, 0) + 1
+    except Exception:
+        groups = {}
+    bends = [dict(angle_deg=a, inner_radius_mm=r, count=n) for (a, r), n in sorted(groups.items())]
+    return dict(thickness_mm=round(float(t), 3), bends=bends)
+
+
+def _bend_text(b: dict) -> str:
+    r = "SHARP (R0)" if b["inner_radius_mm"] < 0.01 else f"INSIDE R{_fmt(b['inner_radius_mm'])}"
+    return f"{b['count']} x {_fmt(b['angle_deg'])}° {r}"
+
+
 @dataclass
 class BBox:
     xmin: float
@@ -384,7 +426,7 @@ def _title_block(c: rl_canvas.Canvas, x0: float, y0: float, w: float, h: float, 
     c.setLineWidth(0.8)
     c.setStrokeGray(0)
     c.rect(x0, y0, w, h)
-    rh = h / 5
+    rh = h / math.ceil(len(fields) / 2)
     for i, (k, v) in enumerate(fields):
         col, row = i % 2, i // 2
         cx, cy = x0 + col * w / 2, y0 + h - (row + 1) * rh
@@ -406,6 +448,14 @@ def make_pdf(
     projs = {v: project(shape, v) for v in VIEWS}
     holes = find_holes(shape)
     bb = tight_bbox(shape)
+    sheet_info = sheet_summary(shape, info.thickness_mm) if info.process == "laser_cut_bend" else None
+    sheet_notes: list[str] = []
+    if sheet_info:
+        th = _fmt(sheet_info["thickness_mm"])
+        sheet_notes.append(f"SHEET THICKNESS {th} MM.")
+        if sheet_info["bends"]:
+            sheet_notes.append("BENDS: " + "; ".join(_bend_text(b) for b in sheet_info["bends"])
+                               + " (ANGLE MEASURED FROM FLAT).")
     W, H = landscape(A3)
     margin = 12 * MM
     tb_w, tb_h = 180 * MM, 62 * MM
@@ -421,6 +471,7 @@ def make_pdf(
         else "GENERAL TOLERANCE: ISO 2768-m UNLESS STATED.",
         "BREAK ALL SHARP EDGES 0.2-0.5. DEBURR.",
         "3D STEP MODEL IS THE MASTER GEOMETRY; THIS SHEET IS FOR REFERENCE AND INSPECTION.",
+        *sheet_notes,
         *(extra_notes or []),
         *info.notes,
         *_callout_notes(info.callouts),
@@ -432,9 +483,9 @@ def make_pdf(
         (
             f"H{i + 1}",
             "Ø" + _fmt(h.diameter),
-            _fmt(h.center[0] - bb.xmin),
-            _fmt(h.center[1] - bb.ymin),
-            _fmt(h.center[2] - bb.zmin),
+            _coord(h.center[0] - bb.xmin),
+            _coord(h.center[1] - bb.ymin),
+            _coord(h.center[2] - bb.zmin),
             h.axis,
             "THRU" if h.thru else _fmt(h.depth),
             " ".join(x for x in (f"D-FLAT {_fmt(h.flat)}" if h.flat else "", _spec(h.diameter, info.callouts)) if x),
@@ -575,7 +626,9 @@ def make_pdf(
             ("REV", info.revision),
             ("DATE", datetime.date.today().isoformat()),
             ("SHEET", f"{sheet} / {sheets}"),
-        ]
+        ] + ([("THICKNESS", f"{_fmt(sheet_info['thickness_mm'])} mm"),
+              ("BENDS", "; ".join(_bend_text(b) for b in sheet_info["bends"]) or "NONE (FLAT)")]
+             if sheet_info else [])
 
     _title_block(c, col_x, margin, tb_w, tb_h, fields(1))
     boxes["title"] = (col_x, margin, col_x + tb_w, margin + tb_h)
@@ -604,6 +657,7 @@ def make_pdf(
         holes=len(holes),
         sheets=sheets,
         overall_mm=[round(bb.xlen, 3), round(bb.ylen, 3), round(bb.zlen, 3)],
+        sheet=sheet_info,
         layout=boxes,
     )
 
@@ -618,9 +672,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--process", default="-")
     ap.add_argument("--qty", type=int, default=1)
     ap.add_argument("--tolerance", type=float)
+    ap.add_argument("--thickness", type=float, help="sheet thickness in mm (laser_cut_bend)")
     a = ap.parse_args(argv)
     shape = cq.importers.importStep(a.step).val()
-    info = DrawingInfo(a.name, a.material, a.finish, a.qty, a.tolerance, a.process)
+    info = DrawingInfo(a.name, a.material, a.finish, a.qty, a.tolerance, a.process, thickness_mm=a.thickness)
     print(make_pdf(shape, a.pdf, info))
 
 

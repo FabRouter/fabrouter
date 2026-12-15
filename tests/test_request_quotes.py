@@ -28,3 +28,17 @@ def test_bad_arguments(tmp_path):
     assert "error" in server.request_quotes(parts, "IN", max_makers=0, out_dir=str(tmp_path))
     assert "error" in server.request_quotes(parts, "IN", note="x" * 700, out_dir=str(tmp_path))
     assert "error" in server.request_quotes(parts, "India", out_dir=str(tmp_path))
+
+
+def test_rfq_sheet_states_sheet_thickness_and_bends(tmp_path):
+    r = server.request_quotes([dict(name="bracket", template="sheet_flange_plate"),
+                               dict(name="angle", template="l_bracket")], "IN", out_dir=str(tmp_path))
+    rfq = open(r["files"]["rfq_sheet"]).read()
+    assert "| Thickness (mm) |" in rfq
+    assert "| bracket | 1 | laser_cut_bend | Mild steel CRCA 2 mm | 2 (1 x 90° bend, inside R2) |" in rfq
+    assert "| angle | 1 | cnc_milling | Al 6061-T6 | - |" in rfq
+
+
+def test_unverified_maker_claims_are_not_made():
+    inspray = next(m for m in server.MAKERS["makers"] if m["name"] == "Inspray Systems")
+    assert "GST-registered" not in inspray["notes"] and "not verified" in inspray["notes"]
