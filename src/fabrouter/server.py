@@ -27,11 +27,12 @@ import shutil
 import tempfile
 import time
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
 import cadquery as cq
 from cadquery import exporters
 from mcp.server.mcpserver import MCPServer
+from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 
@@ -62,6 +63,48 @@ TEMPLATES = {
         d_shaft_knob,
     )
 }
+
+# Parameter types with the descriptions agents see in each tool's input schema.
+CALLOUTS_EG = ('[{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}, '
+               '{"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]')
+StepPath = Annotated[str | None, Field(description="Path to a STEP file on this machine (local server only). "
+                                                   "Give this or step_base64.")]
+StepBase64 = Annotated[str | None, Field(description="The STEP file's bytes, base64-encoded (max 3 MB). Use this "
+                                                     "on a hosted server, or instead of step_path.")]
+Process = Annotated[str, Field(description="Manufacturing process: cnc_milling, cnc_turning, laser_cut_bend, "
+                                           "sls_mjf or fdm.")]
+ProcessAuto = Annotated[str, Field(description='Manufacturing process: cnc_milling, cnc_turning, laser_cut_bend, '
+                                               'sls_mjf, fdm, or "auto" for the cheapest process the part passes.')]
+Material = Annotated[str | None, Field(description='Material, e.g. "aluminium 6061", "stainless steel 304", '
+                                                   '"mild steel", "PA12 nylon", "PETG". Omit to use the '
+                                                   "process's usual material.")]
+MaterialClass = Annotated[str | None, Field(description='"metal" or "plastic": limits the processes considered. '
+                                                        "Ignored if material is given.")]
+Quantity = Annotated[int, Field(description="Number of pieces to make; prices are per piece and for the order.")]
+Country = Annotated[str, Field(description="Buyer's country as an ISO 3166 code, e.g. US, IN, DE. Sets the "
+                                           "currency (USD, INR, EUR) and which makers ship there.")]
+City = Annotated[str | None, Field(description='Buyer\'s city, e.g. "Hyderabad", so shops in that city are '
+                                               "listed first.")]
+Tolerance = Annotated[float | None, Field(description="Tightest general tolerance needed, in mm (e.g. 0.05 for "
+                                                      "±0.05 mm). Checked against what the process can hold "
+                                                      "and priced. Omit for the process's standard tolerance.")]
+Thickness = Annotated[float | None, Field(description="Sheet thickness in mm for laser_cut_bend parts. Omit to "
+                                                      "measure it from the part.")]
+ExpectsHollow = Annotated[bool, Field(description="True if the part is meant to be hollow (e.g. a shelled "
+                                                  "enclosure): flags it when it came out as a solid block.")]
+Callouts = Annotated[list[dict] | None, Field(description="Threads, fits and single-feature tolerances, e.g. "
+                                                          f"{CALLOUTS_EG}. Model tapped holes at tap-drill "
+                                                          "size.")]
+OutDir = Annotated[str | None, Field(description="Folder to write the files to (local server only; a temp folder "
+                                                 "if omitted). Ignored when hosted: files come back as URLs.")]
+PartName = Annotated[str, Field(description="Part name used for file names and the drawing title block "
+                                            "(letters, digits and underscores).")]
+Parts = Annotated[list[dict], Field(description='The parts of the build. Each is a dict with "name", "quantity" '
+                                                'and ONE source: "template" (+ "parameters"), "step_path", '
+                                                '"step_base64" or "code" (CadQuery/build123d setting result; local '
+                                                'only). Optional: "process" (default auto), "material", '
+                                                '"material_class", "tolerance_mm", "thickness_mm", "callouts".')]
+
 MAKERS = json.loads((ROOT / "makers.json").read_text())
 MAX_STEP_BYTES = 3 * 1024 * 1024
 _FILE_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -120,8 +163,15 @@ def list_templates() -> list[dict]:
 
 @server.tool()
 def design_part(
-    template: str, parameters: dict | None = None, out_dir: str | None = None, quantity: int | None = None,
-    country: str | None = None,
+    template: Annotated[str, Field(description="Template name from list_templates, e.g. l_bracket or motor_plate.")],
+    parameters: Annotated[dict | None, Field(description="Overrides for the template's parameters, in mm, "
+                                                         "using the names list_templates gives. Omit for the "
+                                                         "defaults.")] = None,
+    out_dir: OutDir = None,
+    quantity: Annotated[int | None, Field(description="Number of pieces. Give this and/or country to get a price "
+                                                      "estimate.")] = None,
+    country: Annotated[str | None, Field(description="Buyer's country as an ISO code (US, IN, DE). Give this "
+                                                     "and/or quantity to get a price estimate.")] = None,
 ) -> dict:
     """Build a part from a template with optional parameter overrides (mm). Exports STEP, STL, a dimensioned
     PDF shop drawing (plus a flat DXF for sheet metal) and runs the manufacturability check. Give quantity and/or
@@ -219,13 +269,13 @@ def design_part(
 
 @server.tool()
 def check_part(
-    process: str,
-    step_path: str | None = None,
-    step_base64: str | None = None,
-    tolerance_mm: float | None = None,
-    thickness_mm: float | None = None,
-    expects_hollow: bool = False,
-    callouts: list[dict] | None = None,
+    process: Process,
+    step_path: StepPath = None,
+    step_base64: StepBase64 = None,
+    tolerance_mm: Tolerance = None,
+    thickness_mm: Thickness = None,
+    expects_hollow: ExpectsHollow = False,
+    callouts: Callouts = None,
 ) -> dict:
     """Advisory manufacturability check of any STEP file for one process
     (cnc_milling, cnc_turning, laser_cut_bend, sls_mjf, fdm). Never edits the design.
@@ -248,13 +298,15 @@ def check_part(
 
 @server.tool()
 def find_makers(
-    process: str,
-    country: str,
-    quantity: int = 1,
-    material: str | None = None,
-    bbox_mm: list[float] | None = None,
-    template: str | None = None,
-    city: str | None = None,
+    process: Process,
+    country: Country,
+    quantity: Quantity = 1,
+    material: Material = None,
+    bbox_mm: Annotated[list[float] | None, Field(description="Part size as [x, y, z] in mm (recorded in the "
+                                                             "anonymous demand line).")] = None,
+    template: Annotated[str | None, Field(description="Template the part came from, if any (recorded in the "
+                                                      "anonymous demand line).")] = None,
+    city: City = None,
 ) -> dict:
     """Find services that make this process and reach the buyer: ship to their country (ISO code, e.g. US, IN) or
     are a local shop there. Give city (e.g. "Mumbai") to list shops in that city first. Each maker has url, kind
@@ -651,10 +703,22 @@ def _makers_for(process: str, country: str, city: str | None = None) -> list[dic
 
 
 @server.tool()
-def build_part(code: str, name: str = "part", process: str = "auto", material: str = "unspecified",
-               material_class: str | None = None, quantity: int = 1, tolerance_mm: float | None = None,
-               thickness_mm: float | None = None, expects_hollow: bool = False, country: str = "US",
-               out_dir: str | None = None, callouts: list[dict] | None = None) -> dict:
+def build_part(
+    code: Annotated[str, Field(description="CadQuery or build123d Python code that assigns the finished part to a "
+                                           "variable named result.")],
+    name: PartName = "part",
+    process: ProcessAuto = "auto",
+    material: Annotated[str, Field(description='Material, e.g. "aluminium 6061", "PA12 nylon", "PETG"; '
+                                               '"unspecified" lets process choice decide.')] = "unspecified",
+    material_class: MaterialClass = None,
+    quantity: Quantity = 1,
+    tolerance_mm: Tolerance = None,
+    thickness_mm: Thickness = None,
+    expects_hollow: ExpectsHollow = False,
+    country: Country = "US",
+    out_dir: OutDir = None,
+    callouts: Callouts = None,
+) -> dict:
     """Build a custom part from your own CadQuery or build123d Python code. The script must assign the finished
     part to a variable named `result`. Runs in a separate process (120 s limit), then exports STEP, STL and a
     PDF drawing, runs the full manufacturability check with located issues, and estimates the price for `quantity`
@@ -713,10 +777,16 @@ def build_part(code: str, name: str = "part", process: str = "auto", material: s
 
 
 @server.tool()
-def compare_processes(step_path: str | None = None, step_base64: str | None = None,
-                      material_class: str | None = None, material: str | None = None, quantity: int = 1,
-                      country: str = "US", tolerance_mm: float | None = None,
-                      thickness_mm: float | None = None) -> dict:
+def compare_processes(
+    step_path: StepPath = None,
+    step_base64: StepBase64 = None,
+    material_class: MaterialClass = None,
+    material: Material = None,
+    quantity: Quantity = 1,
+    country: Country = "US",
+    tolerance_mm: Tolerance = None,
+    thickness_mm: Thickness = None,
+) -> dict:
     """Check one STEP part against every process, estimate the price of each one it passes for this quantity and
     buyer country, and recommend the cheapest. material ("aluminium 6061", "PA12") or material_class ("metal",
     "plastic") limits the choice. Shows each process's errors and warnings, so you can see what would have to
@@ -738,10 +808,17 @@ def compare_processes(step_path: str | None = None, step_base64: str | None = No
 
 
 @server.tool()
-def estimate_cost(process: str = "auto", step_path: str | None = None, step_base64: str | None = None,
-                  material: str | None = None, quantity: int = 1, country: str = "US",
-                  tolerance_mm: float | None = None, thickness_mm: float | None = None,
-                  callouts: list[dict] | None = None) -> dict:
+def estimate_cost(
+    process: ProcessAuto = "auto",
+    step_path: StepPath = None,
+    step_base64: StepBase64 = None,
+    material: Material = None,
+    quantity: Quantity = 1,
+    country: Country = "US",
+    tolerance_mm: Tolerance = None,
+    thickness_mm: Thickness = None,
+    callouts: Callouts = None,
+) -> dict:
     """Instant rough price range for a STEP part: per part and for the order, in the buyer's currency (USD, EUR or
     INR by country), with a cost breakdown, the drivers that make it expensive (extra setups, tight tolerance, tiny
     radii, deep holes, undercuts), typical lead time and all assumptions. process="auto" prices the cheapest
@@ -788,10 +865,21 @@ def estimate_cost(process: str = "auto", step_path: str | None = None, step_base
 
 
 @server.tool()
-def make_drawing(step_path: str | None = None, step_base64: str | None = None, name: str = "part",
-                 material: str = "unspecified", process: str = "-", quantity: int = 1,
-                 tolerance_mm: float | None = None, finish: str = "-", out_dir: str | None = None,
-                 callouts: list[dict] | None = None) -> dict:
+def make_drawing(
+    step_path: StepPath = None,
+    step_base64: StepBase64 = None,
+    name: PartName = "part",
+    material: Annotated[str, Field(description='Material for the title block, e.g. "Al 6061-T6".')] = "unspecified",
+    process: Annotated[str, Field(description='Process for the title block, e.g. cnc_milling; "-" to leave '
+                                              "blank.")] = "-",
+    quantity: Annotated[int, Field(description="Quantity for the title block.")] = 1,
+    tolerance_mm: Annotated[float | None, Field(description="General tolerance in mm for the drawing notes, e.g. "
+                                                            "0.1 for ±0.1 mm.")] = None,
+    finish: Annotated[str, Field(description='Surface finish for the title block, e.g. "anodised black"; "-" '
+                                             "to leave blank.")] = "-",
+    out_dir: OutDir = None,
+    callouts: Callouts = None,
+) -> dict:
     """Make a dimensioned A3 PDF shop drawing for any STEP part: third-angle views, isometric, overall
     dimensions, hole table (THRU/blind depth, thread/fit SPEC), notes and title block. callouts: threads, fits and single-feature tolerances, e.g. [{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}, {"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]; model tapped holes at tap-drill size."""
     from fabrouter.callouts import normalize
@@ -811,8 +899,14 @@ def make_drawing(step_path: str | None = None, step_base64: str | None = None, n
 
 
 @server.tool()
-def plan_project(parts: list[dict], country: str, material_class: str | None = None,
-                 out_dir: str | None = None, city: str | None = None) -> dict:
+def plan_project(
+    parts: Parts,
+    country: Country,
+    material_class: Annotated[str | None, Field(description='"metal" or "plastic" for every part that does not '
+                                                            "set its own process or material.")] = None,
+    out_dir: OutDir = None,
+    city: City = None,
+) -> dict:
     """Plan a multi-part build in one call. Each part is a dict with a name, quantity and ONE source:
     template (+ parameters), step_path, step_base64, or code (CadQuery/build123d setting `result`, local only).
     Optional per part: process (default: auto), material, material_class, tolerance_mm, thickness_mm.
@@ -975,8 +1069,19 @@ async def healthz(request: Request) -> Response:
 
 
 @server.tool()
-def check_assembly(parts: list[dict], min_clearance_mm: float = 0.1, allow_press: list[list[str]] | None = None,
-                   name: str = "assembly", out_dir: str | None = None) -> dict:
+def check_assembly(
+    parts: Annotated[list[dict], Field(description='The parts in assembled position. Each has "name", ONE source '
+                                                   '("template" + "parameters", "step_path", "step_base64" or '
+                                                   '"code", local only) and an optional "placement": '
+                                                   '{"rotate_deg": [rx, ry, rz], "translate": [x, y, z]} in mm.')],
+    min_clearance_mm: Annotated[float, Field(description="Gaps smaller than this (mm) are reported as "
+                                                         "TIGHT_CLEARANCE.")] = 0.1,
+    allow_press: Annotated[list[list[str]] | None, Field(description='Pairs of part names meant to be press '
+                                                                     'fits, e.g. [["pin", "bracket"]]; their '
+                                                                     "overlap is not a collision.")] = None,
+    name: Annotated[str, Field(description="Name for the assembled STEP file.")] = "assembly",
+    out_dir: OutDir = None,
+) -> dict:
     """Do the parts fit together? Give each part in its assembled position: a name and ONE of template (+ parameters),
     step_path, step_base64 or code (local only), plus an optional placement {"rotate_deg": [rx, ry, rz],
     "translate": [x, y, z]} in mm. Reports COLLISION (overlapping material, with location and volume),
@@ -1085,8 +1190,17 @@ def _rfq_text(plan: dict, country: str, deadline: str | None, note: str | None) 
 
 
 @server.tool()
-def request_quotes(parts: list[dict], country: str, city: str | None = None, deadline: str | None = None,
-                   note: str | None = None, max_makers: int = 5, out_dir: str | None = None) -> dict:
+def request_quotes(
+    parts: Parts,
+    country: Country,
+    city: City = None,
+    deadline: Annotated[str | None, Field(description='When the parts are needed, free text, e.g. "by 15 Jan". '
+                                                      "Goes on the RFQ sheet and messages.")] = None,
+    note: Annotated[str | None, Field(description="Extra requirements for the RFQ sheet, e.g. finish or packing "
+                                                  "needs.")] = None,
+    max_makers: Annotated[int, Field(description="How many makers to list and draft messages for (1 to 15).")] = 5,
+    out_dir: OutDir = None,
+) -> dict:
     """Prepare everything needed to get real quotes, WITHOUT sending anything. Takes the same parts as plan_project,
     builds and checks them, and returns: a zip (STEPs, PDF drawings, DXFs and an RFQ sheet listing every part's
     quantity, process, material and tolerance), the makers that can make the whole order (or each process) and reach
