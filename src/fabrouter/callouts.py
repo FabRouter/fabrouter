@@ -116,12 +116,24 @@ def spec_for(diameter: float, callouts: list[dict]) -> str:
     return ""
 
 
+# Geometric (GD&T) characteristics are a zone the feature must stay within, not a plus/minus around a
+# nominal value: "FLATNESS 0.05" is correct, "FLATNESS 0.05 ±0.05" states a tolerance on the tolerance.
+_GDT_RE = re.compile(r"\b(flatness|straightness|circularity|cylindricity|profile|perpendicularity|"
+                      r"parallelism|angularity|position|concentricity|symmetry|total runout|runout)\b")
+
+
 def drawing_notes(callouts: list[dict]) -> list[str]:
-    notes = [
-        f"CRITICAL: {c['feature'].upper()} ±{c['tolerance_mm']:g}"
-        for c in callouts
-        if "feature" in c
-    ]
+    notes = []
+    for c in callouts:
+        if "feature" not in c:
+            continue
+        feature = c["feature"].upper()
+        tol = f"{c['tolerance_mm']:g}"
+        gdt = bool(_GDT_RE.search(c["feature"].lower()))
+        if gdt and feature.endswith(tol):  # e.g. feature already says "flatness 0.05": don't repeat the number
+            notes.append(f"CRITICAL: {feature}")
+        else:
+            notes.append(f"CRITICAL: {feature} {'' if gdt else '±'}{tol}")
     notes += [f"NOTE: {c['note'].upper()}" for c in callouts if c.get("note")]
     return notes
 

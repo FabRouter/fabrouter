@@ -441,6 +441,18 @@ def _away_dir(face: cq.Face, tangent_point: Vec, axis_dir: Vec) -> Vec:
     return _unit(_reject(_sub(c, tangent_point), axis_dir))
 
 
+def flange_length(b: "Bend") -> float:
+    """The SHORTER of this bend's two flange legs, measured from the fold line (the tangent point, not
+    including the bend radius itself) to that flange's far edge. A bend joins a short, deliberately-bent
+    flange to a longer run of the part (the next flange, or the main body); the short leg is the one a
+    press brake die needs clearance for, and the one a drawing/RFQ note should call out."""
+    lengths = []
+    for f, tp in zip(b.flange_faces, b._tangent_points):
+        away = _away_dir(f, tp, b.axis)
+        lengths.append(_flange_extent(f, tp, away))
+    return round(min(lengths), 3) if lengths else 0.0
+
+
 def _flange_extent(face: cq.Face, tangent_point: Vec, away: Vec) -> float:
     best = 0.0
     try:

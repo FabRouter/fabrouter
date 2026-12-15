@@ -57,7 +57,7 @@ def answered(r) -> None:
 def test_any_name_becomes_a_safe_servable_file_name(name):
     n = server._safe_name(name)
     assert 1 <= len(n) <= 40 and all(
-        c in "abcdefghijklmnopqrstuvwxyz0123456789_" for c in n
+        c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_" for c in n
     )
     for ext in (".step", ".stl", ".pdf", ".py", "_flat.dxf"):
         assert server._FILE_NAME.match(n + ext)

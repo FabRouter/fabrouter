@@ -19,12 +19,8 @@ result = cq.Workplane("XY").circle(10).extrude(40).faces(">Z").workplane().circl
 
 
 def test_build_part_auto_process(tmp_path):
-    r = server.build_part(
-        SHAFT_CODE, name="Drive Shaft!", material_class="metal", out_dir=str(tmp_path)
-    )
-    assert r["name"] == "drive_shaft" and r["process"] == "cnc_turning", r.get(
-        "process_ranking"
-    )
+    r = server.build_part(SHAFT_CODE, name="Drive Shaft!", material_class="metal", out_dir=str(tmp_path))
+    assert r["name"] == "Drive_Shaft" and r["process"] == "cnc_turning", r.get("process_ranking")
     for key in ("step", "stl", "drawing_pdf", "source_py"):
         assert (tmp_path / r["files"][key].split("/")[-1]).exists()
     assert r["process_ranking"]["laser_cut_bend"]["ok"] is False

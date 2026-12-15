@@ -107,12 +107,17 @@ Parts = Annotated[list[dict], Field(description='The parts of the build. Each is
                                                 'and ONE source: "template" (+ "parameters"), "step_path", '
                                                 '"step_base64", "step_url" or "code" (CadQuery/build123d setting '
                                                 'result; local only). Optional: "process" (default auto), "material", '
-                                                '"material_class", "tolerance_mm", "thickness_mm", "callouts".')]
+                                                '"material_class", "tolerance_mm", "thickness_mm", "callouts", '
+                                                '"finish" (e.g. "anodise black"; for the drawing title block and '
+                                                'the RFQ sheet, not priced).')]
+Finish = Annotated[str | None, Field(description='Surface finish for the drawing title block and RFQ sheet, e.g. '
+                                                 '"anodise black", "powder coat RAL 9005". Not priced (the RFQ '
+                                                 'notes that); omit to leave it blank ("-").')]
 
 MAKERS = json.loads((ROOT / "makers.json").read_text())
 MAX_STEP_BYTES = 3 * 1024 * 1024
 _FILE_ID = re.compile(r"^[0-9a-f]{32}$")
-_FILE_NAME = re.compile(r"^[a-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|\.py|\.zip|\.md)$")
+_FILE_NAME = re.compile(r"^[A-Za-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|\.py|\.zip|\.md)$")
 
 # Set by main() when serving over HTTP.
 HOSTED: dict[str, Any] = {"on": False, "files_dir": None, "public_url": None, "bucket": None}
@@ -245,6 +250,9 @@ def design_part(
         extra = info
     merged = {**mod.DEFAULTS, **params}
     M = mod.META
+    # the template's META material string bakes in a default thickness (e.g. "Mild steel CRCA 2 mm");
+    # relabel it when the part overrides thickness, so the drawing and estimate never state a stale value
+    material_label = _material_label(M["material"], M["process"], merged.get("thickness"))
     report = checker.check(
         part.val(),
         M["process"],
@@ -264,7 +272,7 @@ def design_part(
         str(pdf),
         DrawingInfo(
             template,
-            M["material"],
+            material_label,
             M["finish"],
             qty,
             M.get("tolerance_mm"),
@@ -280,16 +288,16 @@ def design_part(
         files = _publish(files, file_id)
         ttl = os.environ.get("FABROUTER_FILE_TTL_HOURS", "24")
         extra["files_expire_hours"] = float(ttl)
-    res = dict(process=M["process"], material=M["material"], quantity=qty, files=files,
-               meta={**M, "qty": qty}, parameters=merged, check=report,
+    res = dict(process=M["process"], material=material_label, quantity=qty, files=files,
+               meta={**M, "qty": qty, "material": material_label}, parameters=merged, check=report,
                limitations=list(getattr(mod, "LIMITATIONS", [])), **extra)
     est = None
     if quantity is not None or country is not None:
-        est = _price(part.val(), M["process"], qty, country, M["material"], report, merged.get("thickness"))
+        est = _price(part.val(), M["process"], qty, country, material_label, report, merged.get("thickness"))
         if est:
             res["estimate"] = est
     return {"summary": _summary(template, M["process"], report, est)
-            + f" Template material: {M['material']}. Passing the check means the part can be made, not that it "
+            + f" Template material: {material_label}. Passing the check means the part can be made, not that it "
             "does what you asked: compare the request with `limitations`.", **res}
 
 
@@ -477,7 +485,8 @@ def _load_step_url(url: str) -> tuple[cq.Shape | None, dict | None]:
     return _import_step(str(local))
 
 
-_SPEC_TEXT = ("name", "template", "step_path", "step_base64", "step_url", "code", "process", "material", "material_class")
+_SPEC_TEXT = ("name", "template", "step_path", "step_base64", "step_url", "code", "process", "material",
+              "material_class", "finish")
 
 
 def _check_spec(spec: Any) -> tuple[dict, str | None]:
@@ -538,7 +547,10 @@ def _import_step(path: str) -> tuple[cq.Shape | None, dict | None]:
 
 
 def _safe_name(name: str | None) -> str:
-    return re.sub(r"[^a-z0-9_]+", "_", (name or "part").lower()).strip("_")[:40] or "part"
+    """A name safe to use as a file name: keep the user's own spelling and case (so a part named
+    `battery_tray_4S5000` is not quietly renamed to `battery_tray_4s5000`), and only replace
+    characters that are unsafe in a file name."""
+    return re.sub(r"[^A-Za-z0-9_]+", "_", name or "part").strip("_")[:40] or "part"
 
 
 def _out_dir(out_dir: str | None) -> tuple[pathlib.Path, str | None]:
@@ -602,6 +614,18 @@ SYMBOL = {"USD": "$", "EUR": "€", "INR": "₹"}
 def _money(cur: str, lo: float, hi: float) -> str:
     sym = SYMBOL.get(cur, cur + " ")
     return f"{sym}{lo:,.0f}-{hi:,.0f}" if lo >= 100 else f"{sym}{lo:,.2f}-{hi:,.2f}"
+
+
+_MATERIAL_MM = re.compile(r"(\d+(?:\.\d+)?)\s*mm\b")
+
+
+def _material_label(material: str, process: str, thickness: float | None) -> str:
+    """A template's META material string (e.g. "Mild steel CRCA 2 mm") bakes in its DEFAULT thickness.
+    When the part overrides `thickness` for a laser_cut_bend part, swap that number for the real one so
+    the drawing and RFQ never state a thickness the part was not built with."""
+    if process == "laser_cut_bend" and thickness is not None and _MATERIAL_MM.search(material):
+        return _MATERIAL_MM.sub(f"{thickness:g} mm", material, count=1)
+    return material
 
 
 def _material_conflict(material: str | None, process: str) -> dict | None:
@@ -931,6 +955,7 @@ def build_part(
     country: Country = "US",
     out_dir: OutDir = None,
     callouts: Callouts = None,
+    finish: Finish = None,
 ) -> dict:
     """LOCAL SERVER ONLY (the hosted server refuses code: there, use a template or send a STEP file).
     Build a custom part from your own CadQuery or build123d Python code. The script must assign the finished
@@ -972,7 +997,8 @@ def build_part(
         report = ranking["table"][process]["report"] if process in ranking["table"] else None
     files, report = _finish(shape, n, process, out, material=material, quantity=quantity,
                             tolerance_mm=tolerance_mm, thickness_mm=thickness_mm,
-                            expects_hollow=expects_hollow, report=report, callouts=callouts)
+                            expects_hollow=expects_hollow, finish=finish or "-", report=report,
+                            callouts=callouts)
     files["source_py"] = str(out / f"{n}.py")
     res = dict(name=n, process=process, files=_publish(files, file_id), check=report)
     est = _price(shape, process, quantity, country, material if material != "unspecified" else None, report,
@@ -1186,6 +1212,7 @@ def plan_project(
         tol, th = spec["tolerance_mm"], spec["thickness_mm"]
         mclass = spec["material_class"] or material_class
         material = spec["material"] or "unspecified"
+        finish = spec["finish"] or "-"
         hollow = spec["expects_hollow"]
         row: dict[str, Any] = dict(name=n, quantity=qty)
         try:
@@ -1201,9 +1228,12 @@ def plan_project(
                     raise ValueError(f"{spec['template']}: {perr}")
                 M = mod.META
                 proc = spec["process"] if spec["process"] != "auto" else M["process"]
-                material = spec["material"] or M["material"]
                 tol = tol if tol is not None else M.get("tolerance_mm")
                 th = th if th is not None else {**mod.DEFAULTS, **params}.get("thickness")
+                # the template's META material string bakes in a default thickness (e.g. "Mild steel
+                # CRCA 2 mm"); relabel it when the part overrides thickness
+                material = spec["material"] or _material_label(M["material"], proc, th)
+                finish = spec["finish"] or M.get("finish") or "-"
                 hollow = hollow or bool(M.get("hollow"))
                 row["template"] = spec["template"]
             elif spec.get("code"):
@@ -1237,7 +1267,8 @@ def plan_project(
             results.append(row)
             continue
         files, report = _finish(shape, n, proc, out, material=material, quantity=qty, tolerance_mm=tol,
-                                thickness_mm=th, expects_hollow=hollow, report=report, callouts=spec["callouts"])
+                                thickness_mm=th, expects_hollow=hollow, finish=finish, report=report,
+                                callouts=spec["callouts"])
         bb = report["facts"].get("bbox_mm")
         _demand_log(dict(process=proc, country=c, quantity=qty, material=material, bbox_mm=bb,
                          template=spec.get("template")))
@@ -1249,11 +1280,13 @@ def plan_project(
             needs_bending=proc == "laser_cut_bend" and _needs_bending(shape, th_sheet),
         ))
         row.update(status="ok" if report["ok"] else "blocked", process=proc, material=material,
-                   files=_publish(files, file_id), check=report)
+                   finish=finish, files=_publish(files, file_id), check=report)
         est = _price(shape, proc, qty, c, material if material != "unspecified" else None, report,
                      th if proc == "laser_cut_bend" else None)
         if est:
             row["estimate"] = est
+            if est.get("material_source") != "given":  # e.g. "unspecified" priced as an assumed default
+                row["material"] = f"{est['material']} (assumed)"
             mat_arg = material if material != "unspecified" else None
             th_arg = th if proc == "laser_cut_bend" else None
             breaks = {}
@@ -1265,7 +1298,7 @@ def plan_project(
         results.append(row)
 
     for r in results:  # same keys on every row, so agent code never hits a missing key
-        for k in ("process", "material", "estimate", "check"):
+        for k in ("process", "material", "finish", "estimate", "check"):
             r.setdefault(k, None)
         r.setdefault("files", {})
         r["summary"] = _summary(r["name"], r["process"], r["check"], r["estimate"]) if r["status"] != "error" \
@@ -1517,12 +1550,14 @@ def _strip_budget(note: str | None) -> tuple[str | None, bool]:
     return (cleaned or None), len(kept) != len([p for p in pieces if p.strip()])
 
 
-def _rfq_text(plan: dict, country: str, deadline: str | None, note: str | None) -> str:
+def _rfq_text(plan: dict, country: str, deadline: str | None, note: str | None, city: str | None = None) -> str:
     rows = [r for r in plan["parts"] if r.get("status") != "error"]
     lines = ["# Request for quotation", "",
-             f"Delivery to: {country}" + (f". Needed: {deadline}" if deadline else ""), "",
-             "| Part | Qty | Process | Material | Thickness (mm) | Overall (mm) | Files |",
-             "|---|---|---|---|---|---|---|"]
+             f"Delivery to: {(city + ', ') if city else ''}{country}"
+             + (f". Needed: {deadline}" if deadline else ""), "",
+             "| Part | Qty | Process | Material | Thickness (mm) | Finish | Overall (mm) | Files |",
+             "|---|---|---|---|---|---|---|---|"]
+    any_finish = any((r.get("finish") or "-") != "-" for r in rows)
     for r in rows:
         f = r.get("files") or {}
         files = ", ".join(_local_file(v).name for v in f.values() if not str(v).endswith(".py"))
@@ -1532,11 +1567,15 @@ def _rfq_text(plan: dict, country: str, deadline: str | None, note: str | None) 
         th = f"{sh['thickness_mm']:g}" if sh else "-"
         if sh and sh["bends"]:
             th += " (" + "; ".join(f"{b['count']} x {b['angle_deg']:g}° bend, inside R{b['inner_radius_mm']:g}"
+                                   + (f", flange {b['flange_length_mm']:g}" if b.get("flange_length_mm") else "")
                                    for b in sh["bends"]) + ")"
         lines.append(f"| {r['name']} | {r['quantity']} | {r.get('process')} | {r.get('material') or '-'} | {th} | "
+                     f"{r.get('finish') or '-'} | "
                      f"{' x '.join(f'{v:g}' for v in ov) if ov else '-'} | {files} |")
     lines += ["", "Each part has a STEP file (master geometry) and a PDF drawing with tolerances, hole table, threads,"
               " fits and notes. Sheet parts state thickness and bends; flat parts also have a DXF.", ""]
+    if any_finish:
+        lines += ["Finish is not priced by FabRouter's estimate (ask the maker to quote it separately).", ""]
     if note:
         lines += [note.strip(), ""]
     lines += ["Please quote unit price, tooling or setup charges, shipping, tax, and lead time. "
@@ -1581,7 +1620,7 @@ def request_quotes(
                             "request_quotes again.")
     out, file_id = _out_dir(out_dir)
     note, budget_stripped = _strip_budget(note)
-    rfq = _rfq_text(plan, c, deadline, note)
+    rfq = _rfq_text(plan, c, deadline, note, city)
     (out / "rfq.md").write_text(rfq)
     zpath = out / "rfq_pack.zip"
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
