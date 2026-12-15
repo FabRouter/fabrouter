@@ -3,6 +3,8 @@
 
 [![FabRouter MCP server](https://glama.ai/mcp/servers/FabRouter/fabrouter/badges/score.svg)](https://glama.ai/mcp/servers/FabRouter/fabrouter)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-fabrouter-fabrouter-04f5a998/badge.svg)](https://www.tensorblock.co/mcp/servers/github-fabrouter-fabrouter-04f5a998)
+
 **Your agent designs it. FabRouter makes it shop-ready.**
 
 FabRouter gives AI agents (Claude Code, Cursor, Codex, ChatGPT and others) what they need to turn a prompt into a real part:
