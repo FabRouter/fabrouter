@@ -118,6 +118,7 @@ class Hole:
     center: tuple[float, float, float]
     depth: float = 0.0
     thru: bool = True
+    flat: float | None = None  # D-bore: distance across the flat (from the flat to the far wall)
 
 
 def _callout_notes(callouts: list[dict]) -> list[str]:
@@ -153,13 +154,25 @@ def find_holes(shape: cq.Shape) -> list[Hole]:
         bb = f.BoundingBox()
         lo, hi = (bb.xmin, bb.ymin, bb.zmin)[i], (bb.xmax, bb.ymax, bb.zmax)[i]
         u0, u1, _, _ = f._uvBounds()
-        g = groups.setdefault((round(2 * cyl.Radius(), 3), "XYZ"[i], line), dict(span=0.0, lo=lo, hi=hi))
+        g = groups.setdefault((round(2 * cyl.Radius(), 3), "XYZ"[i], line),
+                              dict(span=0.0, lo=lo, hi=hi, faces=[], axis_pt=oc))
         g["span"] += abs(u1 - u0)
+        g["faces"].append(f)
         g["lo"], g["hi"] = min(g["lo"], lo), max(g["hi"], hi)
     holes = []
+    edge_map = None
     for (d, axis, line), g in groups.items():
-        if g["span"] < math.pi * 1.9:  # partial arc: fillet, slot end or bend, not a hole
-            continue
+        flat = None
+        if g["span"] < math.pi * 1.9:  # partial arc: fillet, slot end or bend, not a hole, unless it is a D-bore
+            if g["span"] < math.pi * 0.9:
+                continue
+            if edge_map is None:
+                from fabrouter.dfm import _edge_faces
+
+                edge_map = _edge_faces(shape)
+            flat = _d_flat(g["faces"], edge_map, "XYZ".index(axis), g["axis_pt"], d / 2)
+            if flat is None:
+                continue
         i = "XYZ".index(axis)
         it = iter(line)
         lo = tuple(round(g["lo"], 3) if k == i else next(it) for k in range(3))
@@ -167,8 +180,41 @@ def find_holes(shape: cq.Shape) -> list[Hole]:
         step = [0.0, 0.0, 0.0]
         step[i] = 0.05
         thru = not (shape.isInside(cq.Vector(*lo) - cq.Vector(*step)) or shape.isInside(cq.Vector(*hi) + cq.Vector(*step)))
-        holes.append(Hole(d, axis, lo, round(g["hi"] - g["lo"], 3), thru))
+        holes.append(Hole(d, axis, lo, round(g["hi"] - g["lo"], 3), thru, flat))
     return sorted(holes, key=lambda h: (h.diameter, h.center))
+
+
+def _d_flat(walls: list[cq.Face], edge_map, i: int, axis_pt: tuple, r: float) -> float | None:
+    """Across-flat size when the partial bore wall is closed by ONE flat face parallel to its axis that cuts the
+    circle (a D-bore); None for slot ends, fillets and anything else."""
+    from OCP.TopoDS import TopoDS
+
+    planes: dict[int, tuple[cq.Face, int]] = {}
+    for w in walls:
+        for e in w.Edges():
+            if e.geomType() != "LINE":
+                continue
+            idx = edge_map.FindIndex(e.wrapped)
+            if not idx:
+                continue
+            for nb in edge_map.FindFromIndex(idx):
+                f = cq.Face(TopoDS.Face_s(nb))
+                if f.geomType() != "PLANE" or any(f.wrapped.IsSame(x.wrapped) for x in walls):
+                    continue
+                key = next((k for k, (o, _) in planes.items() if o.wrapped.IsSame(f.wrapped)), len(planes))
+                planes[key] = (f, planes.get(key, (f, 0))[1] + 1)
+    both_ends = [f for f, n in planes.values() if n >= 2]
+    if len(planes) != 1 or len(both_ends) != 1:
+        return None
+    f = both_ends[0]
+    n = f.normalAt()
+    if abs((n.x, n.y, n.z)[i]) > 1e-6:  # the flat must run along the bore
+        return None
+    c = f.Center()
+    dist = abs((c.x - axis_pt[0]) * n.x + (c.y - axis_pt[1]) * n.y + (c.z - axis_pt[2]) * n.z)
+    if dist >= r - 0.01:
+        return None
+    return round(r + dist, 3)
 
 
 def _is_concave(f: cq.Face) -> bool:
@@ -391,7 +437,7 @@ def make_pdf(
             _fmt(h.center[2] - bb.zmin),
             h.axis,
             "THRU" if h.thru else _fmt(h.depth),
-            _spec(h.diameter, info.callouts),
+            " ".join(x for x in (f"D-FLAT {_fmt(h.flat)}" if h.flat else "", _spec(h.diameter, info.callouts)) if x),
         )
         for i, h in enumerate(holes)
     ]

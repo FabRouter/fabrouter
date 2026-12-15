@@ -346,7 +346,8 @@ def estimate(
         removed = max(stock - vol, 0)
         ops = (report or {}).get("facts", {}).get("callout_ops", {})
         cutting = (removed / mat.mrr + area / mat.finish + 0.5 * _holes(shape)
-                   + 0.6 * ops.get("taps", 0) + 1.0 * ops.get("reams", 0) + 4.0 * ops.get("tight_features", 0))
+                   + 0.6 * ops.get("taps", 0) + 1.0 * ops.get("reams", 0) + 4.0 * ops.get("tight_features", 0)
+                   + 8.0 * (report or {}).get("facts", {}).get("d_bores", 0))  # broach or wire EDM
         # batches: cutting gets faster (tuned toolpaths, fixtures), loading much faster (bar feeder, pallets)
         minutes = cutting * max(q ** -0.1, 0.6) + handling_min * max(q ** -0.35, 0.12)
         setup = tuple(h * r for h, r in zip(prog_h, reg.cnc))  # programming + fixturing
@@ -399,6 +400,8 @@ def estimate(
         why.append(f"{ops['taps']} tapped hole(s)")
     if ops.get("reams"):
         why.append(f"{ops['reams']} reamed/fitted bore(s)")
+    if process in ("cnc_milling", "cnc_turning") and (report or {}).get("facts", {}).get("d_bores"):
+        why.append(f"{report['facts']['d_bores']} D-bore(s): flat broached or wire-EDM cut")
     if ops.get("tight_features"):
         why.append(f"{ops['tight_features']} feature(s) with a tight tolerance (inspection)")
     per_part = (

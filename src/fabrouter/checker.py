@@ -19,6 +19,22 @@ def issue(code, severity, message, fix):
     return dict(code=code, severity=severity, message=message, fix=fix)
 
 
+def _d_bore_checks(shape: cq.Shape, facts: dict) -> list[dict]:
+    """A D-bore's internal flat cannot be cut by a drill, lathe or end mill: it needs broaching or wire EDM."""
+    from fabrouter.drawing import find_holes
+
+    d = [h for h in find_holes(shape) if h.flat]
+    if not d:
+        return []
+    facts["d_bores"] = len(d)
+    h = d[0]
+    return [dict(code="INTERNAL_FLAT", severity="warning", value_mm=h.flat, location_mm=list(h.center), count=len(d),
+                 message=f"{len(d)} D-bore(s) (Ø{h.diameter:g} with a {h.flat:g} mm flat): a drill, lathe or end mill "
+                         "leaves a round hole; the flat needs broaching or wire EDM, an extra operation.",
+                 fix="Print or SLS it (the flat comes free), use a round bore with a set screw, or keep it and "
+                     "expect the extra cost.")]
+
+
 def _bend_checks(shape: cq.Shape, t: float) -> list[dict]:
     """Bend rules for a bent sheet part: sharp bends, flanges too short to grip, holes too close to a bend."""
     from fabrouter import sheet
@@ -166,6 +182,7 @@ def _geometry(shape: cq.Shape, process: str, thickness: float | None, facts: dic
         run("turning", lambda: dfm.turnability(shape))
     if process in ("cnc_milling", "cnc_turning"):
         run("holes", lambda: dfm.deep_holes(find_holes(shape), process))
+        run("d_bores", lambda: _d_bore_checks(shape, facts))
     if process == "fdm":
         run("support", lambda: dfm.fdm_orientation(tris))
     web = (thickness or facts.get("sheet_thickness_mm")) if process == "laser_cut_bend" \
