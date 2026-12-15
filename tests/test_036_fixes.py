@@ -160,3 +160,8 @@ def test_loopback_http_app_adds_no_cors():
     with TestClient(server.http_app("127.0.0.1"), base_url="http://127.0.0.1:8000") as c:
         r = c.options("/mcp", headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"})
         assert "access-control-allow-origin" not in r.headers
+
+
+def test_hosted_instructions_do_not_point_at_build_part():
+    assert "does NOT run code" in server.HOSTED_INSTRUCTIONS
+    assert "build_part" not in server.HOSTED_INSTRUCTIONS

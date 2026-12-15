@@ -128,6 +128,17 @@ server = MCPServer(
 )
 
 
+HOSTED_INSTRUCTIONS = (
+    "Turn designs into parts a shop can make. This server does NOT run code: make new parts with design_part from "
+    "a template (call list_templates first and read each template's limitations), or send a STEP file the user "
+    "has (step_base64, max 3 MB). Files come back as URLs; pass a returned STEP URL back as step_url. For several "
+    "parts call plan_project once with all of them. Fix every issue with severity 'error' (each has location_mm "
+    "and a fix) before sending files to a maker. If no template fits the request, say so: the user can run "
+    "FabRouter locally (pip install fabrouter) to build custom parts from CadQuery/build123d code. Checks are "
+    "advisory; the user owns the design."
+)
+
+
 def _demand_log(event: dict[str, Any]) -> None:
     path = os.environ.get(
         "FABROUTER_DEMAND_LOG", str(pathlib.Path.cwd() / "demand.jsonl")
@@ -1426,6 +1437,7 @@ def main() -> None:
         public_url=a.public_url or f"http://{a.host}:{a.port}",
         bucket=a.files_bucket,
     )
+    server._lowlevel_server.instructions = HOSTED_INSTRUCTIONS
     import uvicorn
 
     uvicorn.run(http_app(a.host), host=a.host, port=a.port, log_level="info")

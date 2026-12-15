@@ -120,3 +120,13 @@ async def _list_tools(base: str) -> set[str]:
         async with ClientSession(r, w) as s:
             await s.initialize()
             return {t.name for t in (await s.list_tools()).tools}
+
+
+def test_hosted_server_sends_hosted_instructions(hosted):
+    async def go() -> str:
+        async with streamable_http_client(hosted[0] + "/mcp") as (r, w, *_):
+            async with ClientSession(r, w) as s:
+                return (await s.initialize()).instructions or ""
+
+    text = asyncio.run(go())
+    assert "does NOT run code" in text and "step_url" in text
