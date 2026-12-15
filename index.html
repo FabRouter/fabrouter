@@ -188,6 +188,26 @@ fabrouter --http     # streamable HTTP on :8000</pre>
     </div>
   </section>
 
+  <section id="connect">
+    <div class="kicker">Connect your agent</div>
+    <h2>Any MCP client, no key</h2>
+    <p>The hosted server speaks streamable HTTP at <code>https://fabrouter.vbottechnologies.com/mcp</code>. No account or key is needed.</p>
+    <table>
+      <tr><td>Claude Code</td><td><code>claude mcp add --transport http fabrouter https://fabrouter.vbottechnologies.com/mcp</code></td></tr>
+      <tr><td>claude.ai, Claude Desktop</td><td>Settings → Connectors → Add custom connector; paste the URL, no sign-in</td></tr>
+      <tr><td>ChatGPT</td><td>chatgpt.com/plugins → + → Add custom MCP server; paste the URL, authentication: none</td></tr>
+      <tr><td>Cursor</td><td><code>{"url": "https://fabrouter.vbottechnologies.com/mcp"}</code> under <code>mcpServers</code> in <code>.cursor/mcp.json</code></td></tr>
+      <tr><td>VS Code</td><td><code>.vscode/mcp.json</code>: <code>{"servers": {"fabrouter": {"type": "http", "url": "https://fabrouter.vbottechnologies.com/mcp"}}}</code></td></tr>
+      <tr><td>Codex CLI</td><td><code>codex mcp add fabrouter --url https://fabrouter.vbottechnologies.com/mcp</code></td></tr>
+      <tr><td>Gemini CLI</td><td><code>gemini mcp add --transport http fabrouter https://fabrouter.vbottechnologies.com/mcp</code></td></tr>
+      <tr><td>Windsurf</td><td><code>"fabrouter": {"serverUrl": "https://fabrouter.vbottechnologies.com/mcp"}</code> in <code>mcp_config.json</code></td></tr>
+      <tr><td>JetBrains AI Assistant</td><td>Settings → Tools → AI Assistant → Model Context Protocol → Add → HTTP</td></tr>
+      <tr><td>Goose</td><td><code>goose run --with-streamable-http-extension https://fabrouter.vbottechnologies.com/mcp</code></td></tr>
+      <tr><td>Anthropic / OpenAI APIs</td><td>MCP connector (<code>mcp_servers</code>) or the Responses API <code>"type": "mcp"</code> tool: snippets in the <a href="https://github.com/FabRouter/fabrouter#connect-your-agent">README</a></td></tr>
+      <tr><td>In the browser</td><td>The server answers CORS, so web MCP inspectors and in-browser agents connect directly</td></tr>
+    </table>
+  </section>
+
   <footer>
     FabRouter is open source under Apache-2.0. Estimates are a cost model, not quotes; designs stay the user's responsibility.
     <a href="https://github.com/FabRouter/fabrouter">GitHub</a> · <a href="https://pypi.org/project/fabrouter/">PyPI</a> · <a href="llms.txt">llms.txt</a>

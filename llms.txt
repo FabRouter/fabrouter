@@ -75,3 +75,4 @@ Every issue has `code`, `severity` (error, warning, info), `message`, `fix`, and
 
 Remote MCP (streamable HTTP), no install: https://fabrouter.vbottechnologies.com/mcp
 Every tool except running user code (build from templates or send step_base64). 60 requests a minute; run locally for more.
+No account or key. Claude Code: `claude mcp add --transport http fabrouter https://fabrouter.vbottechnologies.com/mcp`. Codex: `codex mcp add fabrouter --url <URL>`. Gemini CLI: `gemini mcp add --transport http fabrouter <URL>`. Cursor/JetBrains: `{"url": "<URL>"}`; VS Code: `{"type": "http", "url": "<URL>"}`; Windsurf: `{"serverUrl": "<URL>"}`. ChatGPT, claude.ai: add a custom MCP server/connector with the URL, no authentication. CORS is open for browser clients. A STEP URL the server returned can be passed back as `step_url`.
