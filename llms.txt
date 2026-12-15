@@ -52,13 +52,13 @@ Every issue has `code`, `severity` (error, warning, info), `message`, `fix`, and
 
 ## Templates (defaults)
 
-- `l_bracket` (cnc_milling): base_length 100, width 50, thickness 6, upright_height 40, hole_dia 5.5, inner_radius 3, edge_chamfer 0.5
+- `l_bracket` (cnc_milling): base_length 100, width 50, thickness 6, upright_height 40, hole_dia 5.5, inner_radius 3, edge_chamfer 0.5, material_id 0 (0=Al 6061-T6, 1=mild steel, 2=stainless 304; only changes the thickness rule, not the drawing/price material)
 - `sheet_flange_plate` (laser_cut_bend): length 150, width 80, thickness 2, flange 20, bend_radius 2, hole_dia 4.5, k_factor 0.44
 - `enclosure` (sls_mjf): length 80, width 60, height 30, wall 2, corner_radius 4, boss_dia 6, boss_hole 2.5, boss_inset 6, cable_hole 8
-- `motor_plate` (laser_cut_bend): frame 17 or 23 (NEMA), width 60, height 60, thickness 3, mount_hole_dia 4.5, mount_hole_inset 6, corner_radius 3
+- `motor_plate` (laser_cut_bend): frame 17 or 23 (NEMA), or 1 for no motor pattern (corner holes only), width 60, height 60, thickness 3, mount_hole_dia 4.5, mount_hole_inset 6, corner_radius 3
 - `standoff` (cnc_turning): outer_dia 8, inner_dia 3.4, length 12, chamfer 0.4
-- `pcb_enclosure` (fdm): pcb_length 70, pcb_width 50, pcb_thickness 1.6, clearance 1.5, hole_inset 3.5, standoff_height 5, component_height 15, wall 2, floor 2, pilot_dia 2.5, boss_dia 6, cutout_width 12, cutout_height 7, cutout_offset 0
-- `shelf_bracket` (cnc_milling): wall_leg 120, shelf_leg 120, width 30, thickness 5, gusset_thickness 5, gusset_size 80, hole_dia 5.5, inner_radius 3
+- `pcb_enclosure` (fdm): pcb_length 70, pcb_width 50, pcb_thickness 1.6, clearance 1.5, hole_inset 3.5, standoff_height 5, component_height 15, wall 2, floor 2, pilot_dia 2.5, boss_dia 6, cutout_width 12, cutout_height 7, cutout_offset 0, cutout_wall 0 (0=+X, 1=-X, 2=+Y, 3=-Y), boss_spacing_x 0, boss_spacing_y 0 (set both to an explicit hole pitch, e.g. 58 and 49 for a Raspberry Pi 4/5, instead of deriving from hole_inset)
+- `shelf_bracket` (cnc_milling): wall_leg 120, shelf_leg 120, width 30, thickness 5, gusset_thickness 5, gusset_size 80, hole_dia 5.5, inner_radius 3, material_id 0 (0=Al 6061-T6, 1=mild steel, 2=stainless 304; only changes the thickness rule, not the drawing/price material)
 - `d_shaft_knob` (fdm): knob_dia 30, height 18, shaft_dia 6, flat 4.5 (flat to far side), bore_depth 12, clearance 0.2, ribs 18, rib_depth 0.8, top_fillet 2
 
 ## Typical flow

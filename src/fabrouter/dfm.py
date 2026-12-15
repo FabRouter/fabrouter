@@ -216,11 +216,15 @@ def sheet_uniformity(
     for s in samples:
         by_face.setdefault(s[1].face, []).append(s)
     bad: list[tuple[float, float, Tri]] = []  # (area, thickness, where)
-    round_skin: list[tuple[float, Tri]] = []  # (area, where): wide surfaces sheet cannot have
+    round_skin: list[
+        tuple[float, Tri]
+    ] = []  # (area, where): wide surfaces sheet cannot have
     for fi, ss in by_face.items():
         f = faces[fi]
         perimeter = sum(e.Length() for e in f.Edges()) or 1.0
-        strip = 2 * f.Area() / perimeter <= 1.5 * t_ref  # a cut edge or hole wall, about one thickness wide
+        strip = (
+            2 * f.Area() / perimeter <= 1.5 * t_ref
+        )  # a cut edge or hole wall, about one thickness wide
         if not strip and not _sheet_skin(f):
             round_skin.append((f.Area(), ss[0][1]))
         med = sorted(x for x, _ in ss)[len(ss) // 2]
@@ -228,31 +232,55 @@ def sheet_uniformity(
             continue
         bad.append((f.Area(), med, ss[0][1]))
     on = sum(1 for s in ths if abs(s - t_ref) <= tol) / len(ths)
-    facts = dict(sheet_thickness_mm=round(t_ref, 3), share_at_sheet_thickness=round(on, 3))
+    facts = dict(
+        sheet_thickness_mm=round(t_ref, 3), share_at_sheet_thickness=round(on, 3)
+    )
     bb = shape.BoundingBox()
     middle = sorted((bb.xlen, bb.ylen, bb.zlen))[1]
     if t_ref > MAX_SHEET or t_ref > 0.25 * middle:
         c = bb.center
-        return [dict(code="NOT_SHEET", severity="error", value_mm=round(t_ref, 2), location_mm=_r((c.x, c.y, c.z)),
-                     count=1,
-                     message=f"The part is {t_ref:.1f} mm thick across a {middle:.0f} mm width: too thick to be "
-                             f"cut and bent from sheet (sheet is thin, at most {MAX_SHEET:.0f} mm).",
-                     fix="Machine or print it, or redesign it as a thin plate.")], facts
+        return [
+            dict(
+                code="NOT_SHEET",
+                severity="error",
+                value_mm=round(t_ref, 2),
+                location_mm=_r((c.x, c.y, c.z)),
+                count=1,
+                message=f"The part is {t_ref:.1f} mm thick across a {middle:.0f} mm width: too thick to be "
+                f"cut and bent from sheet (sheet is thin, at most {MAX_SHEET:.0f} mm).",
+                fix="Machine or print it, or redesign it as a thin plate.",
+            )
+        ], facts
     skin_area = sum(a for a, _ in round_skin)
     if skin_area > 0.05 * (shape.Area() or 1.0):
         _, t = max(round_skin, key=lambda b: b[0])
-        return [dict(code="NOT_SHEET", severity="error", value_mm=round(t_ref, 2), location_mm=_r(t.c),
-                     count=len(round_skin),
-                     message=f"{skin_area / (shape.Area() or 1):.0%} of the surface is round or curved all the way "
-                             "around (like a tube or shaft). Sheet metal is flat plates joined by bends.",
-                     fix="Turn, mill or print it instead.")], facts
+        return [
+            dict(
+                code="NOT_SHEET",
+                severity="error",
+                value_mm=round(t_ref, 2),
+                location_mm=_r(t.c),
+                count=len(round_skin),
+                message=f"{skin_area / (shape.Area() or 1):.0%} of the surface is round or curved all the way "
+                "around (like a tube or shaft). Sheet metal is flat plates joined by bends.",
+                fix="Turn, mill or print it instead.",
+            )
+        ], facts
     if not bad:
         return [], facts
     _, th, t = max(bad, key=lambda b: b[0])
-    return [dict(code="NOT_SHEET", severity="error", value_mm=round(th, 2), location_mm=_r(t.c), count=len(bad),
-                 message=f"{len(bad)} face(s) are not {t_ref:.2f} mm sheet: here the material is {th:.2f} mm. "
-                         "A laser-cut-and-bent part must be one sheet of constant thickness.",
-                 fix="Remove pockets, bosses and thickness changes, or machine/print it instead.")], facts
+    return [
+        dict(
+            code="NOT_SHEET",
+            severity="error",
+            value_mm=round(th, 2),
+            location_mm=_r(t.c),
+            count=len(bad),
+            message=f"{len(bad)} face(s) are not {t_ref:.2f} mm sheet: here the material is {th:.2f} mm. "
+            "A laser-cut-and-bent part must be one sheet of constant thickness.",
+            fix="Remove pockets, bosses and thickness changes, or machine/print it instead.",
+        )
+    ], facts
 
 
 def _sheet_skin(f: cq.Face) -> bool:
@@ -427,7 +455,10 @@ def _beyond_turned_diameter(shape: cq.Shape, d0, p0) -> dict | None:
             continue
         ax = {"CYLINDER": ad.Cylinder, "CONE": ad.Cone, "TORUS": ad.Torus}[t]().Axis()
         d, loc = ax.Direction(), ax.Location()
-        if abs(d.X() * dv[0] + d.Y() * dv[1] + d.Z() * dv[2]) < 0.999 or radial(loc.X(), loc.Y(), loc.Z()) > 1e-3:
+        if (
+            abs(d.X() * dv[0] + d.Y() * dv[1] + d.Z() * dv[2]) < 0.999
+            or radial(loc.X(), loc.Y(), loc.Z()) > 1e-3
+        ):
             continue
         for v in f.Vertices():
             r_turn = max(r_turn, radial(v.X, v.Y, v.Z))
@@ -443,10 +474,15 @@ def _beyond_turned_diameter(shape: cq.Shape, d0, p0) -> dict | None:
             worst, where = r, (v.X, v.Y, v.Z)
     if where is None or worst <= r_turn * 1.02 + 0.05:
         return None
-    return dict(code="NOT_TURNABLE", severity="error", value_mm=round(worst - r_turn, 2), location_mm=_r(where),
-                message=f"Material reaches {worst:.1f} mm from the turning axis but the largest round surface on "
-                        f"it is {r_turn:.1f} mm: a lathe cannot make the corners or flats out there.",
-                fix="Mill, cut or print it instead (try compare_processes).")
+    return dict(
+        code="NOT_TURNABLE",
+        severity="error",
+        value_mm=round(worst - r_turn, 2),
+        location_mm=_r(where),
+        message=f"Material reaches {worst:.1f} mm from the turning axis but the largest round surface on "
+        f"it is {r_turn:.1f} mm: a lathe cannot make the corners or flats out there.",
+        fix="Mill, cut or print it instead (try compare_processes).",
+    )
 
 
 def turnability(shape: cq.Shape) -> list[dict]:
@@ -460,9 +496,15 @@ def turnability(shape: cq.Shape) -> list[dict]:
             ax = (ad.Cylinder() if t == "CYLINDER" else ad.Cone()).Axis()
             axes.append((f.Area(), ax))
     if not axes:
-        return [dict(code="NOT_TURNABLE", severity="error", location_mm=None,
-                     message="No round surfaces: this is not a lathe part.",
-                     fix="Mill, print or cut it instead (try compare_processes).")]
+        return [
+            dict(
+                code="NOT_TURNABLE",
+                severity="error",
+                location_mm=None,
+                message="No round surfaces: this is not a lathe part.",
+                fix="Mill, print or cut it instead (try compare_processes).",
+            )
+        ]
     main = max(axes, key=lambda a: a[0])[1]
     d0, p0 = main.Direction(), main.Location()
     beyond = _beyond_turned_diameter(shape, d0, p0)
@@ -481,7 +523,9 @@ def turnability(shape: cq.Shape) -> list[dict]:
             if t == "SPHERE":
                 loc, d = ad.Sphere().Location(), d0
             else:
-                ax = {"CYLINDER": ad.Cylinder, "CONE": ad.Cone, "TORUS": ad.Torus}[t]().Axis()
+                ax = {"CYLINDER": ad.Cylinder, "CONE": ad.Cone, "TORUS": ad.Torus}[
+                    t
+                ]().Axis()
                 loc, d = ax.Location(), ax.Direction()
             par = abs(d.X() * d0.X() + d.Y() * d0.Y() + d.Z() * d0.Z()) > 0.999
             v = (loc.X() - p0.X(), loc.Y() - p0.Y(), loc.Z() - p0.Z())
@@ -495,16 +539,28 @@ def turnability(shape: cq.Shape) -> list[dict]:
     total = sum(f.Area() for f in shape.Faces()) or 1.0
     share = sum(a for a, _ in off) / total
     sev = "error" if share > 0.3 else "warning"
-    return [dict(code="NOT_TURNABLE" if sev == "error" else "OFF_AXIS_FEATURES", severity=sev, count=len(off),
-                 location_mm=max(off)[1],
-                 message=f"{len(off)} face(s) ({share:.0%} of the surface) are not round about the main axis."
-                 + (" This is not a lathe part." if sev == "error"
-                    else " A lathe cannot cut them; they need a mill-turn machine or a second milling setup."),
-                 fix="Mill it instead, or remove off-axis holes and flats." if sev == "error"
-                 else "Accept the extra operation (adds cost) or move these features onto the axis.")]
+    return [
+        dict(
+            code="NOT_TURNABLE" if sev == "error" else "OFF_AXIS_FEATURES",
+            severity=sev,
+            count=len(off),
+            location_mm=max(off)[1],
+            message=f"{len(off)} face(s) ({share:.0%} of the surface) are not round about the main axis."
+            + (
+                " This is not a lathe part."
+                if sev == "error"
+                else " A lathe cannot cut them; they need a mill-turn machine or a second milling setup."
+            ),
+            fix="Mill it instead, or remove off-axis holes and flats."
+            if sev == "error"
+            else "Accept the extra operation (adds cost) or move these features onto the axis.",
+        )
+    ]
 
 
-def _hits(inter: IntCurvesFace_ShapeIntersector, o: Vec, d: Vec) -> list[tuple[float, Vec]]:
+def _hits(
+    inter: IntCurvesFace_ShapeIntersector, o: Vec, d: Vec
+) -> list[tuple[float, Vec]]:
     """All intersections of the ray o + w*d (w > 0) with the shape: (distance, outward normal there)."""
     inter.Perform(gp_Lin(gp_Pnt(*o), gp_Dir(*d)), 0.0, 1e6)
     out = []
@@ -515,7 +571,9 @@ def _hits(inter: IntCurvesFace_ShapeIntersector, o: Vec, d: Vec) -> list[tuple[f
         if w < 1e-4:
             continue
         p, nv = gp_Pnt(), gp_Vec()
-        BRepGProp_Face(inter.Face(k)).Normal(inter.UParameter(k), inter.VParameter(k), p, nv)
+        BRepGProp_Face(inter.Face(k)).Normal(
+            inter.UParameter(k), inter.VParameter(k), p, nv
+        )
         if nv.Magnitude() < 1e-12:
             continue
         nv.Normalize()
@@ -523,7 +581,9 @@ def _hits(inter: IntCurvesFace_ShapeIntersector, o: Vec, d: Vec) -> list[tuple[f
     return out
 
 
-def tool_access(shape: cq.Shape, tris: list[Tri], n: int = 900) -> tuple[list[dict], dict]:
+def tool_access(
+    shape: cq.Shape, tris: list[Tri], n: int = 900
+) -> tuple[list[dict], dict]:
     """Which of the six axis directions a 3-axis mill could reach each surface point from, the fewest setups
     (part flips) that reach everything, and the surfaces no direction reaches (undercuts)."""
     if not tris:
@@ -548,38 +608,75 @@ def tool_access(shape: cq.Shape, tris: list[Tri], n: int = 900) -> tuple[list[di
     unreached = [t for t, s in zip(picks, reach) if not s]
     left = [(t, s) for t, s in zip(picks, reach) if s]
     setups: list[str] = []
-    def gain(k: str) -> float:  # surfaces the tool faces count fully, ones it only grazes with its flank half
+
+    def gain(
+        k: str,
+    ) -> (
+        float
+    ):  # surfaces the tool faces count fully, ones it only grazes with its flank half
         d = ORIENTATIONS[k]
         return sum(1.0 if _dot(t.n, d) > 0.3 else 0.5 for t, s in left if k in s)
 
-    noise = 0.005 * len(picks)  # stop once what is left is sampling noise at edges, not a real feature
-    while left and len(left) > noise:  # greedy set cover
-        best = max(ORIENTATIONS, key=lambda k: (round(gain(k), 3), k == "+Z", k == "-Z"))
+    # Each sample stands for an equal share of the surface (total_area / n), so convert the leftover
+    # sample COUNT into an actual mm^2 figure before deciding whether it is a real feature or just
+    # triangulation/silhouette noise at a curved edge. A fixed sample-count fraction (the old 0.5% of n)
+    # scales with mesh density, not with the part: a small but real feature (e.g. a connector cutout in
+    # an end wall, reachable only from the side) can fall under that fraction on a coarse-ish mesh and
+    # silently vanish from setups_needed with no UNDERCUT or other issue raised either, since the points
+    # are reachable, just not from a direction already selected. An absolute floor does not have that
+    # failure mode: real end-wall/side features are several mm^2 even when small; edge noise is not.
+    area_per_sample = (sum(t.area for t in tris) / len(picks)) if picks else 0.0
+    min_feature_mm2 = 2.0
+    while left:  # greedy set cover
+        best = max(
+            ORIENTATIONS, key=lambda k: (round(gain(k), 3), k == "+Z", k == "-Z")
+        )
+        if setups and gain(best) * area_per_sample < min_feature_mm2:
+            break  # what is left is sub-mm^2 noise, not a feature worth its own setup
         setups.append(best)
         left = [(t, s) for t, s in left if best not in s]
     share = len(unreached) / len(picks)
-    facts = dict(setups_needed=len(setups), setup_directions=setups, unreachable_share=round(share, 4))
+    facts = dict(
+        setups_needed=len(setups),
+        setup_directions=setups,
+        unreachable_share=round(share, 4),
+    )
     issues = []
     if share > 0.002:
         worst = max(unreached, key=lambda t: t.area)
-        issues.append(dict(
-            code="UNDERCUT", severity="error" if share > 0.02 else "warning", location_mm=_r(worst.c),
-            value_mm2=round(share * sum(t.area for t in tris), 1),
-            message=f"About {share:.1%} of the surface cannot be reached by a 3-axis mill from any side "
-                    "(an undercut or an enclosed pocket).",
-            fix="Open the feature to one side, split the part, or ask for 5-axis milling / a T-slot cutter "
-                "(adds cost)."))
+        issues.append(
+            dict(
+                code="UNDERCUT",
+                severity="error" if share > 0.02 else "warning",
+                location_mm=_r(worst.c),
+                value_mm2=round(share * sum(t.area for t in tris), 1),
+                message=f"About {share:.1%} of the surface cannot be reached by a 3-axis mill from any side "
+                "(an undercut or an enclosed pocket).",
+                fix="Open the feature to one side, split the part, or ask for 5-axis milling / a T-slot cutter "
+                "(adds cost).",
+            )
+        )
     if len(setups) > 2:
-        issues.append(dict(
-            code="MANY_SETUPS", severity="info", count=len(setups), location_mm=None,
-            message=f"Needs {len(setups)} setups (tool from {', '.join(setups)}); each extra setup adds cost.",
-            fix="Move features onto the top and bottom faces where you can."))
+        issues.append(
+            dict(
+                code="MANY_SETUPS",
+                severity="info",
+                count=len(setups),
+                location_mm=None,
+                message=f"Needs {len(setups)} setups (tool from {', '.join(setups)}); each extra setup adds cost.",
+                fix="Move features onto the top and bottom faces where you can.",
+            )
+        )
     return issues, facts
 
 
-def hole_webs(shape: cq.Shape, limit: float, rays: int = 16) -> list[dict]:
+def hole_webs(
+    shape: cq.Shape, limit: float, rays: int = 16, error_limit: float | None = None
+) -> list[dict]:
     """Material left between each round hole and the nearest other wall (edge, neighbouring hole, pocket),
-    measured directly with radial rays, so thin webs next to small holes are never missed by sampling."""
+    measured directly with radial rays, so thin webs next to small holes are never missed by sampling.
+    Below `limit` is advice (warning); below `error_limit` (if given) the web is thin enough that it will
+    likely fail in the cut or in handling, so it is treated as a blocking error instead."""
     inter = IntCurvesFace_ShapeIntersector()
     inter.Load(shape.wrapped, 1e-6)
     found: list[tuple[float, Vec, float]] = []  # (web, where, hole diameter)
@@ -605,7 +702,9 @@ def hole_webs(shape: cq.Shape, limit: float, rays: int = 16) -> list[dict]:
             pt, nn = (gp.X(), gp.Y(), gp.Z()), (gv.X(), gv.Y(), gv.Z())
             radial = _sub(pt, loc)
             radial = _sub(radial, tuple(a_ * _dot(radial, a) for a_ in a))
-            if _dot(nn, radial) >= 0:  # normal points away from the axis: a boss, not a hole
+            if (
+                _dot(nn, radial) >= 0
+            ):  # normal points away from the axis: a boss, not a hole
                 best = None
                 break
             d = tuple(-x for x in nn)  # into the material
@@ -620,18 +719,46 @@ def hole_webs(shape: cq.Shape, limit: float, rays: int = 16) -> list[dict]:
     issues = []
     for web, where, dia in sorted(found)[:5]:
         if web < limit:
-            issues.append(dict(
-                code="HOLE_NEAR_EDGE", severity="warning", value_mm=round(web, 2), location_mm=_r(where),
-                message=f"Only {web:.2f} mm of material between the Ø{dia:.1f} mm hole and the next wall; "
-                        f"the minimum here is {limit:.2f} mm.",
-                fix="Move the hole away from the edge or neighbouring feature, or make it smaller."))
+            sev = (
+                "error" if error_limit is not None and web < error_limit else "warning"
+            )
+            extra = (
+                " This is too thin to survive cutting or handling, not just tight."
+                if sev == "error"
+                else ""
+            )
+            issues.append(
+                dict(
+                    code="HOLE_NEAR_EDGE",
+                    severity=sev,
+                    value_mm=round(web, 2),
+                    location_mm=_r(where),
+                    message=f"Only {web:.2f} mm of material between the Ø{dia:.1f} mm hole and the next wall; "
+                    f"the minimum here is {limit:.2f} mm.{extra}",
+                    fix="Move the hole away from the edge or neighbouring feature, or make it smaller.",
+                )
+            )
     return issues
 
 
 DENSITY_G_CM3 = {  # matched against the material name, first match wins
-    "stainless": 8.0, "steel": 7.85, "alumin": 2.70, "brass": 8.5, "copper": 8.96, "titanium": 4.43,
-    "pa12": 1.01, "nylon": 1.01, "petg": 1.27, "pla": 1.24, "abs": 1.04, "asa": 1.07, "pom": 1.41,
-    "delrin": 1.41, "peek": 1.30, "polycarbonate": 1.20, "resin": 1.15,
+    "stainless": 8.0,
+    "steel": 7.85,
+    "alumin": 2.70,
+    "brass": 8.5,
+    "copper": 8.96,
+    "titanium": 4.43,
+    "pa12": 1.01,
+    "nylon": 1.01,
+    "petg": 1.27,
+    "pla": 1.24,
+    "abs": 1.04,
+    "asa": 1.07,
+    "pom": 1.41,
+    "delrin": 1.41,
+    "peek": 1.30,
+    "polycarbonate": 1.20,
+    "resin": 1.15,
 }
 
 
@@ -658,9 +785,16 @@ def internal_voids(shape: cq.Shape, process: str) -> list[dict]:
         "sls_mjf": ("warning", "unsintered powder stays trapped inside it"),
     }.get(process, ("error", f"{process} cannot reach a sealed cavity"))
     c = voids[0].Center()
-    return [dict(code="INTERNAL_VOID", severity=sev, count=len(voids), location_mm=_r((c.x, c.y, c.z)),
-                 message=f"{len(voids)} sealed cavit{'y' if len(voids) == 1 else 'ies'} inside the part; {why}.",
-                 fix="Open the cavity to the outside (add escape holes for SLS/MJF) or make the part solid.")]
+    return [
+        dict(
+            code="INTERNAL_VOID",
+            severity=sev,
+            count=len(voids),
+            location_mm=_r((c.x, c.y, c.z)),
+            message=f"{len(voids)} sealed cavit{'y' if len(voids) == 1 else 'ies'} inside the part; {why}.",
+            fix="Open the cavity to the outside (add escape holes for SLS/MJF) or make the part solid.",
+        )
+    ]
 
 
 def sheet_form(shape: cq.Shape, t: float | None) -> list[dict]:
@@ -688,22 +822,42 @@ def sheet_form(shape: cq.Shape, t: float | None) -> list[dict]:
         except Exception:
             continue
         if any(f.innerWires() for f in faces):
-            out.append(dict(code="CLOSED_SECTION", severity="error", location_mm=_r((origin.x, origin.y, origin.z)),
-                            message="This is a tube or closed box: a cut across it is a closed ring, so it cannot "
-                                    "be cut flat from one sheet and bent.",
-                            fix="Buy tube or box-section stock and cut it to length (tube laser or saw), leave an "
-                                "open seam to weld, or split it into flat parts."))
+            out.append(
+                dict(
+                    code="CLOSED_SECTION",
+                    severity="error",
+                    location_mm=_r((origin.x, origin.y, origin.z)),
+                    message="This is a tube or closed box: a cut across it is a closed ring, so it cannot "
+                    "be cut flat from one sheet and bent.",
+                    fix="Buy tube or box-section stock and cut it to length (tube laser or saw), leave an "
+                    "open seam to weld, or split it into flat parts.",
+                )
+            )
             break
     if t:
         if t > 20:
-            out.append(dict(code="SHEET_TOO_THICK", severity="error", value_mm=round(t, 2), location_mm=None,
-                            message=f"{t:g} mm is beyond what laser shops cut and bend.",
-                            fix="Mill it from plate, or waterjet or flame-cut it (and drop the bends)."))
+            out.append(
+                dict(
+                    code="SHEET_TOO_THICK",
+                    severity="error",
+                    value_mm=round(t, 2),
+                    location_mm=None,
+                    message=f"{t:g} mm is beyond what laser shops cut and bend.",
+                    fix="Mill it from plate, or waterjet or flame-cut it (and drop the bends).",
+                )
+            )
         elif t > 8:
-            out.append(dict(code="SHEET_THICK", severity="warning", value_mm=round(t, 2), location_mm=None,
-                            message=f"{t:g} mm plate: lasers cut mild steel this thick, but most shops stop at "
-                                    "6-8 mm for aluminium and stainless, and bending it needs a large press brake.",
-                            fix="Check the maker's thickness limit for your material, or mill it from plate."))
+            out.append(
+                dict(
+                    code="SHEET_THICK",
+                    severity="warning",
+                    value_mm=round(t, 2),
+                    location_mm=None,
+                    message=f"{t:g} mm plate: lasers cut mild steel this thick, but most shops stop at "
+                    "6-8 mm for aluminium and stainless, and bending it needs a large press brake.",
+                    fix="Check the maker's thickness limit for your material, or mill it from plate.",
+                )
+            )
     return out
 
 
@@ -735,8 +889,11 @@ def narrow_features(shape: cq.Shape, t: float | None) -> list[dict]:
         perimeter = sum(e.Length() for e in f.Edges()) or 1.0
         if 2 * f.Area() / perimeter <= 1.5 * t:  # a cut edge, not a sheet skin
             continue
-        wires = [("cut-out", w) for w in f.innerWires()
-                 if not (len(w.Edges()) == 1 and w.Edges()[0].geomType() == "CIRCLE")]
+        wires = [
+            ("cut-out", w)
+            for w in f.innerWires()
+            if not (len(w.Edges()) == 1 and w.Edges()[0].geomType() == "CIRCLE")
+        ]
         wires.append(("tab", f.outerWire()))
         for kind, w in wires:
             region = cq.Face.makeFromWires(w)
@@ -757,12 +914,83 @@ def narrow_features(shape: cq.Shape, t: float | None) -> list[dict]:
     for kind, lost, where in sorted(found, key=lambda x: -x[1]):
         if any(math.dist(where, o["location_mm"]) < 1.5 * t + 0.01 for o in out):
             continue  # the same feature seen from the other side of the sheet
-        what = "A slot or cut-out" if kind == "cut-out" else "A tab or finger of the outline"
-        out.append(dict(code="FEATURE_TOO_NARROW", severity="warning", value_mm=round(lost, 1),
-                        location_mm=_r(where),
-                        message=f"{what} here is narrower than the {t:g} mm sheet ({lost:.1f} mm2 of it): "
-                                "lasers cut slots at least about one thickness wide, and thinner tabs burn or bend.",
-                        fix=f"Make it at least {t:g} mm wide, or have it machined or waterjet cut."))
+        what = (
+            "A slot or cut-out"
+            if kind == "cut-out"
+            else "A tab or finger of the outline"
+        )
+        out.append(
+            dict(
+                code="FEATURE_TOO_NARROW",
+                severity="warning",
+                value_mm=round(lost, 1),
+                location_mm=_r(where),
+                message=f"{what} here is narrower than the {t:g} mm sheet ({lost:.1f} mm2 of it): "
+                "lasers cut slots at least about one thickness wide, and thinner tabs burn or bend.",
+                fix=f"Make it at least {t:g} mm wide, or have it machined or waterjet cut.",
+            )
+        )
+    return out[:5]
+
+
+def feature_webs(shape: cq.Shape, t: float | None) -> list[dict]:
+    """Material left between two non-circular cut-outs on the same sheet face, or between a cut-out and the
+    outline, measured as the direct gap between their boundary wires. narrow_features only catches a feature
+    that is narrow ON ITS OWN (a thin slot, a thin tab); it never looks at the material BETWEEN two separately
+    fine-sized openings (e.g. three 48.5 mm lightening windows spaced 50 mm apart in 4 mm sheet leave only
+    1.5 mm webs between them), so that case was passing silently. Round holes are left to HOLE_NEAR_EDGE,
+    which already measures hole-to-wall webs directly by ray casting."""
+    if not t:
+        return []
+    found: list[tuple[float, Vec]] = []  # (web, where)
+    for f in shape.Faces():
+        if f.geomType() != "PLANE" or f.Area() <= 0:
+            continue
+        perimeter = sum(e.Length() for e in f.Edges()) or 1.0
+        if 2 * f.Area() / perimeter <= 1.5 * t:  # a cut edge, not a sheet skin
+            continue
+        cutouts = [
+            w
+            for w in f.innerWires()
+            if not (len(w.Edges()) == 1 and w.Edges()[0].geomType() == "CIRCLE")
+        ]
+        if not cutouts:
+            continue
+        outer = f.outerWire()
+        for i, w1 in enumerate(cutouts):
+            for w2 in cutouts[i + 1 :] + [outer]:
+                try:
+                    d = w1.distance(w2)
+                except Exception:
+                    continue
+                if d < 1e-6 or d > 3 * t:
+                    continue
+                c1, c2 = w1.Center(), w2.Center()
+                where = ((c1.x + c2.x) / 2, (c1.y + c2.y) / 2, (c1.z + c2.z) / 2)
+                found.append((d, where))
+    out: list[dict] = []
+    for web, where in sorted(found):
+        if any(math.dist(where, o["location_mm"]) < 1.5 * t + 0.01 for o in out):
+            continue  # the same web seen again from the other side of the sheet (top and bottom face)
+        if web < t:
+            sev = "error" if web < 0.5 * t else "warning"
+            extra = (
+                " This is too thin to survive cutting or handling, not just tight."
+                if sev == "error"
+                else ""
+            )
+            out.append(
+                dict(
+                    code="THIN_WEB",
+                    severity=sev,
+                    value_mm=round(web, 2),
+                    location_mm=_r(where),
+                    message=f"Only {web:.2f} mm of material between two cut features here; the minimum for "
+                    f"{t:g} mm sheet is about {t:g} mm (one thickness).{extra}",
+                    fix="Move the features apart to at least one sheet thickness, or combine them into one "
+                    "cut-out.",
+                )
+            )
     return out[:5]
 
 

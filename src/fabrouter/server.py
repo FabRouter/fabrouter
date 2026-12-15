@@ -251,6 +251,7 @@ def design_part(
         M.get("tolerance_mm"),
         expects_hollow=bool(M.get("hollow")),
         thickness=merged.get("thickness"),
+        material=M["material"],
     )
     notes = (
         [f"FLAT LENGTH {extra['flat_length']} MM (K=0.44); FLAT PATTERN IN DXF."]
@@ -651,7 +652,7 @@ def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: f
         if proc not in allowed:
             continue
         th = thickness_mm if proc == "laser_cut_bend" else None
-        r = checker.check(shape, proc, tolerance_mm, thickness=th, callouts=callouts)
+        r = checker.check(shape, proc, tolerance_mm, thickness=th, callouts=callouts, material=material)
         est = _price(shape, proc, quantity, country, material, r, th) if r["ok"] else None
         table[proc] = dict(
             ok=r["ok"],
@@ -699,7 +700,8 @@ def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, mate
             exporters.export(shape, str(p))
         files[ext] = str(p)
     if report is None:
-        report = checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm, callouts=callouts)
+        report = checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm, callouts=callouts,
+                               material=material)
     from fabrouter.dfm import mass_grams
 
     m = mass_grams(report["facts"].get("volume_mm3", 0), material)
@@ -932,7 +934,7 @@ def estimate_cost(
         if material and allowed is not None and process not in allowed:
             return {"error": f"{material} is not made by {process}",
                     "fix": f"use one of {sorted(allowed)}, a different material, or process 'auto'"}
-        report = checker.check(shape, process, tolerance_mm, thickness=thickness_mm, callouts=co)
+        report = checker.check(shape, process, tolerance_mm, thickness=thickness_mm, callouts=co, material=material)
     else:
         return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
     th = thickness_mm if process == "laser_cut_bend" else None
