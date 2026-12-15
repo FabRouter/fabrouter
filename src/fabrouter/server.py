@@ -499,7 +499,7 @@ def _summary(name: str, process: str | None, report: dict | None, est: dict | No
 # Warnings that mean "this process can make it, but not well": prefer a process without them.
 CAPABILITY = {"THIN_WALL", "HOLE_NEAR_EDGE", "UNDERCUT", "INTERNAL_VOID", "SHARP_BEND", "HOLE_NEAR_BEND",
               "FEATURE_TOO_SMALL", "FIT_NOT_HELD", "THREAD_IN_PRINT", "FEATURE_TOLERANCE_TIGHT",
-              "SHEET_THICK"}  # (off-axis features on a lathe are normal: priced as a second operation)
+              "SHEET_THICK", "FEATURE_TOO_NARROW"}  # (off-axis features on a lathe are normal: priced as a second operation)
 
 
 def _tolerance_gap(process: str, tolerance_mm: float | None) -> float:

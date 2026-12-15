@@ -707,6 +707,65 @@ def sheet_form(shape: cq.Shape, t: float | None) -> list[dict]:
     return out
 
 
+def _opened_area(wire: cq.Wire, r: float) -> tuple[float, list[cq.Face]]:
+    """Area of the region a laser of kerf-free width 2r can actually reach: shrink by r, grow back by r.
+    Anything narrower than 2r disappears."""
+    try:
+        inner = wire.offset2D(-r, "arc")
+    except Exception:
+        return 0.0, []
+    faces = []
+    for w in inner:
+        try:
+            faces += [cq.Face.makeFromWires(w2) for w2 in w.offset2D(r, "arc")]
+        except Exception:
+            pass
+    return sum(f.Area() for f in faces), faces
+
+
+def narrow_features(shape: cq.Shape, t: float | None) -> list[dict]:
+    """Slots, cut-outs and tabs narrower than the sheet thickness: lasers cannot cut a slot narrower than about
+    one thickness cleanly, and a tab that thin burns away or bends. Round holes are left to HOLE_TOO_SMALL."""
+    if not t:
+        return []
+    found: list[tuple[str, float, Vec]] = []  # (kind, lost area, where)
+    for f in shape.Faces():
+        if f.geomType() != "PLANE" or f.Area() <= 0:
+            continue
+        perimeter = sum(e.Length() for e in f.Edges()) or 1.0
+        if 2 * f.Area() / perimeter <= 1.5 * t:  # a cut edge, not a sheet skin
+            continue
+        wires = [("cut-out", w) for w in f.innerWires()
+                 if not (len(w.Edges()) == 1 and w.Edges()[0].geomType() == "CIRCLE")]
+        wires.append(("tab", f.outerWire()))
+        for kind, w in wires:
+            region = cq.Face.makeFromWires(w)
+            area = region.Area()
+            kept, faces = _opened_area(w, t / 2)
+            lost = area - kept
+            if lost <= t * t:  # only sharp corners rounded off
+                continue
+            where = region.Center()
+            try:
+                rest = region.cut(*faces) if faces else region
+                if rest.Area() > 0:
+                    where = max(rest.Faces(), key=lambda x: x.Area()).Center()
+            except Exception:
+                pass
+            found.append((kind, lost, (where.x, where.y, where.z)))
+    out: list[dict] = []
+    for kind, lost, where in sorted(found, key=lambda x: -x[1]):
+        if any(math.dist(where, o["location_mm"]) < 1.5 * t + 0.01 for o in out):
+            continue  # the same feature seen from the other side of the sheet
+        what = "A slot or cut-out" if kind == "cut-out" else "A tab or finger of the outline"
+        out.append(dict(code="FEATURE_TOO_NARROW", severity="warning", value_mm=round(lost, 1),
+                        location_mm=_r(where),
+                        message=f"{what} here is narrower than the {t:g} mm sheet ({lost:.1f} mm2 of it): "
+                                "lasers cut slots at least about one thickness wide, and thinner tabs burn or bend.",
+                        fix=f"Make it at least {t:g} mm wide, or have it machined or waterjet cut."))
+    return out[:5]
+
+
 def _slab(origin: cq.Vector, normal: cq.Vector) -> cq.Solid:
     """A thin, very large slab through origin, perpendicular to normal (a cutting plane with volume)."""
     big, th = 1e4, 1e-3

@@ -29,3 +29,27 @@ def test_hole_too_close_to_a_bend_is_reported():
     shape = shape.val() if hasattr(shape, "val") else shape
     codes = {i["code"] for i in checker.check(shape, "laser_cut_bend")["issues"]}
     assert "HOLE_NEAR_BEND" in codes
+
+
+def _narrow(shape):
+    return [i for i in checker.check(shape, "laser_cut_bend")["issues"] if i["code"] == "FEATURE_TOO_NARROW"]
+
+
+def test_slot_narrower_than_the_sheet_is_flagged_once():
+    t = 1.5
+    plate = (cq.Workplane().box(100, 60, t).faces(">Z").workplane().center(-20, 0).slot2D(20, 0.8, 0).cutThruAll()
+             .center(40, 0).rect(10, 10).cutThruAll()).val()
+    found = _narrow(plate)
+    assert len(found) == 1 and found[0]["location_mm"][:2] == [-20.0, 0.0]
+
+
+def test_thin_tab_on_the_outline_is_flagged():
+    comb = cq.Workplane().rect(60, 20).extrude(1.5).union(cq.Workplane().center(0, 15).rect(1.0, 10).extrude(1.5))
+    assert len(_narrow(comb.val())) == 1
+
+
+def test_slots_at_least_one_thickness_wide_pass():
+    plate = cq.Workplane().box(100, 60, 1.5).faces(">Z").workplane().slot2D(20, 3, 0).cutThruAll().val()
+    assert _narrow(plate) == []
+    for name in ("sheet_flange_plate", "motor_plate"):
+        assert _narrow(server.TEMPLATES[name].make().val()) == []
