@@ -123,3 +123,13 @@ def test_request_quotes_asks_local_shops_first(tmp_path):
                               "IN", city="Mumbai", out_dir=str(tmp_path))
     assert r["makers"][0]["city"] == "Mumbai" and r["makers"][0]["parts"] == ["plate"]
     assert r["no_local_maker_for"] == ["cnc_turning"] and "No shop in Mumbai" in r["summary"]
+
+
+def test_a_part_cut_away_to_nothing_is_blocked_not_a_crash(tmp_path):
+    plan = server.plan_project([dict(template="d_shaft_knob"),
+                                dict(template="sheet_flange_plate", parameters={"hole_dia": 287.0})], "IN",
+                               out_dir=str(tmp_path))
+    rows = plan["parts"]
+    assert rows[0]["status"] == "ok"
+    assert rows[1]["status"] == "blocked" and "drawing_pdf" not in rows[1]["files"]
+    assert any(i["code"] == "NO_SOLID" for i in rows[1]["check"]["issues"])

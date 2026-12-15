@@ -576,10 +576,15 @@ def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, mate
     m = mass_grams(report["facts"].get("volume_mm3", 0), material)
     if m:
         report["facts"]["mass_g"], report["facts"]["mass_density_from"] = m
+    if any(i["code"] == "NO_SOLID" for i in report["issues"]):
+        return files, report  # nothing to draw or unfold; the check already says why
     pdf = out / f"{name}.pdf"
-    make_pdf(shape, str(pdf), DrawingInfo(name, material, finish, quantity, tolerance_mm, process,
-                                          callouts=callouts or []))
-    files["drawing_pdf"] = str(pdf)
+    try:
+        make_pdf(shape, str(pdf), DrawingInfo(name, material, finish, quantity, tolerance_mm, process,
+                                              callouts=callouts or []))
+        files["drawing_pdf"] = str(pdf)
+    except Exception as e:  # one bad part must not sink a whole plan; say so instead
+        report["facts"]["drawing_error"] = f"{type(e).__name__}: {e}"
     if process == "laser_cut_bend":
         t = thickness_mm or report["facts"].get("sheet_thickness_mm")
         dxf = _flat_plate_dxf(shape, out / f"{name}_flat.dxf", t)
