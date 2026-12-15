@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fabrouter"
-version = "0.3.4"
+version = "0.3.5"
 description = "Your agent designs it. FabRouter makes it shop-ready. Open part templates, manufacturability checks and an MCP connector for AI agents."
 readme = "README.md"
 license = "Apache-2.0"
@@ -22,6 +22,7 @@ dependencies = ["cadquery>=2.5", "mcp>=2.3", "reportlab>=4"]
 
 [project.optional-dependencies]
 dev = ["pytest", "pypdf", "hypothesis", "crosshair-tool"]
+hosted = ["boto3"]
 
 [project.scripts]
 fabrouter = "fabrouter.server:main"

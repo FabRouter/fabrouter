@@ -48,6 +48,14 @@ For other MCP clients, run `fabrouter` (stdio) or `fabrouter --http` (streamable
 }
 ```
 
+**No install:** add the hosted server as a remote MCP server (in claude.ai: Settings → Connectors → Add custom connector):
+
+```
+https://fabrouter.vbottechnologies.com/mcp
+```
+
+It has every tool except running your CadQuery/build123d code: on the hosted server, build parts from templates or send a STEP file (`step_base64`). Run FabRouter locally for code-built parts and for more than 60 requests a minute.
+
 Docs and a worked example (a six-part desk model, designed, checked, priced and packed for quotes): [fabrouter.github.io/fabrouter](https://fabrouter.github.io/fabrouter/).
 
 Then ask your agent:
@@ -98,7 +106,7 @@ FabRouter is listed on [Glama](https://glama.ai/mcp/servers/FabRouter/fabrouter)
 
 ## Hosting
 
-`fabrouter --http` serves streamable HTTP at `/mcp`, generated files at `/files/<id>/<name>` (expire after `FABROUTER_FILE_TTL_HOURS`, default 24) and a health check at `/healthz`. In hosted mode the server ignores caller-supplied paths: STEP files to check are sent as `step_base64` (max 3 MB). A `Dockerfile` is included; set `FABROUTER_PUBLIC_URL` to the address clients use.
+`fabrouter --http` serves streamable HTTP at `/mcp`, generated files at `/files/<id>/<name>` (expire after `FABROUTER_FILE_TTL_HOURS`, default 24) and a health check at `/healthz`. In hosted mode the server ignores caller-supplied paths: STEP files to check are sent as `step_base64` (max 3 MB). A `Dockerfile` is included; set `FABROUTER_PUBLIC_URL` to the address clients use. On a server with several instances (such as AWS Lambda), also set `FABROUTER_FILES_BUCKET` to an S3 bucket and install `fabrouter[hosted]`: generated files are then copied there, so a download or a later call that lands on another instance still finds them.
 
 ## Demand log (privacy)
 
