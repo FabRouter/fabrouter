@@ -135,7 +135,7 @@ The hosted server makes new parts from the templates only; it does not run code.
 | `make_drawing` | Dimensioned PDF shop drawing for any STEP |
 | `list_templates` | Templates with their process, material and adjustable parameters |
 | `design_part` | Builds a part from a template, exports STEP, STL, a PDF drawing (plus a flat DXF for sheet metal), and runs the checker |
-| `find_makers` | Services offering that process that reach your country (shops in your `city` first), with links to upload and how each takes orders |
+| `find_makers` | Services offering that process that reach your country (shops in your `city` first, local before cross-border), filtered by their own stated material/thickness/bending/quantity limits, with links to upload and how each takes orders |
 | `check_assembly` | Parts in assembled position: collisions, tight clearances, floating parts, and the assembled STEP |
 | `request_quotes` | Quote pack (zip of STEPs, drawings, RFQ sheet) and a drafted message per maker. Never sends anything |
 
