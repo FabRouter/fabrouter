@@ -32,6 +32,7 @@ from typing import Annotated, Any
 import cadquery as cq
 from cadquery import exporters
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
@@ -128,6 +129,14 @@ server = MCPServer(
 )
 
 
+def _hints(title: str, *, read_only: bool, idempotent: bool) -> ToolAnnotations:
+    """Every tool: never destructive (nothing is deleted or overwritten for the user) and closed-world (no tool reaches
+    another service; nothing is sent to makers). Tools that only return an answer are read-only; tools that write new
+    files the user downloads are not."""
+    return ToolAnnotations(title=title, read_only_hint=read_only, destructive_hint=False, idempotent_hint=idempotent,
+                           open_world_hint=False)
+
+
 HOSTED_INSTRUCTIONS = (
     "Turn designs into parts a shop can make. This server does NOT run code: make new parts with design_part from "
     "a template (call list_templates first and read each template's limitations), or send a STEP file the user "
@@ -160,7 +169,7 @@ def _cleanup_expired(files_dir: pathlib.Path) -> None:
             shutil.rmtree(d, ignore_errors=True)
 
 
-@server.tool()
+@server.tool(title='List part templates', annotations=_hints('List part templates', read_only=True, idempotent=True))
 def list_templates() -> list[dict]:
     """List part templates with their process, material, adjustable parameters (mm) and limitations. On the hosted
     server, templates are the only way to make a NEW part (it does not run code); anything a template's
@@ -178,7 +187,7 @@ def list_templates() -> list[dict]:
     ]
 
 
-@server.tool()
+@server.tool(title='Design a part from a template', annotations=_hints('Design a part from a template', read_only=False, idempotent=True))
 def design_part(
     template: Annotated[str, Field(description="Template name from list_templates, e.g. l_bracket or motor_plate.")],
     parameters: Annotated[dict | None, Field(description="Overrides for the template's parameters, in mm, "
@@ -282,7 +291,7 @@ def design_part(
             "does what you asked: compare the request with `limitations`.", **res}
 
 
-@server.tool()
+@server.tool(title='Check a part for manufacturability', annotations=_hints('Check a part for manufacturability', read_only=True, idempotent=True))
 def check_part(
     process: Process,
     step_path: StepPath = None,
@@ -312,7 +321,7 @@ def check_part(
     return checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm, callouts=co)
 
 
-@server.tool()
+@server.tool(title='Find makers for a process', annotations=_hints('Find makers for a process', read_only=True, idempotent=True))
 def find_makers(
     process: Process,
     country: Country,
@@ -769,7 +778,7 @@ def _makers_for(process: str, country: str, city: str | None = None) -> list[dic
     return sorted((m for m in MAKERS["makers"] if process in m["processes"] and reaches(m)), key=rank)
 
 
-@server.tool()
+@server.tool(title='Build a part from CadQuery/build123d code (local only)', annotations=_hints('Build a part from CadQuery/build123d code (local only)', read_only=False, idempotent=True))
 def build_part(
     code: Annotated[str, Field(description="CadQuery or build123d Python code that assigns the finished part to a "
                                            "variable named result.")],
@@ -842,7 +851,7 @@ def build_part(
     return res
 
 
-@server.tool()
+@server.tool(title='Compare manufacturing processes for a part', annotations=_hints('Compare manufacturing processes for a part', read_only=True, idempotent=True))
 def compare_processes(
     step_path: StepPath = None,
     step_base64: StepBase64 = None,
@@ -876,7 +885,7 @@ def compare_processes(
                      "cost model (+-50%), not quotes; call estimate_cost for the breakdown.")
 
 
-@server.tool()
+@server.tool(title='Estimate the cost of a part', annotations=_hints('Estimate the cost of a part', read_only=True, idempotent=True))
 def estimate_cost(
     process: ProcessAuto = "auto",
     step_path: StepPath = None,
@@ -936,7 +945,7 @@ def estimate_cost(
                 unit_price_by_quantity=breaks)
 
 
-@server.tool()
+@server.tool(title='Make a PDF shop drawing', annotations=_hints('Make a PDF shop drawing', read_only=False, idempotent=True))
 def make_drawing(
     step_path: StepPath = None,
     step_base64: StepBase64 = None,
@@ -971,7 +980,7 @@ def make_drawing(
                 scale=s["scale"], overall_mm=s["overall_mm"])
 
 
-@server.tool()
+@server.tool(title='Plan a multi-part build', annotations=_hints('Plan a multi-part build', read_only=False, idempotent=True))
 def plan_project(
     parts: Parts,
     country: Country,
@@ -1173,7 +1182,7 @@ async def healthz(request: Request) -> Response:
     return JSONResponse({"ok": True, "version": __version__})
 
 
-@server.tool()
+@server.tool(title='Check how parts fit together', annotations=_hints('Check how parts fit together', read_only=False, idempotent=True))
 def check_assembly(
     parts: Annotated[list[dict], Field(description='The parts in assembled position. Each has "name", ONE source '
                                                    '("template" + "parameters", "step_path", "step_base64" or '
@@ -1299,7 +1308,7 @@ def _rfq_text(plan: dict, country: str, deadline: str | None, note: str | None) 
     return "\n".join(lines)
 
 
-@server.tool()
+@server.tool(title='Prepare a quote pack (sends nothing)', annotations=_hints('Prepare a quote pack (sends nothing)', read_only=False, idempotent=True))
 def request_quotes(
     parts: Parts,
     country: Country,
