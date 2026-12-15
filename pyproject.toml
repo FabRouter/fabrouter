@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fabrouter"
-version = "0.3.0"
+version = "0.3.1"
 description = "Your agent designs it. FabRouter gets it made. Open part templates, manufacturability checks and an MCP connector for AI agents."
 readme = "README.md"
 license = "Apache-2.0"
