@@ -69,6 +69,12 @@ def flat_pattern(**overrides):
 META = dict(process="laser_cut_bend", material="Mild steel CRCA 2 mm", finish="none (deburr)",
             qty=10, tolerance_mm=0.2, name="sheet_flange_plate")
 
+LIMITATIONS: list[str] = [
+    'One bend only (a plate with a single flange): not a U-channel, box or 4-sided cover',
+    'Fixed layout of 4 holes in the web, one size; no holes in the flange, no cutouts',
+    'Material is 2 mm mild steel by default (thickness can change, the material cannot)',
+]
+
 if __name__ == "__main__":
     part = make()
     blank, info = flat_pattern()

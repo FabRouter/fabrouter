@@ -54,13 +54,56 @@ For other MCP clients, run `fabrouter` (stdio) or `fabrouter --http` (streamable
 https://fabrouter.vbottechnologies.com/mcp
 ```
 
-It has every tool except running your CadQuery/build123d code: on the hosted server, build parts from templates or send a STEP file (`step_base64`). Run FabRouter locally for code-built parts and for more than 60 requests a minute.
+It has every tool except running your CadQuery/build123d code: on the hosted server, build parts from templates or send a STEP file (`step_base64`). To re-check, price or draw a file the server just made, pass its URL as `step_url`. Run FabRouter locally for code-built parts and for more than 60 requests a minute.
 
 Docs and a worked example (a six-part desk model, designed, checked, priced and packed for quotes): [fabrouter.github.io/fabrouter](https://fabrouter.github.io/fabrouter/).
 
 Then ask your agent:
 
 > "Design a mount for a NEMA 23 motor, a 10 mm drive shaft and a PETG cover for my 70×50 mm PCB. Check everything, fix any problems, and tell me who can make 5 sets in India."
+
+## Connect your agent
+
+The hosted server works with any MCP client that speaks streamable HTTP. It needs no account or key. The URL is:
+
+```
+https://fabrouter.vbottechnologies.com/mcp
+```
+
+| Client | How |
+|---|---|
+| Claude Code | `claude mcp add --transport http fabrouter https://fabrouter.vbottechnologies.com/mcp` |
+| claude.ai and Claude Desktop | Settings → Connectors → Add custom connector, paste the URL, no sign-in |
+| ChatGPT | chatgpt.com/plugins → + → Add custom MCP server, paste the URL, authentication: none. Works with FabRouter's tools as they are (no `search`/`fetch` needed) |
+| Cursor | [![Install hosted in Cursor](https://img.shields.io/badge/Cursor-Add_hosted_server-black)](https://cursor.com/en/install-mcp?name=fabrouter-hosted&config=eyJ1cmwiOiAiaHR0cHM6Ly9mYWJyb3V0ZXIudmJvdHRlY2hub2xvZ2llcy5jb20vbWNwIn0%3D), or `{"url": "https://fabrouter.vbottechnologies.com/mcp"}` under `mcpServers` in `.cursor/mcp.json` |
+| VS Code | `.vscode/mcp.json`: `{"servers": {"fabrouter": {"type": "http", "url": "https://fabrouter.vbottechnologies.com/mcp"}}}` |
+| Codex CLI | `codex mcp add fabrouter --url https://fabrouter.vbottechnologies.com/mcp` |
+| Gemini CLI | `gemini mcp add --transport http fabrouter https://fabrouter.vbottechnologies.com/mcp` (or `"httpUrl"` in `settings.json`) |
+| Windsurf | `"fabrouter": {"serverUrl": "https://fabrouter.vbottechnologies.com/mcp"}` under `mcpServers` in Windsurf's `mcp_config.json` |
+| JetBrains AI Assistant | Settings → Tools → AI Assistant → Model Context Protocol → Add → HTTP: `{"mcpServers": {"fabrouter": {"url": "https://fabrouter.vbottechnologies.com/mcp"}}}` |
+| Goose | `goose run --with-streamable-http-extension https://fabrouter.vbottechnologies.com/mcp`, or add it as a Streamable HTTP extension in `goose configure` |
+| Browser-based clients | The server answers CORS, so web MCP inspectors and in-browser agents can connect directly |
+
+From your own code:
+
+```python
+# Anthropic Messages API (MCP connector)
+client.beta.messages.create(
+    model="claude-sonnet-5-5", max_tokens=4000, betas=["mcp-client-2025-11-20"],
+    mcp_servers=[{"type": "url", "url": "https://fabrouter.vbottechnologies.com/mcp", "name": "fabrouter"}],
+    tools=[{"type": "mcp_toolset", "mcp_server_name": "fabrouter"}],
+    messages=[{"role": "user", "content": "Design a NEMA 17 motor plate and find who can make 10 in Pune."}],
+)
+
+# OpenAI Responses API
+client.responses.create(
+    model="<a current model>",
+    tools=[{"type": "mcp", "server_label": "fabrouter", "server_url": "https://fabrouter.vbottechnologies.com/mcp", "require_approval": "never"}],
+    input="Design a NEMA 17 motor plate and find who can make 10 in Pune.",
+)
+```
+
+The hosted server makes new parts from the templates only; it does not run code. For parts built from CadQuery/build123d code, run FabRouter locally (Quick start above).
 
 ## Tools
 
@@ -93,6 +136,8 @@ Checks are advice. FabRouter never changes your geometry, and the design stays y
 | `shelf_bracket` | CNC, 6061 aluminium | L bracket with a gusset for shelves and wall mounts: legs ≥ 3 mm, rounded joints, screw holes clear of edges and gusset |
 | `d_shaft_knob` | FDM (PETG) | Knob for a D-cut shaft: bore printed oversize, wall ≥ 1.6 mm round the bore, floor ≥ 1.2 mm, grip ribs |
 
+Each template also lists its `limitations` (in `list_templates` and every `design_part` result), so an agent can tell when a template is the wrong tool rather than reporting a part that passes the checks but not the request.
+
 ## Command line
 
 ```bash
@@ -106,7 +151,7 @@ FabRouter is listed on [Glama](https://glama.ai/mcp/servers/FabRouter/fabrouter)
 
 ## Hosting
 
-`fabrouter --http` serves streamable HTTP at `/mcp`, generated files at `/files/<id>/<name>` (expire after `FABROUTER_FILE_TTL_HOURS`, default 24) and a health check at `/healthz`. In hosted mode the server ignores caller-supplied paths: STEP files to check are sent as `step_base64` (max 3 MB). A `Dockerfile` is included; set `FABROUTER_PUBLIC_URL` to the address clients use. On a server with several instances (such as AWS Lambda), also set `FABROUTER_FILES_BUCKET` to an S3 bucket and install `fabrouter[hosted]`: generated files are then copied there, so a download or a later call that lands on another instance still finds them.
+`fabrouter --http` serves streamable HTTP at `/mcp`, generated files at `/files/<id>/<name>` (expire after `FABROUTER_FILE_TTL_HOURS`, default 24) and a health check at `/healthz`. In hosted mode the server ignores caller-supplied paths: STEP files to check are sent as `step_base64` (max 3 MB). A STEP URL the server returned can be passed back as `step_url`; only the server's own file URLs are accepted, nothing is fetched from elsewhere. On a public address the server answers CORS, so browser-based MCP clients can connect. A `Dockerfile` is included; set `FABROUTER_PUBLIC_URL` to the address clients use. On a server with several instances (such as AWS Lambda), also set `FABROUTER_FILES_BUCKET` to an S3 bucket and install `fabrouter[hosted]`: generated files are then copied there, so a download or a later call that lands on another instance still finds them.
 
 ## Demand log (privacy)
 

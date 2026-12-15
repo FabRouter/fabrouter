@@ -71,6 +71,9 @@ StepPath = Annotated[str | None, Field(description="Path to a STEP file on this 
                                                    "Give this or step_base64.")]
 StepBase64 = Annotated[str | None, Field(description="The STEP file's bytes, base64-encoded (max 3 MB). Use this "
                                                      "on a hosted server, or instead of step_path.")]
+StepUrl = Annotated[str | None, Field(description="A STEP file URL that this server returned earlier (files.step "
+                                                  "from design_part, build_part or plan_project). Hosted server "
+                                                  "only; saves re-sending the file.")]
 Process = Annotated[str, Field(description="Manufacturing process: cnc_milling, cnc_turning, laser_cut_bend, "
                                            "sls_mjf or fdm.")]
 ProcessAuto = Annotated[str, Field(description='Manufacturing process: cnc_milling, cnc_turning, laser_cut_bend, '
@@ -101,8 +104,8 @@ PartName = Annotated[str, Field(description="Part name used for file names and t
                                             "(letters, digits and underscores).")]
 Parts = Annotated[list[dict], Field(description='The parts of the build. Each is a dict with "name", "quantity" '
                                                 'and ONE source: "template" (+ "parameters"), "step_path", '
-                                                '"step_base64" or "code" (CadQuery/build123d setting result; local '
-                                                'only). Optional: "process" (default auto), "material", '
+                                                '"step_base64", "step_url" or "code" (CadQuery/build123d setting '
+                                                'result; local only). Optional: "process" (default auto), "material", '
                                                 '"material_class", "tolerance_mm", "thickness_mm", "callouts".')]
 
 MAKERS = json.loads((ROOT / "makers.json").read_text())
@@ -148,7 +151,9 @@ def _cleanup_expired(files_dir: pathlib.Path) -> None:
 
 @server.tool()
 def list_templates() -> list[dict]:
-    """List part templates with their process, material and adjustable parameters (mm)."""
+    """List part templates with their process, material, adjustable parameters (mm) and limitations. On the hosted
+    server, templates are the only way to make a NEW part (it does not run code); anything a template's
+    limitations rule out must be built locally (build_part, or any CAD tool) and sent as a STEP file."""
     return [
         dict(
             name=n,
@@ -156,6 +161,7 @@ def list_templates() -> list[dict]:
             material=m.META["material"],
             doc=(m.__doc__ or "").strip(),
             parameters=m.DEFAULTS,
+            limitations=list(getattr(m, "LIMITATIONS", [])),
         )
         for n, m in TEMPLATES.items()
     ]
@@ -253,14 +259,16 @@ def design_part(
         ttl = os.environ.get("FABROUTER_FILE_TTL_HOURS", "24")
         extra["files_expire_hours"] = float(ttl)
     res = dict(process=M["process"], material=M["material"], quantity=qty, files=files,
-               meta={**M, "qty": qty}, parameters=merged, check=report, **extra)
+               meta={**M, "qty": qty}, parameters=merged, check=report,
+               limitations=list(getattr(mod, "LIMITATIONS", [])), **extra)
     est = None
     if quantity is not None or country is not None:
         est = _price(part.val(), M["process"], qty, country, M["material"], report, merged.get("thickness"))
         if est:
             res["estimate"] = est
     return {"summary": _summary(template, M["process"], report, est)
-            + f" Template default material: {M['material']}; to use another, build it with build_part.", **res}
+            + f" Template material: {M['material']}. Passing the check means the part can be made, not that it "
+            "does what you asked: compare the request with `limitations`.", **res}
 
 
 @server.tool()
@@ -268,6 +276,7 @@ def check_part(
     process: Process,
     step_path: StepPath = None,
     step_base64: StepBase64 = None,
+    step_url: StepUrl = None,
     tolerance_mm: Tolerance = None,
     thickness_mm: Thickness = None,
     expects_hollow: ExpectsHollow = False,
@@ -278,7 +287,7 @@ def check_part(
     Issues carry code, severity, message, fix and location_mm (model coordinates) so you can find and fix them:
     thin walls, sheet parts of uneven thickness, sharp internal corners, tiny internal radii, deep holes,
     non-lathe geometry, FDM overhangs (with the best print orientation), holes too small, wrong units, a failed
-    shell (solid block), oversize parts and tight tolerances. Pass step_path locally, or step_base64 (max 3 MB). callouts: threads, fits and single-feature tolerances, e.g. [{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}, {"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]; model tapped holes at tap-drill size."""
+    shell (solid block), oversize parts and tight tolerances. Pass step_path locally, step_base64 (max 3 MB), or step_url for a STEP URL this server returned. callouts: threads, fits and single-feature tolerances, e.g. [{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}, {"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]; model tapped holes at tap-drill size."""
     if process not in checker.PROCESS_RULES:
         return {"error": f"process must be one of {sorted(checker.PROCESS_RULES)}"}
     from fabrouter.callouts import normalize
@@ -286,7 +295,7 @@ def check_part(
     co, cerr = normalize(callouts)
     if cerr:
         return {"error": cerr}
-    shape, err = _load_step(step_path, step_base64)
+    shape, err = _load_step(step_path, step_base64, step_url)
     if err:
         return err
     return checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm, callouts=co)
@@ -306,7 +315,9 @@ def find_makers(
 ) -> dict:
     """Find services that make this process and reach the buyer: ship to their country (ISO code, e.g. US, IN) or
     are a local shop there. Give city (e.g. "Mumbai") to list shops in that city first. Each maker has url, kind
-    (online_instant_quote, online_quote, local_shop), city and notes on how to order. Records one anonymous demand
+    (online_instant_quote: upload CAD and get a price at once; online_quote: a person quotes, usually within days;
+    marketplace: a platform that passes the job to its partner shops; local_shop: contact the shop directly), city
+    and notes on how to order. Records one anonymous demand
     line (no files or personal data)."""
     if city is not None and (not isinstance(city, str) or len(city) > 40):
         return {"error": "city must be text of at most 40 characters"}
@@ -325,6 +336,8 @@ def find_makers(
     in_city = [m for m in hits if city and city.strip().lower() in (m.get("city") or "").lower()]
     summary = (f"{len(hits)} maker(s) offer {process} and reach {c}"
                + (f"; {len(in_city)} in {city.strip()}" if city else "")
+               + ("; none in that city, so services that ship there come first" if city and hits and not in_city
+                  else "")
                + (f": {', '.join(m['name'] for m in hits[:3])}" if hits else "") + ".")
     return dict(
         summary=summary,
@@ -380,7 +393,16 @@ def _make_template(mod, params: dict) -> tuple[cq.Shape | None, str | None]:
     return shape, None
 
 
-def _load_step(step_path: str | None, step_base64: str | None) -> tuple[cq.Shape | None, dict | None]:
+NO_CODE_FIX = ("the hosted server does not run code: use a template (list_templates), or build the part on your "
+               "machine (pip install fabrouter, or any CAD tool), export STEP and send it as step_base64")
+
+
+def _load_step(step_path: str | None, step_base64: str | None,
+               step_url: str | None = None) -> tuple[cq.Shape | None, dict | None]:
+    if HOSTED["on"] and not step_url and step_path and step_path.startswith(("http://", "https://")):
+        step_url = step_path  # agents often pass a returned URL as step_path
+    if step_url:
+        return _load_step_url(step_url)
     if step_base64:
         try:
             data = base64.b64decode(step_base64, validate=True)
@@ -394,10 +416,36 @@ def _load_step(step_path: str | None, step_base64: str | None) -> tuple[cq.Shape
             return _import_step(str(p))
     if step_path and not HOSTED["on"]:
         return _import_step(step_path)
-    return None, {"error": "send step_base64" if HOSTED["on"] else "pass step_path or step_base64"}
+    if HOSTED["on"]:
+        return None, {"error": "the hosted server cannot read local paths" if step_path else "no STEP file given",
+                      "fix": "send the file as step_base64 (base64 of the .step bytes, max 3 MB), or step_url for a "
+                             "STEP URL this server returned"}
+    return None, {"error": "no STEP file given",
+                  "fix": "pass step_path (a .step file on this machine) or step_base64"}
 
 
-_SPEC_TEXT = ("name", "template", "step_path", "step_base64", "code", "process", "material", "material_class")
+def _load_step_url(url: str) -> tuple[cq.Shape | None, dict | None]:
+    """Only this server's own file URLs: nothing is fetched from elsewhere."""
+    fix = "use files.step from an earlier result of this server, or send step_base64"
+    if not HOSTED["on"]:
+        return None, {"error": "step_url works on the hosted server only", "fix": "pass step_path"}
+    base = HOSTED["public_url"].rstrip("/") + "/files/"
+    if not isinstance(url, str) or not url.startswith(base):
+        return None, {"error": "step_url must be a file URL returned by this server", "fix": fix}
+    file_id, _, name = url[len(base):].partition("/")
+    if not (_FILE_ID.match(file_id) and _FILE_NAME.match(name) and name.endswith(".step")):
+        return None, {"error": "step_url is not a STEP file from this server", "fix": fix}
+    try:
+        local = _local_file(url)
+    except Exception:
+        local = None
+    if local is None or not local.is_file():
+        return None, {"error": "that file has expired or does not exist",
+                      "fix": "files are kept for 24 hours by default; build the part again"}
+    return _import_step(str(local))
+
+
+_SPEC_TEXT = ("name", "template", "step_path", "step_base64", "step_url", "code", "process", "material", "material_class")
 
 
 def _check_spec(spec: Any) -> tuple[dict, str | None]:
@@ -434,9 +482,9 @@ def _check_spec(spec: Any) -> tuple[dict, str | None]:
     if out["process"] != "auto" and out["process"] not in checker.PROCESS_RULES:
         return {}, f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"
     out["parameters"] = spec.get("parameters")
-    sources = [k for k in ("template", "step_path", "step_base64", "code") if out[k]]
+    sources = [k for k in ("template", "step_path", "step_base64", "step_url", "code") if out[k]]
     if len(sources) != 1:
-        return {}, "give exactly one of template, step_path, step_base64 or code"
+        return {}, "give exactly one of template, step_path, step_base64, step_url or code"
     return out, None
 
 
@@ -727,17 +775,16 @@ def build_part(
     out_dir: OutDir = None,
     callouts: Callouts = None,
 ) -> dict:
-    """Build a custom part from your own CadQuery or build123d Python code. The script must assign the finished
+    """LOCAL SERVER ONLY (the hosted server refuses code: there, use a template or send a STEP file).
+    Build a custom part from your own CadQuery or build123d Python code. The script must assign the finished
     part to a variable named `result`. Runs in a separate process (120 s limit), then exports STEP, STL and a
     PDF drawing, runs the full manufacturability check with located issues, and estimates the price for `quantity`
     shipped to `country`. Threads, fits and single-feature tolerances go in callouts, e.g.
     [{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}] (model tapped holes at tap-drill size).
     process="auto" picks the cheapest process the part passes (limit with material, or
-    material_class "metal" / "plastic").
-    Local server only: the hosted server does not run code (build locally, then send step_base64)."""
+    material_class "metal" / "plastic")."""
     if HOSTED["on"]:
-        return {"error": "the hosted server does not run code",
-                "fix": "run the script yourself, export STEP and call check_part or plan_project with step_base64"}
+        return {"error": "the hosted server does not run code", "fix": NO_CODE_FIX.split(": ", 1)[1]}
     if process != "auto" and process not in checker.PROCESS_RULES:
         return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
     conflict = _material_conflict(material, process)
@@ -788,6 +835,7 @@ def build_part(
 def compare_processes(
     step_path: StepPath = None,
     step_base64: StepBase64 = None,
+    step_url: StepUrl = None,
     material_class: MaterialClass = None,
     material: Material = None,
     quantity: Quantity = 1,
@@ -801,7 +849,7 @@ def compare_processes(
     buyer country, and recommend the cheapest. material ("aluminium 6061", "PA12") or material_class ("metal",
     "plastic") limits the choice. Shows each process's errors and warnings, so you can see what would have to
     change for the others. Prices are rough estimates, not quotes."""
-    shape, err = _load_step(step_path, step_base64)
+    shape, err = _load_step(step_path, step_base64, step_url)
     if err:
         return err
     q, qerr = _quantity(quantity)
@@ -822,6 +870,7 @@ def estimate_cost(
     process: ProcessAuto = "auto",
     step_path: StepPath = None,
     step_base64: StepBase64 = None,
+    step_url: StepUrl = None,
     material: Material = None,
     quantity: Quantity = 1,
     country: Country = "US",
@@ -835,7 +884,7 @@ def estimate_cost(
     INR by country), with a cost breakdown, the drivers that make it expensive (extra setups, tight tolerance, tiny
     radii, deep holes, undercuts), typical lead time and all assumptions. process="auto" prices the cheapest
     process the part passes. A cost model, not a quote: real prices commonly differ by +-50%."""
-    shape, err = _load_step(step_path, step_base64)
+    shape, err = _load_step(step_path, step_base64, step_url)
     if err:
         return err
     q, qerr = _quantity(quantity)
@@ -880,6 +929,7 @@ def estimate_cost(
 def make_drawing(
     step_path: StepPath = None,
     step_base64: StepBase64 = None,
+    step_url: StepUrl = None,
     name: PartName = "part",
     material: Annotated[str, Field(description='Material for the title block, e.g. "Al 6061-T6".')] = "unspecified",
     process: Annotated[str, Field(description='Process for the title block, e.g. cnc_milling; "-" to leave '
@@ -899,7 +949,7 @@ def make_drawing(
     co, cerr = normalize(callouts)
     if cerr:
         return {"error": cerr}
-    shape, err = _load_step(step_path, step_base64)
+    shape, err = _load_step(step_path, step_base64, step_url)
     if err:
         return err
     n = _safe_name(name)
@@ -979,16 +1029,16 @@ def plan_project(
                 row["template"] = spec["template"]
             elif spec.get("code"):
                 if HOSTED["on"]:
-                    raise ValueError("the hosted server does not run code; send step_base64")
+                    raise ValueError(NO_CODE_FIX)
                 err = build_step(spec["code"], out / f"{n}.step")
                 if err:
                     raise ValueError(f"{err['error']}: {err.get('detail', '')[-400:]}")
                 (out / f"{n}.py").write_text(spec["code"])
                 shape = cq.importers.importStep(str(out / f"{n}.step")).val()
             else:
-                shape, err = _load_step(spec.get("step_path"), spec.get("step_base64"))
+                shape, err = _load_step(spec.get("step_path"), spec.get("step_base64"), spec.get("step_url"))
                 if err:
-                    raise ValueError(err["error"])
+                    raise ValueError(f"{err['error']}; {err['fix']}" if err.get("fix") else err["error"])
             conflict = _material_conflict(spec["material"], proc)
             if conflict:
                 raise ValueError(f"{conflict['error']}: {conflict['fix']}")
@@ -1033,7 +1083,7 @@ def plan_project(
     blocking = [dict(part=r["name"], code=i["code"], message=i["message"], fix=i["fix"],
                      location_mm=i.get("location_mm"))
                 for r in results if r.get("check") for i in r["check"]["issues"] if i["severity"] == "error"]
-    blocking += [dict(part=r["name"], code="BUILD_FAILED", message=r["error"], fix="fix the part definition")
+    blocking += [dict(part=r["name"], code="BUILD_FAILED", message=r["error"], fix=_build_fix(r["error"]))
                  for r in results if r.get("status") == "error"]
     priced = [r for r in results if r.get("estimate")]
     cost = None
@@ -1065,6 +1115,24 @@ def plan_project(
                 f"{len(blocking)} blocking issue(s); {len(one_stop)} maker(s) can make everything and ship to {c}.",
         note=MAKERS["note"] + " Upload each STEP (and PDF) on the maker's site to get quotes.",
     )
+
+
+def _build_fix(error: str) -> str:
+    """A concrete next step for a part plan_project could not build."""
+    e = str(error)
+    if "hosted server" in e:
+        return NO_CODE_FIX
+    if "unknown template" in e:
+        return f"use one of {sorted(TEMPLATES)} (list_templates shows their parameters)"
+    if "give exactly one of" in e:
+        return 'give the part exactly one source: "template", "step_path", "step_base64", "step_url" or "code"'
+    if "STEP" in e or "solid" in e or "base64" in e or "step_url" in e:
+        return "export the part again as a solid STEP (AP214/AP242) and resend it as step_base64"
+    if "Traceback" in e or "result" in e or "timed out" in e or "Error" in e:
+        return "fix the CadQuery/build123d script (it must assign the part to `result` and finish in 120 s), then re-run"
+    if any(w in e for w in ("parameter", "must be", "between", "at least", "at most", "too ")):
+        return "change the value named in the message; list_templates shows each template's parameters and defaults"
+    return "correct the part's definition as the message says, then re-run plan_project"
 
 
 @server.custom_route("/files/{file_id}/{name}", methods=["GET"])
@@ -1146,7 +1214,7 @@ def check_assembly(
                     return {"error": f"part {n}: {perr}"}
             elif spec.get("code"):
                 if HOSTED["on"]:
-                    return {"error": "the hosted server does not run code; send step_base64"}
+                    return {"error": f"part {n}: {NO_CODE_FIX}"}
                 if not isinstance(spec["code"], str):
                     return {"error": f"part {n}: code must be text"}
                 err = build_step(spec["code"], out / f"{n}.step")
@@ -1154,7 +1222,7 @@ def check_assembly(
                     return {"error": f"part {n}: {err['error']}", "detail": err.get("detail", "")[-400:]}
                 shape = cq.importers.importStep(str(out / f"{n}.step")).val()
             else:
-                shape, err = _load_step(spec.get("step_path"), spec.get("step_base64"))
+                shape, err = _load_step(spec.get("step_path"), spec.get("step_base64"), spec.get("step_url"))
                 if err:
                     return {"error": f"part {n}: {err['error']}"}
             pl = spec.get("placement")
@@ -1358,7 +1426,26 @@ def main() -> None:
         public_url=a.public_url or f"http://{a.host}:{a.port}",
         bucket=a.files_bucket,
     )
-    server.run("streamable-http", host=a.host, port=a.port, stateless_http=True)
+    import uvicorn
+
+    uvicorn.run(http_app(a.host), host=a.host, port=a.port, log_level="info")
+
+
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+def http_app(host: str = "127.0.0.1") -> Any:
+    """The streamable-HTTP app. Served on a public address it also answers CORS, so browser-based MCP clients
+    (web inspectors, in-browser agents) can connect; there are no cookies or credentials to protect. On a
+    loopback address it keeps the SDK's DNS-rebinding protection and adds no CORS."""
+    app = server.streamable_http_app(stateless_http=True, host=host)
+    if host not in LOOPBACK:
+        from starlette.middleware.cors import CORSMiddleware
+
+        app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+                           allow_headers=["*"], expose_headers=["mcp-session-id", "mcp-protocol-version"],
+                           max_age=86400)
+    return app
 
 
 if __name__ == "__main__":

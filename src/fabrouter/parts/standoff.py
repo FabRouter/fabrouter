@@ -30,3 +30,9 @@ def make(**overrides: float) -> cq.Workplane:
 
 META = dict(process="cnc_turning", material="Al 6061-T6", finish="as machined",
             qty=20, tolerance_mm=0.1, name="standoff")
+
+LIMITATIONS: list[str] = [
+    'Always has a through hole (inner_dia > 0): not a solid shaft or pin',
+    'Plain round tube: no threads modelled, no hex, no shoulders or grooves (put threads in callouts)',
+    'Material is Al 6061-T6 only',
+]
