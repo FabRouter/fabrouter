@@ -58,6 +58,9 @@ class Bend:
     _tangent_points: tuple[Vec, Vec] = field(
         default=((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)), repr=False
     )
+    # Sharp bends only: a point on the outer corner edge. The outer faces run past their tangent lines to
+    # this corner; find_bends trims that strip off so unfold sees the true (inner) leg lengths.
+    _corner: Vec | None = field(default=None, repr=False)
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -313,7 +316,19 @@ def _sharp_bends(faces, broad, entries, partner) -> list[Bend]:
         seen.add(key)
         seen.add(frozenset((j0, j1)))
         axis_dir = _unit(e.tangentAt(0.5).toTuple())
-        pt = e.Center().toTuple()
+        # A sharp bend is a zero-radius rounded bend: it turns about the INNER corner line, and each flange's
+        # tangent line is the foot of that line on the flange's outer face (t*tan(angle/2) in from the outer
+        # corner). Unfolding about the outer corner would count the outer legs and come out too long.
+        inner = _shared_edge(entries, faces[j0], faces[j1])
+        if inner is None:
+            continue
+        pt = _sub(inner.Center().toTuple(), _scale(axis_dir, _dot(_sub(inner.Center().toTuple(),
+                                                                         e.Center().toTuple()), axis_dir)))
+        tps = []
+        for f in (f0, f1):
+            n = _flange_normal(f)
+            o = f.Center().toTuple()
+            tps.append(_sub(pt, _scale(n, _dot(_sub(pt, o), n))))
         out.append(
             Bend(
                 angle_deg=round(ang, 3),
@@ -322,10 +337,22 @@ def _sharp_bends(faces, broad, entries, partner) -> list[Bend]:
                 point=pt,
                 length=round(e.Length(), 4),
                 flange_faces=(f0, f1),
-                _tangent_points=(pt, pt),
+                _tangent_points=(tps[0], tps[1]),
+                _corner=_sub(e.Center().toTuple(), _scale(axis_dir, _dot(_sub(e.Center().toTuple(), pt), axis_dir))),
             )
         )
     return out
+
+
+def _shared_edge(entries, fa: cq.Face, fb: cq.Face) -> cq.Edge | None:
+    for e, fcs in entries:
+        if (
+            len(fcs) == 2
+            and any(x.wrapped.IsSame(fa.wrapped) for x in fcs)
+            and any(x.wrapped.IsSame(fb.wrapped) for x in fcs)
+        ):
+            return e
+    return None
 
 
 def _shares_edge(entries, fa: cq.Face, fb: cq.Face) -> bool:
@@ -349,6 +376,54 @@ def find_bends(shape: cq.Shape, t: float) -> list[Bend]:
     bends = [b for b, _ in _rounded_bends(faces, entries)]
     partner = _pair_flanges(faces, broad, t)
     bends += _sharp_bends(faces, broad, entries, partner)
+    return _trim_sharp_corners(bends, t)
+
+
+def _strip_solid(corner: Vec, tp: Vec, axis: Vec, half_len: float, normal: Vec, t: float) -> cq.Solid:
+    """A slab over the strip of a flange face between a sharp bend's outer corner and its tangent line."""
+    away = _sub(tp, corner)
+    pts = [_add(corner, _scale(axis, -half_len)), _add(corner, _scale(axis, half_len)),
+           _add(_add(corner, away), _scale(axis, half_len)), _add(_add(corner, away), _scale(axis, -half_len))]
+    pts = [_sub(q, _scale(normal, t)) for q in pts]
+    base = cq.Face.makeFromWires(cq.Wire.makePolygon([cq.Vector(*q) for q in pts], close=True))
+    return cq.Solid.extrudeLinear(base, cq.Vector(*_scale(normal, 2 * t)))
+
+
+def _trim_sharp_corners(bends: list[Bend], t: float) -> list[Bend]:
+    """Cut the corner strip off every outer flange face that meets a sharp bend, once per face, and point every
+    bend at the same trimmed face object (unfold matches flanges by identity)."""
+    strips: dict[int, list[cq.Solid]] = {}
+    originals: dict[int, cq.Face] = {}
+    for b in bends:
+        if b._corner is None:
+            continue
+        for f, tp in zip(b.flange_faces, b._tangent_points):
+            if _norm(_sub(tp, b._corner)) < 1e-6:
+                continue
+            k = f.wrapped.__hash__()
+            k = next((key for key, o in originals.items() if o.wrapped.IsSame(f.wrapped)), k)
+            originals[k] = f
+            strips.setdefault(k, []).append(
+                _strip_solid(b._corner, tp, b.axis, b.length / 2 + 2 * t + 1.0, _flange_normal(f), t))
+    if not strips:
+        return bends
+    trimmed: dict[int, cq.Face] = {}
+    for k, f in originals.items():
+        try:
+            cut = f.cut(*strips[k])
+            pieces = cut.Faces()
+            trimmed[k] = max(pieces, key=lambda x: x.Area()) if pieces else f
+        except Exception:
+            trimmed[k] = f
+
+    def swap(f: cq.Face) -> cq.Face:
+        for k, o in originals.items():
+            if o.wrapped.IsSame(f.wrapped):
+                return trimmed[k]
+        return f
+
+    for b in bends:
+        b.flange_faces = (swap(b.flange_faces[0]), swap(b.flange_faces[1]))
     return bends
 
 
