@@ -333,17 +333,26 @@ def find_makers(
     template: Annotated[str | None, Field(description="Template the part came from, if any (recorded in the "
                                                       "anonymous demand line).")] = None,
     city: City = None,
+    thickness_mm: Thickness = None,
+    needs_bending: Annotated[bool, Field(description="True if the part has a bend or flange (not just a flat cut): "
+                                                     "excludes makers whose notes say no bending.")] = False,
 ) -> dict:
     """Find services that make this process and reach the buyer: ship to their country (ISO code, e.g. US, IN) or
-    are a local shop there. Give city (e.g. "Mumbai") to list shops in that city first. Each maker has url, kind
-    (online_instant_quote: upload CAD and get a price at once; online_quote: a person quotes, usually within days;
-    marketplace: a platform that passes the job to its partner shops; local_shop: contact the shop directly), city
-    and notes on how to order. Records one anonymous demand
+    are a local shop there. Give city (e.g. "Mumbai") to list shops in that city first. Give material, thickness_mm
+    and needs_bending to drop makers whose OWN notes rule them out (wrong material, sheet thicker than their stated
+    max, no bending, or quantity below their stated minimum); a maker kept despite an unstated capability (e.g.
+    bending not mentioned) gets a capability_note saying so. Each maker has url, kind (online_instant_quote: upload
+    CAD and get a price at once; online_quote: a person quotes, usually within days; marketplace: a platform that
+    passes the job to its partner shops; local_shop: contact the shop directly), city, cross_border (true if it
+    ships in from outside the buyer's country: customs/duties and a longer transit usually apply, per its notes),
+    notes on how to order, and min_order_value when its notes state one. Records one anonymous demand
     line (no files or personal data)."""
     if city is not None and (not isinstance(city, str) or len(city) > 40):
         return {"error": "city must be text of at most 40 characters"}
     c = country.strip().upper()[:2]
-    hits = _makers_for(process, c, city)
+    hits = _filter_capability(_makers_for(process, c, city), process,
+                              [dict(material=material, thickness_mm=thickness_mm, quantity=quantity,
+                                    needs_bending=needs_bending)])
     _demand_log(
         dict(
             process=process,
@@ -354,12 +363,13 @@ def find_makers(
             template=template,
         )
     )
-    in_city = [m for m in hits if city and city.strip().lower() in (m.get("city") or "").lower()]
+    in_city = [m for m in hits if city and _city_match(m.get("city"), city)]
+    named = in_city if city and in_city else hits  # count, names and city all come from this ONE list
     summary = (f"{len(hits)} maker(s) offer {process} and reach {c}"
                + (f"; {len(in_city)} in {city.strip()}" if city else "")
                + ("; none in that city, so services that ship there come first" if city and hits and not in_city
                   else "")
-               + (f": {', '.join(m['name'] for m in hits[:3])}" if hits else "") + ".")
+               + (f": {', '.join(m['name'] for m in named[:3])}" if named else "") + ".")
     return dict(
         summary=summary,
         country=c,
@@ -764,21 +774,143 @@ def _flat_plate_dxf(shape: cq.Shape, path: pathlib.Path, t: float | None) -> str
         return None
 
 
+def _city_match(entry_city: str | None, query_city: str | None) -> bool:
+    """Exact match on a maker's primary city (the part before any parenthetical region, e.g. "Sonipat (Delhi
+    NCR)" matches "Sonipat", not "Delhi" or "Delhi NCR") so a city filter never pulls in a different city."""
+    if not entry_city or not query_city:
+        return False
+    primary = entry_city.split("(")[0].strip().lower()
+    return primary == query_city.strip().lower()
+
+
+# Free-text material -> the vocabulary used by makers.json's capability fields. Ordered most- to least-specific
+# (checked like fabrouter.pricing.KEYWORDS: "stainless" before "steel" so "stainless steel" is not read as steel).
+_MATERIAL_KEYWORDS = [
+    ("stainless", "stainless steel"), ("304", "stainless steel"), ("316", "stainless steel"),
+    ("alumin", "aluminium"), ("6061", "aluminium"), ("5052", "aluminium"), ("7075", "aluminium"),
+    ("titan", "titanium"),
+    ("brass", "brass"),
+    ("copper", "copper"),
+    ("acrylic", "acrylic"), ("perspex", "acrylic"),
+    ("pa12", "nylon"), ("nylon", "nylon"),
+    ("petg", "petg"),
+    ("pla", "pla"),
+    ("abs", "abs"), ("asa", "abs"),
+    ("pom", "pom"), ("delrin", "pom"), ("acetal", "pom"),
+    ("peek", "peek"),
+    ("steel", "mild steel"),  # after stainless, so plain "steel"/"mild steel" lands here
+]
+
+
+def _canon_material(material: str | None) -> str | None:
+    """Map free text (as used everywhere else in FabRouter) to makers.json's material vocabulary. None for
+    unrecognised text, so an unknown material never triggers a capability exclusion it did not earn."""
+    if not material or material == "unspecified":
+        return None
+    m = f"{material.lower()} "
+    for kw, key in _MATERIAL_KEYWORDS:
+        if kw in m:
+            return key
+    return None
+
+
+def _min_order_value_for(capabilities: dict, process: str) -> dict | None:
+    """A maker's stated minimum order charge for this process, e.g. {"amount": 5000, "currency": "INR"}.
+    capabilities["min_order_value"] is either one value for every process, or a dict keyed by process."""
+    v = capabilities.get("min_order_value")
+    if not v:
+        return None
+    return v if "amount" in v else v.get(process)
+
+
+def _maker_fit(m: dict, process: str, material: str | None, thickness_mm: float | None, quantity: int,
+               needs_bending: bool | None) -> tuple[bool, str | None]:
+    """Whether m's OWN STATED capabilities (sourced from its notes, never invented) rule it out for this job.
+    (False, None): excluded. (True, None): nothing to say. (True, note): kept despite an unstated capability —
+    note says which one, so the caller can pass that on instead of silently assuming it is fine."""
+    cap = m.get("capabilities") or {}
+    mat = _canon_material(material)
+    if mat and cap.get("materials") and mat not in cap["materials"]:
+        return False, None
+    if needs_bending and cap.get("bending") is False:
+        return False, None
+    max_t = (cap.get("max_thickness_mm") or {}).get(mat) if mat else None
+    if thickness_mm and max_t is not None and thickness_mm > max_t:
+        return False, None
+    if needs_bending and thickness_mm and cap.get("max_bend_thickness_mm") is not None \
+            and thickness_mm > cap["max_bend_thickness_mm"]:
+        return False, None
+    minq = cap.get("min_quantity")
+    if isinstance(minq, dict):
+        minq = minq.get(mat) if mat else None
+    if minq and quantity and quantity < minq:
+        return False, None
+    if needs_bending and "bending" not in cap:
+        return True, f"{m['name']}'s notes don't say whether it can bend; confirm before ordering."
+    return True, None
+
+
+def _filter_capability(makers: list[dict], process: str, reqs: list[dict]) -> list[dict]:
+    """Keep only makers whose own stated capabilities do not rule them out for ANY of `reqs` (one dict per part
+    assigned to this process, each with material, thickness_mm, quantity, needs_bending). Attaches
+    capability_note (why a maker is kept despite some uncertainty) and min_order_value (from its notes, so
+    callers can add it to totals) to each kept maker."""
+    out = []
+    for m in makers:
+        notes, ok = [], True
+        for req in reqs:
+            fit, note = _maker_fit(m, process, req.get("material"), req.get("thickness_mm"),
+                                   req.get("quantity", 1), req.get("needs_bending"))
+            if not fit:
+                ok = False
+                break
+            if note and note not in notes:
+                notes.append(note)
+        if not ok:
+            continue
+        row = dict(m)
+        if notes:
+            row["capability_note"] = " ".join(notes)
+        mov = _min_order_value_for(m.get("capabilities") or {}, process)
+        if mov:
+            row["min_order_value"] = mov
+        out.append(row)
+    return out
+
+
+def _needs_bending(shape: cq.Shape, thickness_mm: float | None) -> bool:
+    """True if a laser_cut_bend part actually has a bend (vs. a flat cut), so maker filtering only demands
+    bending capability when the part needs it."""
+    if not thickness_mm:
+        return False
+    try:
+        from fabrouter.pricing import _bends
+
+        return _bends(shape, thickness_mm) > 0
+    except Exception:
+        return False
+
+
 def _makers_for(process: str, country: str, city: str | None = None) -> list[dict]:
     """Makers that offer the process and reach the buyer: ship to the country, or are a local shop in it.
-    Same-city shops first, then the rest of the country, then services that ship from abroad."""
+    Same-city shops first, then the rest of the country, THEN services that ship in from abroad (cross_border) —
+    a maker based in or shipping nationwide within the buyer's own country always outranks an overseas
+    marketplace, however it reaches the buyer. Each maker gets a cross_border flag."""
     city_l = (city or "").strip().lower()
 
     def reaches(m: dict) -> bool:
         return "*" in m["ships_to"] or country in m["ships_to"] or m.get("country") == country
 
     def rank(m: dict) -> tuple:
-        same_city = bool(city_l) and city_l in (m.get("city") or "").lower()
+        same_city = bool(city_l) and _city_match(m.get("city"), city)
+        cross_border = m.get("country") != country  # ships in from outside the buyer's own country
         ships_here = country in m["ships_to"] and "*" not in m["ships_to"]  # delivers nationwide
-        local_elsewhere = m.get("country") == country and not ships_here  # a shop in another city
-        return (not same_city, not ships_here, local_elsewhere, m["kind"] != "local_shop", m["name"])
+        return (not same_city, cross_border, not ships_here, m["kind"] != "local_shop", m["name"])
 
-    return sorted((m for m in MAKERS["makers"] if process in m["processes"] and reaches(m)), key=rank)
+    hits = sorted((dict(m) for m in MAKERS["makers"] if process in m["processes"] and reaches(m)), key=rank)
+    for m in hits:
+        m["cross_border"] = m.get("country") != country
+    return hits
 
 
 @server.tool(title='Build a part from CadQuery/build123d code (local only)', annotations=_hints('Build a part from CadQuery/build123d code (local only)', read_only=False, idempotent=True))
@@ -1008,7 +1140,11 @@ def plan_project(
     Optional per part: process (default: auto), material, material_class, tolerance_mm, thickness_mm.
     For every part: builds it, picks or checks the process, exports STEP/STL/PDF, and lists located issues.
     For the whole order: which parts block it, a rough price per part and in total (estimated_cost, in the
-    buyer's currency), and makers that ship to `country` and can make every part (one_stop_makers) or each process. Records one anonymous demand line per part."""
+    buyer's currency), and makers that ship to `country` and can make every part (one_stop_makers) or each
+    process (makers_by_process), already dropped when their own notes rule them out (wrong material, sheet too
+    thick, no bending, quantity below their minimum). makers_detail has, per maker name, cross_border,
+    capability_note (why it is kept despite some uncertainty) and min_order_value. Records one anonymous demand
+    line per part."""
     if not isinstance(parts, list) or not parts:
         return {"error": "parts must be a non-empty list of part objects"}
     if not isinstance(country, str) or not re.fullmatch(r"\s*[A-Za-z]{2}\s*", country):
@@ -1022,6 +1158,7 @@ def plan_project(
     from fabrouter.codebuild import build_step
 
     results, used = [], set()
+    mfg_reqs: dict[str, list[dict]] = {}
     for i, spec in enumerate(parts):
         raw_name = spec.get("name") if isinstance(spec, dict) else None
         n = _safe_name(raw_name if isinstance(raw_name, str) else f"part_{i + 1}")
@@ -1093,6 +1230,13 @@ def plan_project(
         bb = report["facts"].get("bbox_mm")
         _demand_log(dict(process=proc, country=c, quantity=qty, material=material, bbox_mm=bb,
                          template=spec.get("template")))
+        th_sheet = th or report["facts"].get("sheet_thickness_mm") if proc == "laser_cut_bend" else None
+        mfg_reqs.setdefault(proc, []).append(dict(
+            material=material if material != "unspecified" else None,
+            thickness_mm=th_sheet,
+            quantity=qty,
+            needs_bending=proc == "laser_cut_bend" and _needs_bending(shape, th_sheet),
+        ))
         row.update(status="ok" if report["ok"] else "blocked", process=proc, material=material,
                    files=_publish(files, file_id), check=report)
         est = _price(shape, proc, qty, c, material if material != "unspecified" else None, report,
@@ -1108,9 +1252,14 @@ def plan_project(
         r["summary"] = _summary(r["name"], r["process"], r["check"], r["estimate"]) if r["status"] != "error" \
             else f"{r['name']}: could not be built ({str(r.get('error'))[:120]})."
     processes = sorted({r["process"] for r in results if r.get("process")})
-    per_process = {p: [m["name"] for m in _makers_for(p, c, city)] for p in processes}
-    one_stop = [m["name"] for m in (_makers_for(processes[0], c, city) if processes else [])
-                if all(p in m["processes"] for p in processes)]
+    per_process_detail = {p: _filter_capability(_makers_for(p, c, city), p,
+                                                mfg_reqs.get(p) or [dict(quantity=1)]) for p in processes}
+    per_process = {p: [m["name"] for m in ms] for p, ms in per_process_detail.items()}
+    common = set.intersection(*(set(per_process[p]) for p in processes)) if processes else set()
+    one_stop = [n for n in (per_process[processes[0]] if processes else []) if n in common]
+    makers_detail = {m["name"]: dict(cross_border=m["cross_border"], capability_note=m.get("capability_note"),
+                                     min_order_value=m.get("min_order_value"))
+                     for ms in per_process_detail.values() for m in ms}
     blocking = [dict(part=r["name"], code=i["code"], message=i["message"], fix=i["fix"],
                      location_mm=i.get("location_mm"))
                 for r in results if r.get("check") for i in r["check"]["issues"] if i["severity"] == "error"]
@@ -1142,6 +1291,7 @@ def plan_project(
         blocking=blocking,
         makers_by_process=per_process,
         one_stop_makers=one_stop,
+        makers_detail=makers_detail,
         summary=f"{sum(r.get('status') == 'ok' for r in results)}/{len(results)} parts ready; "
                 f"{len(blocking)} blocking issue(s); {len(one_stop)} maker(s) can make everything and ship to {c}.",
         note=MAKERS["note"] + " Upload each STEP (and PDF) on the maker's site to get quotes.",
@@ -1380,7 +1530,7 @@ def request_quotes(
     if city_l:  # shops in the buyer's city first, each for the processes it offers
         for proc in processes:
             local = [n for n in plan["makers_by_process"].get(proc, [])
-                     if city_l in (by_name[n].get("city") or "").lower()]
+                     if _city_match(by_name[n].get("city"), city)]
             if not local:
                 no_local.append(proc)
             for n in local[:2]:
@@ -1398,9 +1548,11 @@ def request_quotes(
     pick = list(covers)[:max_makers]
     total = plan["estimated_cost"]
     names = ", ".join(f"{r['quantity']} x {r['name']}" for r in plan["parts"])
+    detail = plan.get("makers_detail", {})
     makers = []
     for n in pick:
         m = by_name[n]
+        d = detail.get(n, {})
         mine = [r for r in plan["parts"] if r.get("process") in covers[n]]
         msg = (f"Hello {n} team, please quote the attached parts: "
                + ", ".join(f"{r['quantity']} x {r['name']} ({r['process']}, {r.get('material') or 'material open'})"
@@ -1409,11 +1561,14 @@ def request_quotes(
                + (f", needed {deadline}" if deadline else "")
                + ". STEP files, PDF drawings and an RFQ sheet are in the zip. Please include setup, shipping, "
                  "tax and lead time, and any manufacturability suggestions. Thank you.")
-        makers.append(dict(name=n, url=m["url"], kind=m["kind"], city=m.get("city"), parts=[r["name"] for r in mine],
-                           how_to_order=m.get("notes", ""), message=msg))
+        makers.append(dict(name=n, url=m["url"], kind=m["kind"], city=m.get("city"),
+                           cross_border=d.get("cross_border", m.get("country") != c),
+                           capability_note=d.get("capability_note"), min_order_value=d.get("min_order_value"),
+                           parts=[r["name"] for r in mine], how_to_order=m.get("notes", ""), message=msg))
     files = _publish({"rfq_zip": str(zpath), "rfq_sheet": str(out / "rfq.md")}, file_id)
     est = (f"; FabRouter estimate {total['currency']} {total['total'][0]:,.0f}-{total['total'][1]:,.0f}"
            if total else "")
+    cross_border_picked = [m["name"] for m in makers if m["cross_border"]]
     return dict(
         ready=True,
         sent=False,
@@ -1421,6 +1576,10 @@ def request_quotes(
                 + (f", starting with {makers[0]['name']}" if makers else "")
                 + (f". No shop in {city} on file for {', '.join(no_local)}: those go to the services listed"
                    if no_local else "")
+                + (f". {', '.join(cross_border_picked)} ship{'s' if len(cross_border_picked) == 1 else ''} from "
+                   "abroad: customs/duties and a longer transit usually apply"
+                   + (f' and may miss "{deadline}"' if deadline else "")
+                   if cross_border_picked else "")
                 + ". Nothing has been sent.",
         no_local_maker_for=no_local,
         files=files,
