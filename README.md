@@ -145,13 +145,13 @@ Checks are advice. FabRouter never changes your geometry, and the design stays y
 
 | Template | Process | Rules enforced |
 |---|---|---|
-| `l_bracket` | CNC, 6061 aluminium | Inner radius ≥ 3 mm, wall ≥ 1.5 mm, hole-to-edge distance |
+| `l_bracket` | CNC, 6061 aluminium by default (`material_id`: steel/stainless) | Inner radius ≥ 3 mm, wall ≥ 1.5 mm aluminium / 1.0 mm steel/stainless, hole-to-edge distance |
 | `sheet_flange_plate` | Laser cut and bend, 2 mm steel | Bend radius ≥ thickness, flange ≥ 4× thickness, hole clearance from bend, K-factor flat pattern |
 | `enclosure` | SLS/MJF nylon | Wall ≥ 1 mm, boss ≥ 2× hole size; built with an explicit cut, not `shell()` |
-| `motor_plate` | Laser cut, 3 mm aluminium | NEMA 17/23 pilot and screw pattern, holes ≥ thickness, edge distance |
+| `motor_plate` | Laser cut, 3 mm aluminium | NEMA 17/23 pilot and screw pattern, or `frame=1` for no motor pattern; holes ≥ thickness × material ratio, edge distance |
 | `standoff` | CNC turning | Wall ≥ 0.8 mm, length ≤ 8× diameter, chamfer ≤ half the wall |
-| `pcb_enclosure` | FDM (PETG) | Sized around your PCB: wall ≥ 1.2 mm, M3 bosses, connector cutout that must fit the end wall |
-| `shelf_bracket` | CNC, 6061 aluminium | L bracket with a gusset for shelves and wall mounts: legs ≥ 3 mm, rounded joints, screw holes clear of edges and gusset |
+| `pcb_enclosure` | FDM (PETG) | Sized around your PCB: wall ≥ 1.2 mm, M3 bosses (at an explicit `boss_spacing_x`/`boss_spacing_y` pitch if given), connector cutout on any one wall (`cutout_wall`) that must fit it |
+| `shelf_bracket` | CNC, 6061 aluminium by default (`material_id`: steel/stainless) | L bracket with a gusset for shelves and wall mounts: legs ≥ 3 mm aluminium / 2 mm steel/stainless, rounded joints, screw holes clear of edges and gusset |
 | `d_shaft_knob` | FDM (PETG) | Knob for a D-cut shaft: bore printed oversize, wall ≥ 1.6 mm round the bore, floor ≥ 1.2 mm, grip ribs |
 
 Each template also lists its `limitations` (in `list_templates` and every `design_part` result), so an agent can tell when a template is the wrong tool rather than reporting a part that passes the checks but not the request.

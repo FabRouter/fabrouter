@@ -9,6 +9,11 @@ import math
 import cadquery as cq
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 
+FASTENER_HOLE_MM = (
+    1.5,
+    25.0,
+)  # round holes outside this range are not candidate fastener holes
+
 
 def place(shape: cq.Shape, placement: dict | None) -> cq.Shape:
     """placement: {"rotate_deg": [rx, ry, rz] about the origin (applied X, then Y, then Z), "translate": [x, y, z]}"""
@@ -44,6 +49,140 @@ def _bb_gap(a: cq.Shape, b: cq.Shape) -> float:
     return math.sqrt(dx * dx + dy * dy + dz * dz)
 
 
+def _axis_index(axis: str) -> int:
+    return "XYZ".index(axis)
+
+
+def _hole_alignment(
+    na: str, a: cq.Shape, nb: str, b: cq.Shape
+) -> tuple[list[dict], list[tuple]]:
+    """Coaxial fastener holes across a contact face: for every round, axis-aligned, fastener-sized hole in `a`,
+    find the nearest same-axis hole in `b` within a search radius, and flag it if the two bore axes do not line
+    up within a small tolerance. `check_assembly` only ever tested whether solids touch or overlap; two parts
+    can report 'fit together' while their screw holes are millimetres apart, which was the actual question an
+    assembler was asking ('do the screws line up'). Returns (issues, matched_pairs) where matched_pairs is
+    [(hole_a, hole_b, axis)] for aligned pairs, for the fastener-access check below."""
+    from fabrouter.drawing import find_holes
+
+    lo, hi = FASTENER_HOLE_MM
+    ha = [h for h in find_holes(a) if h.axis in "XYZ" and lo <= h.diameter <= hi]
+    hb = [h for h in find_holes(b) if h.axis in "XYZ" and lo <= h.diameter <= hi]
+    if not ha or not hb:
+        return [], []
+    issues: list[dict] = []
+    matched: list[tuple] = []
+    seen_b: set[int] = set()
+    for h in ha:
+        i_ax = _axis_index(h.axis)
+        search = 3 * max(h.diameter, max((h2.diameter for h2 in hb), default=0))
+        cands = [(j, h2) for j, h2 in enumerate(hb) if h2.axis == h.axis]
+        if not cands:
+            continue
+
+        def perp(h2):
+            return math.dist(
+                [h.center[k] for k in range(3) if k != i_ax],
+                [h2.center[k] for k in range(3) if k != i_ax],
+            )
+
+        j, best = min(cands, key=lambda ih: perp(ih[1]))
+        d = perp(best)
+        if d > search:
+            continue  # no fastener hole anywhere near this one on the other part: unrelated, not a mismatch
+        tol = max(0.2, 0.3 * min(h.diameter, best.diameter))
+        if d <= tol:
+            seen_b.add(j)
+            matched.append((h, best, h.axis))
+            continue
+        where = [
+            h.center[k] if k != i_ax else (h.center[k] + best.center[k]) / 2
+            for k in range(3)
+        ]
+        issues.append(
+            dict(
+                code="MISALIGNED_HOLES",
+                severity="error",
+                parts=[na, nb],
+                location_mm=[round(x, 2) for x in where],
+                value_mm=round(d, 2),
+                message=f"A Ø{h.diameter:g} hole in {na} and the nearest Ø{best.diameter:g} hole in "
+                f"{nb} are {d:.2f} mm off from coaxial: a fastener through both would bind, not thread "
+                "or clamp square.",
+                fix="Move the hole pattern in one part to match the other (shared coordinates or a shared "
+                "pattern function), or open one side into a slot for adjustment.",
+            )
+        )
+    return issues, matched
+
+
+def _blocked_access(
+    parts: dict[str, cq.Shape], na: str, nb: str, matched: list[tuple]
+) -> list[dict]:
+    """For each aligned fastener hole pair between `na` and `nb`, a bolt needs a straight run along the bore
+    axis from outside one part, through both holes, to outside the other. If a third part's material sits in
+    that corridor, no screwdriver or bolt can reach the joint, even though the two holes line up perfectly."""
+    issues: list[dict] = []
+    others = [(n, s) for n, s in parts.items() if n not in (na, nb)]
+    if not others:
+        return issues
+    for ha, hb, axis in matched:
+        i_ax = _axis_index(axis)
+        r = max(ha.diameter, hb.diameter) / 2
+        lo = min(
+            ha.center[i_ax],
+            hb.center[i_ax],
+            ha.center[i_ax] - ha.depth,
+            hb.center[i_ax] - hb.depth,
+        )
+        hi = max(
+            ha.center[i_ax],
+            hb.center[i_ax],
+            ha.center[i_ax] + ha.depth,
+            hb.center[i_ax] + hb.depth,
+        )
+        length = hi - lo
+        if length <= 1e-6:
+            continue
+        center = list(ha.center)
+        center[i_ax] = (lo + hi) / 2
+        normal = [cq.Vector(1, 0, 0), cq.Vector(0, 1, 0), cq.Vector(0, 0, 1)][i_ax]
+        try:
+            probe = (
+                cq.Workplane(
+                    cq.Plane(
+                        origin=tuple(center), normal=(normal.x, normal.y, normal.z)
+                    )
+                )
+                .circle(r)
+                .extrude(length / 2, both=True)
+                .val()
+            )
+        except Exception:
+            continue
+        for nc, c in others:
+            try:
+                vol = probe.intersect(c).Volume()
+            except Exception:
+                continue
+            if vol > 1e-3:
+                where = list(center)
+                issues.append(
+                    dict(
+                        code="BLOCKED_FASTENER_ACCESS",
+                        severity="warning",
+                        parts=[na, nb, nc],
+                        location_mm=[round(x, 2) for x in where],
+                        value_mm3=round(vol, 3),
+                        message=f"{nc} sits in the straight path a fastener would take through the aligned "
+                        f"Ø{ha.diameter:g}/Ø{hb.diameter:g} holes between {na} and {nb}: a bolt or "
+                        "driver cannot reach this joint with the parts assembled.",
+                        fix="Add clearance/access through the blocking part, assemble this joint before adding "
+                        "it, or move the fastener.",
+                    )
+                )
+    return issues
+
+
 def check(
     parts: dict[str, cq.Shape],
     min_clearance_mm: float = 0.1,
@@ -59,6 +198,13 @@ def check(
     for (na, a), (nb, b) in itertools.combinations(parts.items(), 2):
         if _bb_gap(a, b) > near_mm:
             continue
+        try:
+            align_issues, matched = _hole_alignment(na, a, nb, b)
+            issues += align_issues
+            if matched:
+                issues += _blocked_access(parts, na, nb, matched)
+        except Exception:
+            pass  # hole/fastener alignment is advisory on top of the fit check; never let it break that
         vol, where = 0.0, None
         try:
             common = a.intersect(b)
@@ -92,12 +238,19 @@ def check(
             continue
         pairs.append(dict(a=na, b=nb, gap_mm=round(gap, 3), location_mm=where))
         if gap <= 1e-3:
-            issues.append(dict(code="ZERO_CLEARANCE", severity="info", parts=[na, nb], location_mm=where,
-                               value_mm=0.0,
-                               message=f"{na} and {nb} touch with zero clearance.",
-                               fix="Fine where faces rest, bolt or glue together. For a pin, shaft, slot or lid "
-                                   "that must slide in, give clearance (e.g. 0.1-0.2 mm per side), or list the "
-                                   "pair in allow_press if it is meant to be a press fit."))
+            issues.append(
+                dict(
+                    code="ZERO_CLEARANCE",
+                    severity="info",
+                    parts=[na, nb],
+                    location_mm=where,
+                    value_mm=0.0,
+                    message=f"{na} and {nb} touch with zero clearance.",
+                    fix="Fine where faces rest, bolt or glue together. For a pin, shaft, slot or lid "
+                    "that must slide in, give clearance (e.g. 0.1-0.2 mm per side), or list the "
+                    "pair in allow_press if it is meant to be a press fit.",
+                )
+            )
         elif gap < min_clearance_mm:
             issues.append(
                 dict(

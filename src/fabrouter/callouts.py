@@ -211,6 +211,14 @@ def check(
     called = {round(c["hole_dia"], 2) for c in callouts if "hole_dia" in c}
     if process not in PRINTED:
         for size, drill in TAP_DRILL.items():
+            if abs(drill - round(drill)) < 1e-6:
+                # A hole exactly on a whole millimetre (M6->5, M14->12, M16->14, M24->21) is far more often a
+                # generic clearance hole, bearing bore, shaft/motor bore or dowel hole than a coincidentally
+                # modelled tap drill: round numbers are what a designer reaches for by default. The non-round
+                # tap-drill sizes (M3->2.5, M4->3.3, M5->4.2, M8->6.8, M10->8.5, M12->10.2, M20->17.5) are specific
+                # enough that matching one is a real signal, not noise. Example that motivated this: a plain 12 mm
+                # motor/bearing bore was flagged "M14 tap-drill size" (false positive).
+                continue
             cand = [
                 h
                 for h in holes
