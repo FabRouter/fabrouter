@@ -12,7 +12,7 @@
 <meta property="og:url" content="https://fabrouter.github.io/fabrouter/">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://fabrouter.github.io/fabrouter/">
-<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "FabRouter", "applicationCategory": "DeveloperApplication", "operatingSystem": "Linux, macOS, Windows", "description": "Open-source MCP server that lets AI agents design manufacturable parts: manufacturability checks for CNC, laser, SLS and FDM, STEP and PDF shop drawings, price estimates, assembly fit and quote packs.", "url": "https://fabrouter.github.io/fabrouter/", "codeRepository": "https://github.com/FabRouter/fabrouter", "license": "https://www.apache.org/licenses/LICENSE-2.0", "softwareVersion": "0.3.5", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "FabRouter", "applicationCategory": "DeveloperApplication", "operatingSystem": "Linux, macOS, Windows", "description": "Open-source MCP server that lets AI agents design manufacturable parts: manufacturability checks for CNC, laser, SLS and FDM, STEP and PDF shop drawings, price estimates, assembly fit and quote packs.", "url": "https://fabrouter.github.io/fabrouter/", "codeRepository": "https://github.com/FabRouter/fabrouter", "license": "https://www.apache.org/licenses/LICENSE-2.0", "softwareVersion": "0.3.8", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
 <link rel="alternate" type="text/plain" href="llms.txt" title="llms.txt">
 <style>
   :root { --paper:#f6f4ee; --ink:#16181b; --mute:#5d6168; --line:#d9d5ca; --accent:#c2410c; --code:#ecE9e0; }
@@ -33,6 +33,9 @@
   pre { background:var(--code); border:1px solid var(--line); padding:14px 16px; overflow-x:auto; margin:0 0 12px; border-radius:4px; }
   .cta a { display:inline-block; padding:10px 18px; border:1.5px solid var(--ink); color:var(--ink); text-decoration:none; margin:6px 10px 0 0; font-weight:550; border-radius:3px; }
   .cta a.primary { background:var(--ink); color:var(--paper); }
+  .note { margin:18px 0 8px; color:var(--mute); font-size:15px; }
+  .listed { font-size:14px; color:var(--mute); margin:14px 0 0; }
+  .listed a { color:var(--mute); }
   .cta a.primary:hover { background:var(--accent); border-color:var(--accent); color:#fff; }
   section { padding:48px 0; border-top:1px solid var(--line); }
   h2 { font-size:28px; letter-spacing:-.01em; margin:0 0 8px; }
@@ -71,6 +74,7 @@
       <a href="#tools">Tools</a>
       <a href="#example">Example</a>
       <a href="#makers">For manufacturers</a>
+      <a href="#connect">Connect</a>
       <a href="https://github.com/FabRouter/fabrouter">GitHub</a>
     </nav>
   </header>
@@ -79,13 +83,15 @@
     <div>
       <h1>Your agent designs it.<br>FabRouter makes it shop-ready.</h1>
       <p class="lede">An open-source MCP server that turns an AI agent's part design into files a shop can make: checked for manufacturability, priced, drawn, matched to makers near you and packed for quotes.</p>
+      <div class="cta">
+        <a class="primary" href="https://claude.ai/directory/connectors/fabrouter">Add to Claude</a>
+        <a href="#connect">Other agents</a>
+        <a href="https://github.com/FabRouter/fabrouter">GitHub</a>
+      </div>
+      <p class="note">Free, no account, no key. Or run it yourself:</p>
       <pre>pip install fabrouter
 claude mcp add fabrouter -- fabrouter</pre>
-      <p>Or nothing to install: add <code>https://fabrouter.vbottechnologies.com/mcp</code> as a remote MCP server (claude.ai: Settings → Connectors → Add custom connector).</p>
-      <div class="cta">
-        <a class="primary" href="https://github.com/FabRouter/fabrouter">View on GitHub</a>
-        <a href="llms.txt">llms.txt for agents</a>
-      </div>
+      <p class="listed">Listed in the <a href="https://claude.ai/directory/connectors/fabrouter">Claude connector directory</a>, the <a href="https://registry.modelcontextprotocol.io/v0/servers?search=fabrouter">MCP Registry</a> and <a href="https://glama.ai/mcp/servers/FabRouter/fabrouter">Glama</a>.</p>
     </div>
     <img src="jet.png" alt="Line drawing of a six-part supersonic jet desk model on a stand, designed and checked with FabRouter" width="1400" height="1080">
   </div>
@@ -93,7 +99,7 @@ claude mcp add fabrouter -- fabrouter</pre>
   <section id="how">
     <div class="kicker">What it does</div>
     <h2>From prompt to quote pack</h2>
-    <p class="sub">Works with Claude Code, Cursor, Codex and any MCP client. Runs locally, free, Apache-2.0. All checks are advice: FabRouter never changes your geometry.</p>
+    <p class="sub">Works in Claude, ChatGPT, Grok, Claude Code, Cursor, Codex and any MCP client. Hosted or local, free, Apache-2.0. All checks are advice: FabRouter never changes your geometry.</p>
     <video src="demo.mp4" controls muted playsinline preload="metadata" style="width:100%;border:1px solid var(--line, #d9d5ca);border-radius:8px;margin:8px 0 28px" aria-label="50-second demo: a motor plate and standoffs, from prompt to quote pack, on the live server"></video>
     <div class="grid">
       <div><h3>Build from code</h3><p>Your agent writes CadQuery or build123d; FabRouter returns STEP, STL and a dimensioned PDF drawing.</p></div>
@@ -196,8 +202,9 @@ fabrouter --http     # streamable HTTP on :8000</pre>
     <p>The hosted server speaks streamable HTTP at <code>https://fabrouter.vbottechnologies.com/mcp</code>. No account or key is needed.</p>
     <table>
       <tr><td>Claude Code</td><td><code>claude mcp add --transport http fabrouter https://fabrouter.vbottechnologies.com/mcp</code></td></tr>
-      <tr><td>claude.ai, Claude Desktop</td><td>Settings → Connectors → Add custom connector; paste the URL, no sign-in</td></tr>
+      <tr><td>claude.ai, Claude Desktop</td><td><a href="https://claude.ai/directory/connectors/fabrouter">FabRouter in the connector directory</a> → Connect. Or Settings → Connectors → Add custom connector; paste the URL, no sign-in</td></tr>
       <tr><td>ChatGPT</td><td>chatgpt.com/plugins → + → Add custom MCP server; paste the URL, authentication: none</td></tr>
+      <tr><td>Grok</td><td>grok.com/connectors → New connector → Custom; paste the URL</td></tr>
       <tr><td>Cursor</td><td><code>{"url": "https://fabrouter.vbottechnologies.com/mcp"}</code> under <code>mcpServers</code> in <code>.cursor/mcp.json</code></td></tr>
       <tr><td>VS Code</td><td><code>.vscode/mcp.json</code>: <code>{"servers": {"fabrouter": {"type": "http", "url": "https://fabrouter.vbottechnologies.com/mcp"}}}</code></td></tr>
       <tr><td>Codex CLI</td><td><code>codex mcp add fabrouter --url https://fabrouter.vbottechnologies.com/mcp</code></td></tr>
