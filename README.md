@@ -1,6 +1,8 @@
 <!-- mcp-name: io.github.FabRouter/fabrouter -->
 # FabRouter
 
+[![FabRouter MCP server](https://glama.ai/mcp/servers/FabRouter/fabrouter/badges/score.svg)](https://glama.ai/mcp/servers/FabRouter/fabrouter)
+
 **Your agent designs it. FabRouter makes it shop-ready.**
 
 FabRouter gives AI agents (Claude Code, Cursor, Codex, ChatGPT and others) what they need to turn a prompt into a real part:
@@ -89,6 +91,10 @@ Checks are advice. FabRouter never changes your geometry, and the design stays y
 fabrouter-check part.step --process sls_mjf --expects-hollow
 fabrouter-drawing part.step part.pdf --name bracket --material "Al 6061-T6" --qty 5 --tolerance 0.1
 ```
+
+## Try it on Glama
+
+FabRouter is listed on [Glama](https://glama.ai/mcp/servers/FabRouter/fabrouter). There you can browse its tools, check its quality score and try it in the browser with the [MCP Inspector](https://glama.ai/mcp/inspector) before installing it.
 
 ## Hosting
 
