@@ -46,6 +46,12 @@ def make(**overrides):
 META = dict(process="cnc_milling", material="Al 6061-T6", finish="Type II anodise, clear",
             qty=5, tolerance_mm=0.1, name="l_bracket")
 
+LIMITATIONS: list[str] = [
+    'Fixed hole layout: 4 holes in the base, 2 in the upright, one hole size for all; no motor (NEMA) or custom patterns',
+    'No slots, gussets, pockets or countersinks',
+    'Material is Al 6061-T6 only',
+]
+
 if __name__ == "__main__":
     part = make()
     print(part.val().isValid(), round(part.val().Volume(), 1))

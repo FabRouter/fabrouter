@@ -37,6 +37,13 @@ def make(**overrides):
 META = dict(process="sls_mjf", material="PA12 nylon", finish="as printed (bead blast)",
             qty=3, tolerance_mm=0.3, name="enclosure", hollow=True)
 
+LIMITATIONS: list[str] = [
+    'Open-top box only: no lid, snap fits or vents',
+    'One round cable hole on one end; no other cutouts',
+    '4 internal screw bosses at a fixed inset',
+    'Material is PA12 nylon (SLS/MJF) only',
+]
+
 if __name__ == "__main__":
     part = make()
     print(part.val().isValid(), round(part.val().Volume(), 1))

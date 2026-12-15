@@ -53,3 +53,10 @@ def make(**overrides: float) -> cq.Workplane:
 
 META = dict(process="fdm", material="PETG", finish="as printed",
             qty=2, tolerance_mm=0.3, name="pcb_enclosure", hollow=True)
+
+LIMITATIONS: list[str] = [
+    'Sized from the PCB (pcb_length/width + clearance), not from the outer box size',
+    'Open-top: no lid; one rectangular connector cutout on one end',
+    "4 screw bosses at the PCB's corner holes (hole_inset from each edge)",
+    'Material is PETG (FDM) only',
+]

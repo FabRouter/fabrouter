@@ -48,3 +48,9 @@ def make(**overrides: float) -> cq.Workplane:
 
 META = dict(process="laser_cut_bend", material="Aluminium 5052 3 mm", finish="deburr",
             qty=4, tolerance_mm=0.2, name="motor_plate")
+
+LIMITATIONS: list[str] = [
+    'Flat plate only (no bends); NEMA 17 or NEMA 23 pattern only',
+    '4 corner mounting holes of one size; no slots for belt tensioning',
+    'Material is 3 mm aluminium 5052 by default',
+]

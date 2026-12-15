@@ -60,3 +60,9 @@ def make(**overrides: float) -> cq.Workplane:
 
 META = dict(process="cnc_milling", material="Al 6061-T6", finish="anodised", qty=2, tolerance_mm=0.2,
             name="shelf_bracket")
+
+LIMITATIONS: list[str] = [
+    'L with one triangular gusset; hole positions are set by the template',
+    'Holes are plain (countersink not modelled)',
+    'Material is Al 6061-T6 by default',
+]

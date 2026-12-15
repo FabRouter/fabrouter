@@ -49,3 +49,8 @@ def make(**overrides: float) -> cq.Workplane:
 
 
 META = dict(process="fdm", material="PETG", finish="as printed", qty=4, tolerance_mm=0.2, name="d_shaft_knob")
+
+LIMITATIONS: list[str] = [
+    'Round ribbed knob with a D-bore only: no set screw, pointer or skirt',
+    'Material is PETG (FDM) only',
+]
