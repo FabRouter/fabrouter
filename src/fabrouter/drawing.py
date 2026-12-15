@@ -185,6 +185,73 @@ def find_holes(shape: cq.Shape) -> list[Hole]:
     return sorted(holes, key=lambda h: (h.diameter, h.center))
 
 
+@dataclass
+class Slot:
+    """A straight slot cut through a sheet: two round ends (half-cylinders) joined by two flat sides,
+    e.g. CadQuery's slot2D. Not a round Hole, so find_holes never sees it."""
+
+    width: float  # diameter of the rounded ends
+    length: float  # tip-to-tip, along the slot's long axis
+    axis: str  # X, Y or Z: the axis the slot is cut THROUGH (same convention as Hole.axis)
+    center: tuple[float, float, float]
+    thru: bool = True
+
+
+def find_slots(shape: cq.Shape) -> list[Slot]:
+    """Straight (stadium-shaped) slots: pair up the half-cylinder end caps find_holes discards (a span of
+    ~180 degrees, not the ~360 degrees of a round hole) by matching radius, axis and depth, closest pair
+    first, so looks-identical slots next to each other are not cross-paired."""
+    ends: list[dict] = []
+    for f in shape.Faces():
+        if f.geomType() != "CYLINDER" or not _is_concave(f):
+            continue
+        cyl = BRepAdaptor_Surface(f.wrapped).Cylinder()
+        u0, u1, _, _ = f._uvBounds()
+        span = abs(u1 - u0)
+        if not math.pi * 0.9 <= span <= math.pi * 1.1:
+            continue  # not a half-round end cap
+        dv = cyl.Axis().Direction()
+        comps = (abs(dv.X()), abs(dv.Y()), abs(dv.Z()))
+        i = max(range(3), key=lambda k: comps[k])
+        if comps[i] < 0.999:
+            continue  # tilted: not representable in an axis-based table
+        o = cyl.Axis().Location()
+        bb = _exact_bounds(f)
+        ends.append(dict(r=cyl.Radius(), axis=i, o=(o.X(), o.Y(), o.Z()),
+                         lo=round(bb[i], 2), hi=round(bb[3 + i], 2)))
+    pairs = []
+    for a in range(len(ends)):
+        for b in range(a + 1, len(ends)):
+            ea, eb = ends[a], ends[b]
+            if ea["axis"] != eb["axis"] or abs(ea["r"] - eb["r"]) > 1e-3 \
+                    or abs(ea["lo"] - eb["lo"]) > 0.02 or abs(ea["hi"] - eb["hi"]) > 0.02:
+                continue
+            i = ea["axis"]
+            d = math.dist([ea["o"][k] for k in range(3) if k != i], [eb["o"][k] for k in range(3) if k != i])
+            if d < 1e-3:
+                continue  # coaxial ends are a round hole (find_holes' job), not a slot
+            pairs.append((d, a, b))
+    pairs.sort(key=lambda p: p[0])
+    used: set[int] = set()
+    slots = []
+    for d, a, b in pairs:
+        if a in used or b in used:
+            continue
+        used |= {a, b}
+        ea, eb = ends[a], ends[b]
+        i = ea["axis"]
+        center = tuple((ea["o"][k] + eb["o"][k]) / 2 if k != i else (ea["lo"] + ea["hi"]) / 2 for k in range(3))
+        lo_pt = tuple(ea["lo"] if k == i else center[k] for k in range(3))
+        hi_pt = tuple(ea["hi"] if k == i else center[k] for k in range(3))
+        step = [0.0, 0.0, 0.0]
+        step[i] = 0.05
+        thru = not (shape.isInside(cq.Vector(*lo_pt) - cq.Vector(*step))
+                    or shape.isInside(cq.Vector(*hi_pt) + cq.Vector(*step)))
+        slots.append(Slot(round(2 * ea["r"], 3), round(d + 2 * ea["r"], 3), "XYZ"[i],
+                          tuple(round(x, 3) for x in center), thru))
+    return sorted(slots, key=lambda s: (s.width, s.length, s.center))
+
+
 def _exact_bounds(s: cq.Shape) -> tuple[float, ...]:
     """Exact (xmin, ymin, zmin, xmax, ymax, zmax) from the geometry. Shape.BoundingBox() uses the mesh once
     the part has been triangulated (any STL export does that) and pads it, so a hole that starts on the
@@ -363,26 +430,30 @@ def _coord(v: float) -> str:
 
 def sheet_summary(shape: cq.Shape, t: float | None) -> dict | None:
     """Thickness and bends of a sheet part, for the drawing and the RFQ sheet: {thickness_mm, bends: [{angle_deg,
-    inner_radius_mm, count}]}, grouped by angle and radius. None without a thickness. Bends that sheet.py cannot
-    find (unsupported shape) are simply left out; the thickness is still stated."""
+    inner_radius_mm, flange_length_mm, count}]}, grouped by angle, radius and flange length. None without a
+    thickness. Bends that sheet.py cannot find (unsupported shape) are simply left out; the thickness is still
+    stated."""
     if not t:
         return None
-    groups: dict[tuple[float, float], int] = {}
+    groups: dict[tuple[float, float, float], int] = {}
     try:
-        from fabrouter.sheet import find_bends
+        from fabrouter import sheet
 
-        for b in find_bends(shape, t):
-            k = (round(b.angle_deg, 1), round(b.inner_radius, 2))
+        for b in sheet.find_bends(shape, t):
+            fl = sheet.flange_length(b)
+            k = (round(b.angle_deg, 1), round(b.inner_radius, 2), round(fl, 1))
             groups[k] = groups.get(k, 0) + 1
     except Exception:
         groups = {}
-    bends = [dict(angle_deg=a, inner_radius_mm=r, count=n) for (a, r), n in sorted(groups.items())]
+    bends = [dict(angle_deg=a, inner_radius_mm=r, flange_length_mm=fl, count=n)
+             for (a, r, fl), n in sorted(groups.items())]
     return dict(thickness_mm=round(float(t), 3), bends=bends)
 
 
 def _bend_text(b: dict) -> str:
     r = "SHARP (R0)" if b["inner_radius_mm"] < 0.01 else f"INSIDE R{_fmt(b['inner_radius_mm'])}"
-    return f"{b['count']} x {_fmt(b['angle_deg'])}° {r}"
+    fl = f", FLANGE {_fmt(b['flange_length_mm'])}" if b.get("flange_length_mm") else ""
+    return f"{b['count']} x {_fmt(b['angle_deg'])}° {r}{fl}"
 
 
 @dataclass
@@ -447,6 +518,7 @@ def make_pdf(
     Returns a summary including the layout boxes, which tests use to check nothing overlaps."""
     projs = {v: project(shape, v) for v in VIEWS}
     holes = find_holes(shape)
+    slot_feats = find_slots(shape)  # named apart from the unrelated `slots` (continuation-page columns) below
     bb = tight_bbox(shape)
     sheet_info = sheet_summary(shape, info.thickness_mm) if info.process == "laser_cut_bend" else None
     sheet_notes: list[str] = []
@@ -492,7 +564,20 @@ def make_pdf(
         )
         for i, h in enumerate(holes)
     ]
-    text_lines = (1 + len(notes)) + (1.5 + key_rows if key_items else 0) + 1.5 + (len(hole_rows) if holes else 0)
+    slot_rows = [("ID", "SIZE (W x L)", "X", "Y", "Z", "AXIS", "THRU")] + [
+        (
+            f"S{i + 1}",
+            f"{_fmt(sl.width)} x {_fmt(sl.length)}",
+            _coord(sl.center[0] - bb.xmin),
+            _coord(sl.center[1] - bb.ymin),
+            _coord(sl.center[2] - bb.zmin),
+            sl.axis,
+            "THRU" if sl.thru else "BLIND",
+        )
+        for i, sl in enumerate(slot_feats)
+    ]
+    text_lines = ((1 + len(notes)) + (1.5 + key_rows if key_items else 0) + 1.5 + (len(hole_rows) if holes else 0)
+                  + (1.5 + len(slot_rows) if slot_feats else 0))
     floor = margin + tb_h + 6 * MM
     col_top = H - margin - 8 * MM
     iso_label = 6 * MM
@@ -612,6 +697,10 @@ def make_pdf(
         table(hole_rows[:rows_fit])
     else:
         heading("NO ROUND HOLES")
+    if slot_feats:
+        y -= line_h / 2
+        heading("SLOT TABLE (origin = min X, min Y, min Z corner)")
+        table(slot_rows)
     boxes["column"] = (col_x, y + line_h - 2, col_x + tb_w, col_start)
 
     def fields(sheet: int) -> list[tuple[str, str]]:
@@ -655,6 +744,7 @@ def make_pdf(
         pdf=out_path,
         scale=_scale_label(s),
         holes=len(holes),
+        slots=len(slot_feats),
         sheets=sheets,
         overall_mm=[round(bb.xlen, 3), round(bb.ylen, 3), round(bb.zlen, 3)],
         sheet=sheet_info,

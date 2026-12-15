@@ -118,9 +118,10 @@ def test_sheet_drawing_states_thickness_and_bends(tmp_path):
     m = server.TEMPLATES["sheet_flange_plate"]
     s = make_pdf(m.make().val(), str(tmp_path / "s.pdf"),
                  DrawingInfo("s", process="laser_cut_bend", thickness_mm=2.0))
-    assert s["sheet"] == dict(thickness_mm=2.0, bends=[dict(angle_deg=90.0, inner_radius_mm=2.0, count=1)])
+    assert s["sheet"] == dict(thickness_mm=2.0,
+                              bends=[dict(angle_deg=90.0, inner_radius_mm=2.0, flange_length_mm=16.0, count=1)])
     text = _pdf_text(tmp_path / "s.pdf")
-    assert "SHEET THICKNESS 2 MM" in text and "1 x 90° INSIDE R2" in text and "THICKNESS" in text
+    assert "SHEET THICKNESS 2 MM" in text and "1 x 90° INSIDE R2, FLANGE 16" in text and "THICKNESS" in text
     _layout_ok(s)
 
 
