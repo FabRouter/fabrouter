@@ -787,7 +787,9 @@ def compare_processes(
     tolerance_mm: Tolerance = None,
     thickness_mm: Thickness = None,
 ) -> dict:
-    """Check one STEP part against every process, estimate the price of each one it passes for this quantity and
+    """Use for ONE part when the process is still open: which processes can make it and which is cheapest. Once
+    the process is chosen, estimate_cost prices it; for several parts use plan_project.
+    Check one STEP part against every process, estimate the price of each one it passes for this quantity and
     buyer country, and recommend the cheapest. material ("aluminium 6061", "PA12") or material_class ("metal",
     "plastic") limits the choice. Shows each process's errors and warnings, so you can see what would have to
     change for the others. Prices are rough estimates, not quotes."""
@@ -819,7 +821,9 @@ def estimate_cost(
     thickness_mm: Thickness = None,
     callouts: Callouts = None,
 ) -> dict:
-    """Instant rough price range for a STEP part: per part and for the order, in the buyer's currency (USD, EUR or
+    """Use for ONE part whose process you already know (or "auto"): the price of that one choice. To weigh several
+    processes for a part use compare_processes; for several parts use plan_project.
+    Instant rough price range for a STEP part: per part and for the order, in the buyer's currency (USD, EUR or
     INR by country), with a cost breakdown, the drivers that make it expensive (extra setups, tight tolerance, tiny
     radii, deep holes, undercuts), typical lead time and all assumptions. process="auto" prices the cheapest
     process the part passes. A cost model, not a quote: real prices commonly differ by +-50%."""
@@ -907,7 +911,10 @@ def plan_project(
     out_dir: OutDir = None,
     city: City = None,
 ) -> dict:
-    """Plan a multi-part build in one call. Each part is a dict with a name, quantity and ONE source:
+    """Use for TWO OR MORE parts (or one part from start to finish): build, check, price and find makers for the
+    whole order in one call. It sends nothing and builds no quote pack; when the plan has no blockers, call
+    request_quotes with the same parts to get the quote pack.
+    Plan a multi-part build in one call. Each part is a dict with a name, quantity and ONE source:
     template (+ parameters), step_path, step_base64, or code (CadQuery/build123d setting `result`, local only).
     Optional per part: process (default: auto), material, material_class, tolerance_mm, thickness_mm.
     For every part: builds it, picks or checks the process, exports STEP/STL/PDF, and lists located issues.
@@ -1201,7 +1208,9 @@ def request_quotes(
     max_makers: Annotated[int, Field(description="How many makers to list and draft messages for (1 to 15).")] = 5,
     out_dir: OutDir = None,
 ) -> dict:
-    """Prepare everything needed to get real quotes, WITHOUT sending anything. Takes the same parts as plan_project,
+    """Use LAST, once the parts pass (plan_project shows no blockers) and the person wants real prices from shops.
+    For a price estimate use estimate_cost, compare_processes or plan_project instead.
+    Prepare everything needed to get real quotes, WITHOUT sending anything. Takes the same parts as plan_project,
     builds and checks them, and returns: a zip (STEPs, PDF drawings, DXFs and an RFQ sheet listing every part's
     quantity, process, material and tolerance), the makers that can make the whole order (or each process) and reach
     the buyer, city first, each with its upload page and how it takes orders, and a ready-to-paste message for each.
