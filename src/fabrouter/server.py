@@ -269,6 +269,7 @@ def design_part(
             M.get("tolerance_mm"),
             M["process"],
             key_dims=merged,
+            thickness_mm=merged.get("thickness") if M["process"] == "laser_cut_bend" else None,
         ),
         extra_notes=notes,
     )
@@ -707,14 +708,16 @@ def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, mate
     if any(i["code"] == "NO_SOLID" for i in report["issues"]):
         return files, report  # nothing to draw or unfold; the check already says why
     pdf = out / f"{name}.pdf"
+    t = (thickness_mm or report["facts"].get("sheet_thickness_mm")) if process == "laser_cut_bend" else None
     try:
-        make_pdf(shape, str(pdf), DrawingInfo(name, material, finish, quantity, tolerance_mm, process,
-                                              callouts=callouts or []))
+        s = make_pdf(shape, str(pdf), DrawingInfo(name, material, finish, quantity, tolerance_mm, process,
+                                                  callouts=callouts or [], thickness_mm=t))
         files["drawing_pdf"] = str(pdf)
+        if s.get("sheet"):
+            report["facts"]["sheet"] = s["sheet"]
     except Exception as e:  # one bad part must not sink a whole plan; say so instead
         report["facts"]["drawing_error"] = f"{type(e).__name__}: {e}"
     if process == "laser_cut_bend":
-        t = thickness_mm or report["facts"].get("sheet_thickness_mm")
         dxf = _flat_plate_dxf(shape, out / f"{name}_flat.dxf", t)
         if not dxf and t and not any(i["code"] in ("NOT_SHEET", "CLOSED_SECTION") for i in report["issues"]):
             dxf, info = _unfolded_dxf(shape, out / f"{name}_flat.dxf", t)
@@ -961,6 +964,7 @@ def make_drawing(
                                              "to leave blank.")] = "-",
     out_dir: OutDir = None,
     callouts: Callouts = None,
+    thickness_mm: Thickness = None,
 ) -> dict:
     """Make a dimensioned A3 PDF shop drawing for any STEP part: third-angle views, isometric, overall
     dimensions, hole table (THRU/blind depth, thread/fit SPEC), notes and title block. callouts: threads, fits and single-feature tolerances, e.g. [{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}, {"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]; model tapped holes at tap-drill size."""
@@ -975,9 +979,16 @@ def make_drawing(
     n = _safe_name(name)
     out, file_id = _out_dir(out_dir)
     pdf = out / f"{n}.pdf"
-    s = make_pdf(shape, str(pdf), DrawingInfo(n, material, finish, quantity, tolerance_mm, process, callouts=co))
-    return dict(files=_publish({"drawing_pdf": str(pdf)}, file_id), sheets=s["sheets"], holes=s["holes"],
-                scale=s["scale"], overall_mm=s["overall_mm"])
+    t = None
+    if process == "laser_cut_bend":  # sheet thickness and bends go on the drawing; measure it if not given
+        t = thickness_mm or checker.check(shape, process).get("facts", {}).get("sheet_thickness_mm")
+    s = make_pdf(shape, str(pdf), DrawingInfo(n, material, finish, quantity, tolerance_mm, process, callouts=co,
+                                              thickness_mm=t))
+    res = dict(files=_publish({"drawing_pdf": str(pdf)}, file_id), sheets=s["sheets"], holes=s["holes"],
+               scale=s["scale"], overall_mm=s["overall_mm"])
+    if s.get("sheet"):
+        res["sheet"] = s["sheet"]
+    return res
 
 
 @server.tool(title='Plan a multi-part build', annotations=_hints('Plan a multi-part build', read_only=False, idempotent=True))
@@ -1292,15 +1303,22 @@ def _rfq_text(plan: dict, country: str, deadline: str | None, note: str | None) 
     rows = [r for r in plan["parts"] if r.get("status") != "error"]
     lines = ["# Request for quotation", "",
              f"Delivery to: {country}" + (f". Needed: {deadline}" if deadline else ""), "",
-             "| Part | Qty | Process | Material | Overall (mm) | Files |", "|---|---|---|---|---|---|"]
+             "| Part | Qty | Process | Material | Thickness (mm) | Overall (mm) | Files |",
+             "|---|---|---|---|---|---|---|"]
     for r in rows:
         f = r.get("files") or {}
         files = ", ".join(_local_file(v).name for v in f.values() if not str(v).endswith(".py"))
-        ov = (r.get("check") or {}).get("facts", {}).get("bbox_mm")
-        lines.append(f"| {r['name']} | {r['quantity']} | {r.get('process')} | {r.get('material') or '-'} | "
+        facts = (r.get("check") or {}).get("facts", {})
+        ov = facts.get("bbox_mm")
+        sh = facts.get("sheet") if r.get("process") == "laser_cut_bend" else None
+        th = f"{sh['thickness_mm']:g}" if sh else "-"
+        if sh and sh["bends"]:
+            th += " (" + "; ".join(f"{b['count']} x {b['angle_deg']:g}° bend, inside R{b['inner_radius_mm']:g}"
+                                   for b in sh["bends"]) + ")"
+        lines.append(f"| {r['name']} | {r['quantity']} | {r.get('process')} | {r.get('material') or '-'} | {th} | "
                      f"{' x '.join(f'{v:g}' for v in ov) if ov else '-'} | {files} |")
     lines += ["", "Each part has a STEP file (master geometry) and a PDF drawing with tolerances, hole table, threads,"
-              " fits and notes. Flat parts also have a DXF.", ""]
+              " fits and notes. Sheet parts state thickness and bends; flat parts also have a DXF.", ""]
     if note:
         lines += [note.strip(), ""]
     lines += ["Please quote unit price, tooling or setup charges, shipping, tax, and lead time. "

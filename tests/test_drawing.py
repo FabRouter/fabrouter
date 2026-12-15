@@ -83,3 +83,57 @@ def test_cross_hole_through_a_tube_is_one_through_hole():
     tube = tube.cut(cq.Workplane("XY").circle(2).extrude(30).translate((25, 0, -15))).val()
     cross = [h for h in find_holes(tube) if h.diameter == 4.0]
     assert len(cross) == 1 and cross[0].thru
+
+
+def _pdf_text(path) -> str:
+    import pypdf
+
+    return "\n".join(pg.extract_text() for pg in pypdf.PdfReader(str(path)).pages)
+
+
+@pytest.mark.parametrize("name", ["l_bracket", "sheet_flange_plate"])
+def test_hole_table_has_no_noise_after_meshing(name, tmp_path):
+    """An STL export meshes the part; the hole table used to read the padded mesh box and print Z -0.01."""
+    from cadquery import exporters
+
+    shape = server.TEMPLATES[name].make().val()
+    exporters.export(shape, str(tmp_path / "p.stl"))
+    bb = tight_bbox(shape)
+    for h in find_holes(shape):
+        assert all(c == round(c, 3) for c in h.center)
+        assert h.center[{"X": 0, "Y": 1, "Z": 2}[h.axis]] - (bb.xmin, bb.ymin, bb.zmin)["XYZ".index(h.axis)] >= 0
+    make_pdf(shape, str(tmp_path / "p.pdf"), DrawingInfo(name))
+    text = _pdf_text(tmp_path / "p.pdf")
+    table = text[text.index("HOLE TABLE"):]
+    assert "-0" not in table and "0.01" not in table
+
+
+def test_hole_coordinates_snap_near_zero():
+    from fabrouter.drawing import _coord
+
+    assert [_coord(v) for v in (-0.01, 0.049, -0.049, 0.05, 12.504, -3.0)] == ["0", "0", "0", "0.05", "12.5", "-3"]
+
+
+def test_sheet_drawing_states_thickness_and_bends(tmp_path):
+    m = server.TEMPLATES["sheet_flange_plate"]
+    s = make_pdf(m.make().val(), str(tmp_path / "s.pdf"),
+                 DrawingInfo("s", process="laser_cut_bend", thickness_mm=2.0))
+    assert s["sheet"] == dict(thickness_mm=2.0, bends=[dict(angle_deg=90.0, inner_radius_mm=2.0, count=1)])
+    text = _pdf_text(tmp_path / "s.pdf")
+    assert "SHEET THICKNESS 2 MM" in text and "1 x 90° INSIDE R2" in text and "THICKNESS" in text
+    _layout_ok(s)
+
+
+def test_non_sheet_drawing_has_no_sheet_block(tmp_path):
+    s = make_pdf(server.TEMPLATES["l_bracket"].make().val(), str(tmp_path / "b.pdf"),
+                 DrawingInfo("b", process="cnc_milling", thickness_mm=6.0))
+    assert s["sheet"] is None and "SHEET THICKNESS" not in _pdf_text(tmp_path / "b.pdf")
+
+
+def test_make_drawing_measures_sheet_thickness(tmp_path):
+    from cadquery import exporters
+
+    step = tmp_path / "plate.step"
+    exporters.export(server.TEMPLATES["sheet_flange_plate"].make().val(), str(step))
+    d = server.make_drawing(step_path=str(step), process="laser_cut_bend", out_dir=str(tmp_path))
+    assert d["sheet"]["thickness_mm"] == pytest.approx(2.0, abs=0.01) and d["sheet"]["bends"][0]["count"] == 1
