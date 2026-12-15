@@ -1,0 +1,20 @@
+{
+  "name": "fabrouter",
+  "interface": {
+    "displayName": "FabRouter"
+  },
+  "plugins": [
+    {
+      "name": "fabrouter",
+      "source": {
+        "source": "local",
+        "path": "./plugins/fabrouter"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Design"
+    }
+  ]
+}

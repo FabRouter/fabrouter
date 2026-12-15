@@ -28,8 +28,10 @@ It's open source (Apache-2.0) and free, and it runs locally as an MCP server.
 
 ```bash
 pip install fabrouter
-claude mcp add fabrouter -- fabrouter        # Claude Code
+fabrouter add --client claude-code --local   # or cursor, vscode, windsurf, codex, gemini, opencode, claude-desktop
 ```
+
+`fabrouter add --list` shows the clients it can set up; `--dry-run` shows the change without making it, and `fabrouter remove --client X` undoes it. It keeps your other servers and backs up the config file first.
 
 [![Install in Cursor](https://img.shields.io/badge/Cursor-Install_MCP-black)](https://cursor.com/en/install-mcp?name=fabrouter&config=eyJjb21tYW5kIjogInV2eCIsICJhcmdzIjogWyJmYWJyb3V0ZXIiXX0=) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_MCP-0098FF)](https://insiders.vscode.dev/redirect/mcp/install?name=fabrouter&config=%7B%22command%22%3A%20%22uvx%22%2C%20%22args%22%3A%20%5B%22fabrouter%22%5D%7D)
 
@@ -64,6 +66,18 @@ Then ask your agent:
 
 ## Connect your agent
 
+**AI agents:** follow [docs/agent-setup.md](docs/agent-setup.md) to set FabRouter up yourself.
+
+**Plugin with skills** (the hosted server plus skills that teach your agent the workflow, DFM rules and quote packs):
+
+```bash
+claude plugin marketplace add FabRouter/fabrouter && claude plugin install fabrouter@fabrouter   # Claude Code
+codex plugin marketplace add https://github.com/FabRouter/fabrouter.git && codex plugin add fabrouter@fabrouter \
+  && codex mcp add fabrouter --url https://fabrouter.vbottechnologies.com/mcp                  # Codex
+gemini extensions install https://github.com/FabRouter/fabrouter                                # Gemini CLI
+npx skills add FabRouter/fabrouter                                                              # skills only, any agent (skills.sh)
+```
+
 The hosted server works with any MCP client that speaks streamable HTTP. It needs no account or key. The URL is:
 
 ```
@@ -82,6 +96,10 @@ https://fabrouter.vbottechnologies.com/mcp
 | Windsurf | `"fabrouter": {"serverUrl": "https://fabrouter.vbottechnologies.com/mcp"}` under `mcpServers` in Windsurf's `mcp_config.json` |
 | JetBrains AI Assistant | Settings → Tools → AI Assistant → Model Context Protocol → Add → HTTP: `{"mcpServers": {"fabrouter": {"url": "https://fabrouter.vbottechnologies.com/mcp"}}}` |
 | Goose | `goose run --with-streamable-http-extension https://fabrouter.vbottechnologies.com/mcp`, or add it as a Streamable HTTP extension in `goose configure` |
+| opencode | `fabrouter add --client opencode`, or `"fabrouter": {"type": "remote", "url": "https://fabrouter.vbottechnologies.com/mcp"}` under `mcp` in `opencode.json` |
+| Grok CLI | `grok mcp add --transport http fabrouter https://fabrouter.vbottechnologies.com/mcp` |
+| Pi | `pi mcp add fabrouter --url https://fabrouter.vbottechnologies.com/mcp` |
+| Hermes | `hermes config set mcp_servers.fabrouter.url https://fabrouter.vbottechnologies.com/mcp` |
 | Browser-based clients | The server answers CORS, so web MCP inspectors and in-browser agents can connect directly |
 
 From your own code:
