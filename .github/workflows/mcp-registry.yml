@@ -1,0 +1,37 @@
+name: Publish to MCP Registry
+
+# After a release reaches PyPI, register the same version in the official MCP Registry.
+# GitHub OIDC proves the run belongs to the FabRouter org: no token is stored anywhere.
+on:
+  workflow_run:
+    workflows: ["Publish to PyPI"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  registry:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - name: Install mcp-publisher
+        run: |
+          curl -sSfL https://github.com/modelcontextprotocol/registry/releases/download/v1.8.31/mcp-publisher_linux_amd64.tar.gz \
+            | tar xz mcp-publisher
+      - name: Wait for the version on PyPI
+        run: |
+          v=$(python3 -c "import json;print(json.load(open('server.json'))['version'])")
+          for i in $(seq 1 30); do
+            curl -sf "https://pypi.org/pypi/fabrouter/$v/json" >/dev/null && exit 0
+            sleep 20
+          done
+          echo "fabrouter $v is not on PyPI"; exit 1
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish
