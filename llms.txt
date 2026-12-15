@@ -70,3 +70,8 @@ Every issue has `code`, `severity` (error, warning, info), `message`, `fix`, and
 
 - [README](https://github.com/FabRouter/fabrouter/blob/main/README.md)
 - [Contributing](https://github.com/FabRouter/fabrouter/blob/main/CONTRIBUTING.md)
+
+## Hosted server
+
+Remote MCP (streamable HTTP), no install: https://fabrouter.vbottechnologies.com/mcp
+Every tool except running user code (build from templates or send step_base64). 60 requests a minute; run locally for more.
