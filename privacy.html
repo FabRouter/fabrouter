@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FabRouter: privacy policy</title>
+<meta name="description" content="What the FabRouter hosted MCP server receives, keeps and deletes.">
+<link rel="canonical" href="https://fabrouter.github.io/fabrouter/privacy.html">
+<style>
+  :root { --paper:#f6f4ee; --ink:#16181b; --mute:#5d6168; --line:#d9d5ca; --accent:#c2410c; --code:#ecE9e0; }
+  body { margin:0; background:var(--paper); color:var(--ink); font:17px/1.6 ui-sans-serif, -apple-system, "Segoe UI", Inter, Roboto, sans-serif; }
+  .wrap { max-width:760px; margin:0 auto; padding:32px 24px 64px; }
+  a { color:var(--ink); } a:hover { color:var(--accent); }
+  h1 { font-size:36px; letter-spacing:-.02em; margin:24px 0 4px; }
+  h2 { font-size:22px; margin:36px 0 8px; }
+  .mute { color:var(--mute); }
+  code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size:14px; background:var(--code); padding:1px 4px; border-radius:3px; }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  td, th { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--line); }
+  .brand { font:600 15px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing:.06em; text-transform:uppercase; text-decoration:none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="brand" href="./">FabRouter</a>
+  <h1>Privacy policy</h1>
+  <p class="mute">Last updated 15 December 2026</p>
+
+  <p>This policy covers the hosted FabRouter MCP server at <code>https://fabrouter.vbottechnologies.com/mcp</code>, run by
+  VBOT Technologies Pvt Ltd (Hyderabad, India). If you run FabRouter yourself (<code>pip install fabrouter</code>), nothing is
+  sent to us: it runs entirely on your machine.</p>
+
+  <h2>The short version</h2>
+  <ul>
+    <li>We don't need an account, and we don't ask for your name, email or any other personal details.</li>
+    <li>Your designs are not kept. A STEP file you send is read to answer the request and then deleted.</li>
+    <li>Files the server makes for you (STEP, STL, PDF drawings, DXF, quote packs) are stored for up to two days so you can download them, then deleted automatically.</li>
+    <li>We never sell, share or train models on anything you send.</li>
+    <li>Nothing is ever sent to a manufacturer or anyone else on your behalf.</li>
+  </ul>
+
+  <h2>What we receive and how long we keep it</h2>
+  <table>
+    <tr><th>What</th><th>Why</th><th>Kept</th></tr>
+    <tr><td>STEP files you send (<code>step_base64</code>) and tool inputs (parameters, quantity, country, city)</td>
+        <td>To run the tool you called</td><td>Only while the request runs. Uploaded files are written to a temporary folder and deleted when the request ends.</td></tr>
+    <tr><td>Files the server generates (STEP, STL, PDF, DXF, zip, text)</td>
+        <td>So you can download them from the returned link</td>
+        <td>Up to 24 hours on the server and up to about 2 days in our storage (Amazon S3, Sydney region, encrypted, not public), then deleted automatically. Anyone who has a link can download that file until it expires, so treat links as private.</td></tr>
+    <tr><td>An anonymous demand line per part from <code>find_makers</code> and <code>plan_project</code>: process, material, quantity, country, part bounding-box size, template name and the time (to the minute)</td>
+        <td>To learn which parts and processes people need</td><td>Up to 30 days in server logs. It contains no files, geometry, names or IP addresses.</td></tr>
+    <tr><td>Standard request logs: time, IP address, path and status code</td>
+        <td>Security, rate limiting (60 requests a minute per IP) and counting usage</td><td>30 days. We only count distinct addresses; we do not look them up or link them to people.</td></tr>
+  </table>
+
+  <h2>Who processes it</h2>
+  <p>Requests pass through Cloudflare (network and rate limiting) and run on Amazon Web Services (AWS Lambda and S3,
+  ap-southeast-2). Both act as our service providers. We use no analytics, advertising or tracking cookies.</p>
+
+  <h2>Your design stays yours</h2>
+  <p>We claim no rights in anything you send or anything the server generates from it. FabRouter's checks and price
+  estimates are advice; the design remains your responsibility.</p>
+
+  <h2>Children</h2>
+  <p>The service is meant for people building hardware and is not directed at children under 13.</p>
+
+  <h2>Changes and contact</h2>
+  <p>If this policy changes, this page will show the new date. Questions or deletion requests:
+  <a href="mailto:support@fabrouter.vbottechnologies.com">support@fabrouter.vbottechnologies.com</a>, or open an issue at
+  <a href="https://github.com/FabRouter/fabrouter/issues">github.com/FabRouter/fabrouter</a>.</p>
+</div>
+</body>
+</html>
