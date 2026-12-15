@@ -11,6 +11,11 @@ Every rate is a (low, high) band, so the answer is a range. Sources for the band
 used as sanity anchors (MakerVerse 7075 L-bracket EUR 107 for 1 / EUR 74 each for 10; RapidDirect aluminium
 prototype $180 for 1, $50-60 each for 10; SendCutSend 1.6 mm aluminium bent part $70 for 1, $32 each for 10;
 UK MJF PA12 about GBP 0.20/cm3). Real quotes vary by +-50% or more with geometry, finish, material stock and shop load.
+
+Calibrated 2026-12-15 against 29 instant quotes for 8 test parts (Xometry, JLCCNC, JLC3DP, Craftcloud, Makenica,
+TensorCut, Thingbits; proof/quote_check): printing is priced per region and process because Indian FDM is far
+cheaper and Indian SLS/MJF dearer than one print factor allowed; powder-bed sites price per part with no batch
+discount; a bent part carries a press-brake setup; aluminium roughs faster than first assumed.
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ from dataclasses import dataclass
 
 import cadquery as cq
 
-RATES_AS_OF = "2026-12"
+RATES_AS_OF = "2026-12-15"
 
 
 @dataclass(frozen=True)
@@ -31,9 +36,10 @@ class Region:
     cnc: tuple[float, float]  # machine + operator, local currency per hour
     laser: tuple[float, float]
     material: float  # material price factor vs US
-    print_factor: float  # additive service price factor vs US
+    fdm_factor: float  # FDM service price factor vs US
+    sls_factor: float  # powder-bed (SLS/MJF) service price factor vs US
     setup_factor: float  # programming / admin labour factor vs US
-    minimum: tuple[float, float]  # order minimum, local currency: (machining, sheet/print)
+    minimum: tuple[float, float, float]  # order minimum, local currency: (machining, sheet, print)
     lead_days: dict
 
 
@@ -47,14 +53,18 @@ US_LEAD = dict(
 IN_LEAD = dict(cnc_milling=(3, 8), cnc_turning=(3, 8), laser_cut_bend=(3, 7), sls_mjf=(4, 8), fdm=(2, 5))
 CN_LEAD = dict(cnc_milling=(7, 15), cnc_turning=(7, 15), laser_cut_bend=(6, 12), sls_mjf=(5, 10), fdm=(5, 10))
 REGIONS = {
-    "US": Region(name="United States / Canada", currency="USD", per_usd=1.0, cnc=(75, 150), laser=(90, 180),
-                 material=1.0, print_factor=1.0, setup_factor=1.0, minimum=(30, 15), lead_days=US_LEAD),
+    "US": Region(name="United States / Canada", currency="USD", per_usd=1.0, cnc=(60, 150), laser=(90, 180),
+                 material=1.0, fdm_factor=1.0, sls_factor=1.0, setup_factor=1.0,
+                 minimum=(30, 15, 15), lead_days=US_LEAD),
     "EU": Region(name="Europe / UK", currency="EUR", per_usd=0.92, cnc=(65, 130), laser=(80, 160),
-                 material=1.0, print_factor=0.95, setup_factor=0.95, minimum=(30, 15), lead_days=US_LEAD),
+                 material=1.0, fdm_factor=0.95, sls_factor=0.95, setup_factor=0.95,
+                 minimum=(30, 15, 15), lead_days=US_LEAD),
     "CN": Region(name="China", currency="USD", per_usd=1.0, cnc=(25, 60), laser=(30, 70),
-                 material=0.8, print_factor=0.45, setup_factor=0.35, minimum=(15, 5), lead_days=CN_LEAD),
+                 material=0.8, fdm_factor=0.45, sls_factor=0.3, setup_factor=0.35,
+                 minimum=(15, 5, 2), lead_days=CN_LEAD),
     "IN": Region(name="India", currency="INR", per_usd=85.0, cnc=(700, 1800), laser=(900, 2200),
-                 material=0.85, print_factor=0.35, setup_factor=0.3, minimum=(800, 300), lead_days=IN_LEAD),
+                 material=0.85, fdm_factor=0.08, sls_factor=0.8, setup_factor=0.3,
+                 minimum=(800, 300, 50), lead_days=IN_LEAD),
 }
 EU = {
     "AT",
@@ -113,8 +123,8 @@ class Material:
 
 
 MATERIALS = {  # density g/cm3, USD/kg small-qty stock, roughing cm3/min, finishing cm2/min, laser m/min @2mm
-    "aluminium": Material("aluminium 6061", 2.70, (7, 14), 12, 25, 6, "metal"),
-    "aluminium_5052": Material("aluminium 5052", 2.68, (6, 12), 12, 25, 6, "metal"),
+    "aluminium": Material("aluminium 6061", 2.70, (7, 14), 25, 25, 6, "metal"),
+    "aluminium_5052": Material("aluminium 5052", 2.68, (6, 12), 25, 25, 6, "metal"),
     "aluminium_7075": Material("aluminium 7075", 2.81, (12, 22), 10, 20, 5, "metal"),
     "steel": Material("mild steel", 7.85, (2.5, 6), 3.5, 10, 4, "metal"),
     "stainless": Material("stainless steel 304", 8.0, (7, 14), 2, 6, 3, "metal"),
@@ -341,7 +351,7 @@ def estimate(
                 dims[2] + 5,
             )  # round bar over the largest cross-section
             stock = math.pi * (dia / 2) ** 2 * length / 1000
-            prog_h = (0.3, 0.7)
+            prog_h = (0.3, 1.0)
             handling_min = 4
         removed = max(stock - vol, 0)
         ops = (report or {}).get("facts", {}).get("callout_ops", {})
@@ -349,7 +359,7 @@ def estimate(
                    + 0.6 * ops.get("taps", 0) + 1.0 * ops.get("reams", 0) + 4.0 * ops.get("tight_features", 0)
                    + 8.0 * (report or {}).get("facts", {}).get("d_bores", 0))  # broach or wire EDM
         # batches: cutting gets faster (tuned toolpaths, fixtures), loading much faster (bar feeder, pallets)
-        minutes = cutting * max(q ** -0.1, 0.6) + handling_min * max(q ** -0.35, 0.12)
+        minutes = cutting * max(q ** -0.15, 0.5) + handling_min * max(q ** -0.45, 0.1)
         setup = tuple(h * r for h, r in zip(prog_h, reg.cnc))  # programming + fixturing
         kg = stock * mat.density / 1000 * 1.15
         material_cost = tuple(kg * p * reg.material / usd for p in mat.usd_per_kg)
@@ -368,29 +378,30 @@ def estimate(
         holes = _holes(shape)
         speed = max(mat.laser_m_min * 2.0 / max(t, 0.5), 0.3)
         minutes = (cut_m / speed + 0.02 * holes) + (1.5 + 0.7 * bends) * max(q ** -0.3, 0.2)  # handling shrinks
-        setup = tuple(r * (0.25 + 0.15 * bends) for r in reg.laser)
+        # a bent part adds press-brake tooling and a first-article check to the order (Xometry: 1-bend steel plate
+        # $188 for 1 vs SendCutSend's $70 for a 1-bend aluminium part, so the band is wide)
+        setup = tuple(r * (0.25 + k * bends) for r, k in zip(reg.laser, (0.2, 0.7)))
         kg = sheet_area * t / 10 * mat.density / 1000 * 1.6  # nesting waste
         material_cost = tuple(kg * p * reg.material / usd for p in mat.usd_per_kg)
         machine = tuple(minutes / 60 * r for r in reg.laser)
-        extras = tuple(bends * b * r / us for b, r, us in zip((1.0, 3.0), reg.laser, REGIONS["US"].laser))
+        extras = tuple(bends * b * r / us for b, r, us in zip((3.0, 15.0), reg.laser, REGIONS["US"].laser))
         assumptions.append(
             f"{t:.1f} mm sheet, {sheet_area:.0f} cm2 blank, {cut_m:.2f} m cut, {bends} bend(s)"
         )
     elif process == "sls_mjf":
         box = dims[0] * dims[1] * dims[2] / 1000
-        material_cost = tuple(x * vol * reg.print_factor / usd for x in (0.30, 0.70))  # powder
-        machine = tuple((b * box + c) * reg.print_factor / usd for b, c in ((0.02, 2), (0.05, 6)))  # build space
-        setup = (15, 40)
-        setup = tuple(x * reg.print_factor / usd for x in setup)
+        material_cost = tuple(x * vol * reg.sls_factor / usd for x in (0.30, 0.70))  # powder
+        machine = tuple((b * box + c) * reg.sls_factor / usd for b, c in ((0.02, 2), (0.05, 6)))  # build space
+        setup = tuple(x * reg.sls_factor / usd for x in (5, 15))  # powder-bed sites barely discount batches
         assumptions.append(
             f"{vol:.1f} cm3 of powder-bed nylon, {box:.0f} cm3 build box"
         )
     elif process == "fdm":
         grams = vol * mat.density * 0.6  # ~60% of solid with walls + infill
         hours = vol * 0.6 / 12 + 0.25
-        material_cost = tuple(grams * g * reg.print_factor / usd for g in (0.06, 0.15))  # filament at service rates
-        machine = tuple(hours * h * reg.print_factor / usd for h in (2, 5))
-        setup = tuple(x * reg.print_factor / usd for x in (2, 8))
+        material_cost = tuple(grams * g * reg.fdm_factor / usd for g in (0.06, 0.15))  # filament at service rates
+        machine = tuple(hours * h * reg.fdm_factor / usd for h in (2, 5))
+        setup = tuple(x * reg.fdm_factor / usd for x in (5, 25))
         assumptions.append(f"about {grams:.0f} g of filament, {hours:.1f} h print")
     else:
         raise ValueError(f"unknown process {process}")
@@ -410,7 +421,7 @@ def estimate(
     )
     unit = ((setup[0] / q + per_part[0]) * dlo, (setup[1] / q + per_part[1]) * dhi)
     total = (unit[0] * q, unit[1] * q)
-    minimum = reg.minimum[0 if process in ("cnc_milling", "cnc_turning") else 1]
+    minimum = reg.minimum[{"cnc_milling": 0, "cnc_turning": 0, "laser_cut_bend": 1}.get(process, 2)]
     if total[0] < minimum:  # online services have an order minimum
         total = (minimum, max(total[1], minimum))
         unit = (total[0] / q, total[1] / q)

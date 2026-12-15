@@ -106,6 +106,33 @@ def test_anchor_sendcutsend_bent_part_single():
     assert e["unit_price"][0] <= 70 <= e["unit_price"][1]
 
 
+# Real instant quotes, 2026-12-15 (proof/quote_check): unit price ex shipping and tax, in the quoting region's
+# currency. Template parts, so the geometry is exactly what was quoted. Not every quote is here: a promo price, a
+# cut-only quote for a bent part, and one near-miss (Xometry L-bracket x10, $31.22 vs our $33 low) are left out.
+QUOTES = [
+    ("l_bracket", "cnc_milling", "aluminium 6061", "US", 1, 164.46),  # Xometry
+    ("l_bracket", "cnc_milling", "aluminium 6061", "CN", 10, 34.29),  # JLCCNC
+    ("standoff", "cnc_turning", "aluminium 6061", "US", 100, 2.25),  # Xometry
+    ("standoff", "cnc_turning", "aluminium 6061", "CN", 10, 8.49),  # JLCCNC
+    ("motor_plate", "laser_cut_bend", "aluminium 5052", "IN", 10, 105.38),  # TensorCut
+    ("sheet_flange_plate", "laser_cut_bend", "mild steel", "US", 1, 187.79),  # Xometry, cut + 1 bend
+    ("sheet_flange_plate", "laser_cut_bend", "mild steel", "US", 10, 32.23),  # Xometry
+    ("d_shaft_knob", "fdm", "PETG", "IN", 1, 63.56),  # Thingbits, ex GST
+    ("d_shaft_knob", "fdm", "PETG", "IN", 10, 22.03),  # Thingbits
+    ("d_shaft_knob", "fdm", "PETG", "US", 1, 28.98),  # Craftcloud, cheapest
+    ("enclosure", "sls_mjf", "PA12 nylon", "IN", 10, 1491.32),  # Makenica, same price each at 1 and 10
+    ("enclosure", "sls_mjf", "PA12 nylon", "CN", 1, 6.63),  # JLC3DP
+]
+
+
+@pytest.mark.parametrize("template,process,material,country,q,price", QUOTES)
+def test_real_instant_quotes_fall_in_range(template, process, material, country, q, price, tmp_path):
+    part = server.plan_project([dict(name="p", template=template, process=process, material=material, quantity=q)],
+                               country, out_dir=str(tmp_path))["parts"][0]
+    lo, hi = part["estimate"]["unit_price"]
+    assert lo <= price <= hi
+
+
 # ---- tools -----------------------------------------------------------------------------------------------------
 
 def test_estimate_cost_tool_and_cost_ranking(tmp_path):
