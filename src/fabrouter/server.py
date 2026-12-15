@@ -111,7 +111,7 @@ _FILE_ID = re.compile(r"^[0-9a-f]{32}$")
 _FILE_NAME = re.compile(r"^[a-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|\.py|\.zip|\.md)$")
 
 # Set by main() when serving over HTTP.
-HOSTED: dict[str, Any] = {"on": False, "files_dir": None, "public_url": None}
+HOSTED: dict[str, Any] = {"on": False, "files_dir": None, "public_url": None, "bucket": None}
 
 server = MCPServer(
     name="fabrouter",
@@ -249,11 +249,7 @@ def design_part(
     files["drawing_pdf"] = str(pdf)
 
     if HOSTED["on"]:
-        base = HOSTED["public_url"].rstrip("/")
-        files = {
-            k: f"{base}/files/{file_id}/{pathlib.Path(v).name}"
-            for k, v in files.items()
-        }
+        files = _publish(files, file_id)
         ttl = os.environ.get("FABROUTER_FILE_TTL_HOURS", "24")
         extra["files_expire_hours"] = float(ttl)
     res = dict(process=M["process"], material=M["material"], quantity=qty, files=files,
@@ -477,9 +473,21 @@ def _out_dir(out_dir: str | None) -> tuple[pathlib.Path, str | None]:
     return out, file_id
 
 
+def _s3() -> Any:
+    import boto3  # only needed when hosted with FABROUTER_FILES_BUCKET
+
+    return boto3.client("s3")
+
+
 def _publish(files: dict[str, str], file_id: str | None) -> dict[str, str]:
     if not HOSTED["on"]:
         return files
+    if HOSTED["bucket"] and file_id:
+        # On a server with several instances (e.g. AWS Lambda) the download may reach another instance,
+        # so every file of this call is copied to the bucket too; get_file falls back to it.
+        for f in (HOSTED["files_dir"] / file_id).iterdir():
+            if f.is_file():
+                _s3().upload_file(str(f), HOSTED["bucket"], f"{file_id}/{f.name}")
     base = HOSTED["public_url"].rstrip("/")
     return {k: f"{base}/files/{file_id}/{pathlib.Path(v).name}" for k, v in files.items()}
 
@@ -1065,9 +1073,20 @@ async def get_file(request: Request) -> Response:
     if not HOSTED["on"] or not _FILE_ID.match(file_id) or not _FILE_NAME.match(name):
         return Response(status_code=404)
     path = HOSTED["files_dir"] / file_id / name
-    if not path.is_file():
-        return Response(status_code=404)
-    return FileResponse(path, filename=name)
+    if path.is_file():
+        return FileResponse(path, filename=name)
+    if HOSTED["bucket"]:
+        s3, key = _s3(), f"{file_id}/{name}"
+        try:
+            s3.head_object(Bucket=HOSTED["bucket"], Key=key)
+        except Exception:  # noqa: BLE001 - missing or expired
+            return Response(status_code=404)
+        url = s3.generate_presigned_url(
+            "get_object", ExpiresIn=900,
+            Params={"Bucket": HOSTED["bucket"], "Key": key,
+                    "ResponseContentDisposition": f'attachment; filename="{name}"'})
+        return Response(status_code=302, headers={"location": url})
+    return Response(status_code=404)
 
 
 @server.custom_route("/healthz", methods=["GET"])
@@ -1172,7 +1191,12 @@ def _local_file(path_or_url: str) -> pathlib.Path:
     """A file a tool returned, as a local path (hosted results are URLs into files_dir)."""
     if HOSTED["on"] and "/files/" in path_or_url:
         file_id, name = path_or_url.rsplit("/", 2)[-2:]
-        return HOSTED["files_dir"] / file_id / name
+        local = HOSTED["files_dir"] / file_id / name
+        ok = bool(_FILE_ID.match(file_id) and _FILE_NAME.match(name))
+        if ok and not local.is_file() and HOSTED["bucket"]:
+            local.parent.mkdir(parents=True, exist_ok=True)
+            _s3().download_file(HOSTED["bucket"], f"{file_id}/{name}", str(local))
+        return local
     return pathlib.Path(path_or_url)
 
 
@@ -1317,6 +1341,11 @@ def main() -> None:
         help="base URL clients use to download files (default http://host:port)",
     )
     ap.add_argument("--files-dir", default=os.environ.get("FABROUTER_FILES_DIR"))
+    ap.add_argument(
+        "--files-bucket",
+        default=os.environ.get("FABROUTER_FILES_BUCKET"),
+        help="S3 bucket that also holds generated files, for servers with several instances (needs boto3)",
+    )
     a = ap.parse_args()
     if not a.http:
         server.run("stdio")
@@ -1327,6 +1356,7 @@ def main() -> None:
         on=True,
         files_dir=files_dir,
         public_url=a.public_url or f"http://{a.host}:{a.port}",
+        bucket=a.files_bucket,
     )
     server.run("streamable-http", host=a.host, port=a.port, stateless_http=True)
 
