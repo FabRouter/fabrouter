@@ -33,6 +33,8 @@ Every issue has `code`, `severity` (error, warning, info), `message`, `fix`, and
 - THIN_WALL: wall below the process minimum (CNC 0.8, SLS/MJF 1.0, FDM 1.2 mm).
 - NOT_SHEET: a laser-cut-and-bent part that is not one thin sheet of constant thickness.
 - SHARP_BEND (inside radius under half the thickness), SHORT_FLANGE (error: under 3x thickness plus radius, a press brake cannot grip it), HOLE_NEAR_BEND (hole within 2x thickness plus radius of a bend: it stretches).
+- FEATURE_TOO_NARROW: a slot, cut-out or tab narrower than the sheet thickness (lasers cut slots about one thickness wide at least).
+- INTERNAL_FLAT (milling/turning): a D-bore; the flat needs broaching or wire EDM (priced as an extra operation). D-bores appear in the hole table with D-FLAT and the across-flat size.
 - CLOSED_SECTION: a tube or closed box (cannot be cut flat and bent). SHEET_THICK (warning, over 8 mm) / SHEET_TOO_THICK (error, over 20 mm).
 - SHARP_INTERNAL_CORNER: sharp vertical inside corner an end mill cannot cut (CNC milling, tool along Z).
 - SMALL_INTERNAL_RADIUS: internal radius under 1 mm (needs a tiny, slow tool).
