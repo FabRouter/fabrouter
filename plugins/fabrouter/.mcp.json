@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "fabrouter": {
+      "type": "http",
+      "url": "https://fabrouter.vbottechnologies.com/mcp"
+    }
+  }
+}

@@ -25,7 +25,7 @@ dev = ["pytest", "pypdf", "hypothesis", "crosshair-tool"]
 hosted = ["boto3"]
 
 [project.scripts]
-fabrouter = "fabrouter.server:main"
+fabrouter = "fabrouter.cli:main"
 fabrouter-check = "fabrouter.checker:main"
 fabrouter-drawing = "fabrouter.drawing:main"
 

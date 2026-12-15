@@ -1,0 +1,43 @@
+{
+  "name": "fabrouter",
+  "version": "0.3.8",
+  "description": "Turn an AI-designed part into one a shop can make: manufacturability checks for CNC, laser, SLS/MJF and FDM, STEP files and PDF drawings, price estimates, assembly fit, and makers who can build it. Bundles the hosted FabRouter MCP server (no sign-in).",
+  "author": {
+    "name": "VBOT Technologies",
+    "email": "support@fabrouter.vbottechnologies.com"
+  },
+  "homepage": "https://github.com/FabRouter/fabrouter/tree/main/plugins/fabrouter",
+  "keywords": [
+    "fabrouter",
+    "manufacturing",
+    "cad",
+    "cnc",
+    "sheet-metal",
+    "3d-printing",
+    "dfm",
+    "mcp"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "FabRouter",
+    "shortDescription": "Make AI-designed parts shop-ready: checks, drawings, prices, makers.",
+    "longDescription": "Turn an AI-designed part into one a shop can make: manufacturability checks for CNC, laser, SLS/MJF and FDM, STEP files and PDF drawings, price estimates, assembly fit, and makers who can build it. Bundles the hosted FabRouter MCP server (no sign-in).",
+    "developerName": "VBOT Technologies",
+    "category": "Design",
+    "capabilities": [
+      "Skills",
+      "MCP"
+    ],
+    "defaultPrompt": [
+      "Design a laser-cut mounting plate for a NEMA 17 stepper in 3 mm aluminium and price 10 in India.",
+      "Can this STEP file be CNC milled, and is 3D printing cheaper for 50 pieces?",
+      "Plan 10 motor plates and 40 standoffs for Hyderabad and tell me who can make them."
+    ],
+    "websiteURL": "https://fabrouter.github.io/fabrouter/",
+    "privacyPolicyURL": "https://fabrouter.github.io/fabrouter/privacy.html",
+    "termsOfServiceURL": "https://fabrouter.github.io/fabrouter/terms.html",
+    "brandColor": "#C2410C",
+    "composerIcon": "./assets/logo.png",
+    "logo": "./assets/logo.png"
+  }
+}

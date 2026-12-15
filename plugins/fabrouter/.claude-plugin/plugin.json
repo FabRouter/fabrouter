@@ -1,0 +1,22 @@
+{
+  "name": "fabrouter",
+  "version": "0.3.8",
+  "description": "Turn an AI-designed part into one a shop can make: manufacturability checks for CNC, laser, SLS/MJF and FDM, STEP files and PDF drawings, price estimates, assembly fit, and makers who can build it. Bundles the hosted FabRouter MCP server (no sign-in).",
+  "author": {
+    "name": "VBOT Technologies",
+    "email": "support@fabrouter.vbottechnologies.com"
+  },
+  "homepage": "https://fabrouter.github.io/fabrouter/",
+  "repository": "https://github.com/FabRouter/fabrouter",
+  "license": "Apache-2.0",
+  "keywords": [
+    "fabrouter",
+    "manufacturing",
+    "cad",
+    "cnc",
+    "sheet-metal",
+    "3d-printing",
+    "dfm",
+    "mcp"
+  ]
+}

@@ -1415,7 +1415,11 @@ def request_quotes(
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(prog="fabrouter", description="FabRouter MCP server")
+    ap = argparse.ArgumentParser(
+        prog="fabrouter",
+        description="FabRouter MCP server",
+        epilog="Connect an agent: fabrouter add --client <id> (fabrouter add --list shows the ids).",
+    )
     ap.add_argument(
         "--http",
         action="store_true",
