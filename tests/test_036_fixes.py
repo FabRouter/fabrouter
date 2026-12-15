@@ -165,3 +165,18 @@ def test_loopback_http_app_adds_no_cors():
 def test_hosted_instructions_do_not_point_at_build_part():
     assert "does NOT run code" in server.HOSTED_INSTRUCTIONS
     assert "build_part" not in server.HOSTED_INSTRUCTIONS
+
+
+def test_every_tool_has_a_title_and_explicit_hints():
+    import asyncio
+
+    tools = asyncio.run(server.server.list_tools())
+    assert len(tools) == 11
+    for t in tools:
+        a = t.annotations
+        assert t.title and a and a.title == t.title, t.name
+        for h in (a.read_only_hint, a.destructive_hint, a.idempotent_hint, a.open_world_hint):
+            assert isinstance(h, bool), t.name
+        assert a.destructive_hint is False and a.open_world_hint is False
+    ro = {t.name for t in tools if t.annotations.read_only_hint}
+    assert ro == {"list_templates", "check_part", "find_makers", "compare_processes", "estimate_cost"}
