@@ -156,6 +156,7 @@ def _geometry(shape: cq.Shape, process: str, thickness: float | None, facts: dic
             t_sheet = thickness or facts.get("sheet_thickness_mm")
             if t_sheet:
                 run("bends", lambda: _bend_checks(shape, t_sheet))
+                run("narrow", lambda: dfm.narrow_features(shape, t_sheet))
     else:
         run("walls", lambda: dfm.thin_walls(samples, process))
     if process == "cnc_milling":

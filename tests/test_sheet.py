@@ -197,7 +197,38 @@ def test_sharp_bend_union_of_two_boxes_is_detected_and_flagged():
     face, info = sheet.unfold(shape, t)
     assert face is not None, info
     ba = math.radians(90.0) * (0.0 + K * t)
-    assert info["flat_size_mm"][0] == pytest.approx(leg1 + leg2 + ba, abs=0.05)
+    # legs are measured to the outer corner; the bend deduction takes 2 * t * tan(45) off them
+    assert info["flat_size_mm"][0] == pytest.approx(leg1 + leg2 - 2 * t + ba, abs=0.05)
+
+
+def sharp_profile_l(leg1, leg2, width, t, bend_deg):
+    """A sharp L drawn the way an agent would: one closed profile, extruded. Legs to the outer corner;
+    bend_deg is how far flange 2 turns from flat (90 = right angle)."""
+    a = math.radians(bend_deg)
+    v1, v2 = (1.0, 0.0), (math.cos(a), math.sin(a))
+
+    def off(q, v):
+        return (q[0] - v[1] * t, q[1] + v[0] * t)
+
+    p0, p1, p2 = (-leg1, 0.0), (0.0, 0.0), (leg2 * v2[0], leg2 * v2[1])
+    a1, a2 = off(p1, v1), off(p1, v2)
+    det = -v1[0] * v2[1] + v1[1] * v2[0]
+    k = (-(a2[0] - a1[0]) * v2[1] + (a2[1] - a1[1]) * v2[0]) / det
+    q1 = (a1[0] + k * v1[0], a1[1] + k * v1[1])
+    return cq.Workplane("XZ").polyline([p0, p1, p2, off(p2, v2), q1, off(p0, v1)]).close().extrude(width).val()
+
+
+@pytest.mark.parametrize("bend_deg", [30, 60, 89, 91, 120])
+def test_sharp_bend_at_any_angle_matches_the_bend_deduction(bend_deg):
+    leg1, leg2, width, t = 40.0, 30.0, 25.0, 2.0
+    shape = sharp_profile_l(leg1, leg2, width, t, bend_deg)
+    bends = sheet.find_bends(shape, t)
+    assert len(bends) == 1 and bends[0].angle_deg == pytest.approx(bend_deg, abs=0.1)
+    face, info = sheet.unfold(shape, t)
+    assert face is not None, info
+    th = math.radians(bend_deg)
+    expected = leg1 + leg2 - 2 * t * math.tan(th / 2) + th * K * t
+    assert info["flat_size_mm"][0] == pytest.approx(expected, abs=0.05)
 
 
 # ---- U-bracket: two bends, holes in every flange survive unfolding --------------------------------
