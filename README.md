@@ -128,14 +128,14 @@ The hosted server makes new parts from the templates only; it does not run code.
 | Tool | What it does |
 |---|---|
 | `build_part` | Runs your CadQuery/build123d code (it imports `cadquery as cq` and sets `result`), exports STEP, STL and a PDF drawing, picks the process (`auto`) and runs the full check. Local server only |
-| `plan_project` | Every part of a build in one call (templates, STEP or code): per-part process, files and located issues; what blocks the order; makers that can make everything and ship to your country |
+| `plan_project` | Every part of a build in one call (templates, STEP or code): per-part process, files and located issues; what blocks the order; makers that can make everything and ship to your country. Optional `budget` checks the order total against it and ranks the top cost drivers to change |
 | `estimate_cost` | Instant rough price range for any STEP part (per part and order, USD/EUR/INR by country) with the cost breakdown, cost drivers and lead time. A cost model, not a quote |
 | `check_part` | Full located check of any STEP file for `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf` or `fdm` |
 | `compare_processes` | Checks a STEP against every process, estimates each one it passes and recommends the cheapest for your quantity and country |
 | `make_drawing` | Dimensioned PDF shop drawing for any STEP |
 | `list_templates` | Templates with their process, material and adjustable parameters |
 | `design_part` | Builds a part from a template, exports STEP, STL, a PDF drawing (plus a flat DXF for sheet metal), and runs the checker |
-| `find_makers` | Services offering that process that reach your country (shops in your `city` first), with links to upload and how each takes orders |
+| `find_makers` | Services offering that process that reach your country (shops in your `city` first, local before cross-border), filtered by their own stated material/thickness/bending/quantity limits, with links to upload and how each takes orders |
 | `check_assembly` | Parts in assembled position: collisions, tight clearances, floating parts, and the assembled STEP |
 | `request_quotes` | Quote pack (zip of STEPs, drawings, RFQ sheet) and a drafted message per maker. Never sends anything |
 
@@ -145,13 +145,13 @@ Checks are advice. FabRouter never changes your geometry, and the design stays y
 
 | Template | Process | Rules enforced |
 |---|---|---|
-| `l_bracket` | CNC, 6061 aluminium | Inner radius ≥ 3 mm, wall ≥ 1.5 mm, hole-to-edge distance |
+| `l_bracket` | CNC, 6061 aluminium by default (`material_id`: steel/stainless) | Inner radius ≥ 3 mm, wall ≥ 1.5 mm aluminium / 1.0 mm steel/stainless, hole-to-edge distance |
 | `sheet_flange_plate` | Laser cut and bend, 2 mm steel | Bend radius ≥ thickness, flange ≥ 4× thickness, hole clearance from bend, K-factor flat pattern |
 | `enclosure` | SLS/MJF nylon | Wall ≥ 1 mm, boss ≥ 2× hole size; built with an explicit cut, not `shell()` |
-| `motor_plate` | Laser cut, 3 mm aluminium | NEMA 17/23 pilot and screw pattern, holes ≥ thickness, edge distance |
+| `motor_plate` | Laser cut, 3 mm aluminium | NEMA 17/23 pilot and screw pattern, or `frame=1` for no motor pattern; holes ≥ thickness × material ratio, edge distance |
 | `standoff` | CNC turning | Wall ≥ 0.8 mm, length ≤ 8× diameter, chamfer ≤ half the wall |
-| `pcb_enclosure` | FDM (PETG) | Sized around your PCB: wall ≥ 1.2 mm, M3 bosses, connector cutout that must fit the end wall |
-| `shelf_bracket` | CNC, 6061 aluminium | L bracket with a gusset for shelves and wall mounts: legs ≥ 3 mm, rounded joints, screw holes clear of edges and gusset |
+| `pcb_enclosure` | FDM (PETG) | Sized around your PCB: wall ≥ 1.2 mm, M3 bosses (at an explicit `boss_spacing_x`/`boss_spacing_y` pitch if given), connector cutout on any one wall (`cutout_wall`) that must fit it |
+| `shelf_bracket` | CNC, 6061 aluminium by default (`material_id`: steel/stainless) | L bracket with a gusset for shelves and wall mounts: legs ≥ 3 mm aluminium / 2 mm steel/stainless, rounded joints, screw holes clear of edges and gusset |
 | `d_shaft_knob` | FDM (PETG) | Knob for a D-cut shaft: bore printed oversize, wall ≥ 1.6 mm round the bore, floor ≥ 1.2 mm, grip ribs |
 
 Each template also lists its `limitations` (in `list_templates` and every `design_part` result), so an agent can tell when a template is the wrong tool rather than reporting a part that passes the checks but not the request.
@@ -192,7 +192,7 @@ Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 `pytest` runs the fast version (about 3 minutes). `FABROUTER_HYPOTHESIS=deep pytest tests/test_properties.py tests/test_fuzz_inputs.py` runs 400 examples per property; CI runs it weekly with CrossHair.
 
-Price estimates are checked for consistency (more parts cost more in total and less each; bigger parts and harder materials never cost less; moving a part never changes its price) and against a few published online prices as sanity anchors. They are not calibrated against real quotes yet.
+Price estimates are checked for consistency (more parts cost more in total and less each; bigger parts and harder materials never cost less; moving a part never changes its price), against a few published online prices as sanity anchors, and against real instant quotes (`proof/quote_check`: 26 of 29 logged quotes across 8 parts, 5 processes and Xometry/JLCCNC/JLC3DP/Craftcloud/Makenica/TensorCut/Thingbits fall inside the estimated range).
 
 The geometry kernel itself (OpenCascade, C++) is not verified by any of this, and the checks sample the surface, so a defect far smaller than the sampling density can still be missed.
 

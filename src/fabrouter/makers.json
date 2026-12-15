@@ -102,6 +102,9 @@
    "city": "Bengaluru",
    "kind": "online_instant_quote",
    "notes": "Upload CAD at console.makenica.com for an instant quote (CNC and 3D printing). Min order 1 part. GST invoice and PAN-India shipping stated. Bengaluru HQ. No laser or sheet metal.",
+   "capabilities": {
+    "min_quantity": 1
+   },
    "country": "IN"
   },
   {
@@ -131,6 +134,13 @@
    "city": null,
    "kind": "online_instant_quote",
    "notes": "Instant quote without an account; STL/OBJ up to 50 MB; PLA, PETG, ABS; prices include GST; ships across India.",
+   "capabilities": {
+    "materials": [
+     "pla",
+     "petg",
+     "abs"
+    ]
+   },
    "country": "IN"
   },
   {
@@ -146,6 +156,20 @@
    "city": "Bengaluru",
    "kind": "online_instant_quote",
    "notes": "Instant browser price. Printing from STL/STEP/3MF; laser from DXF/SVG; bending up to 3 mm. Minimum Rs249 (print) / Rs999 (laser) incl. delivery; GST invoice; 2-3 (print) / 4-6 (laser) working days.",
+   "capabilities": {
+    "bending": true,
+    "max_bend_thickness_mm": 3,
+    "min_order_value": {
+     "fdm": {
+      "amount": 249,
+      "currency": "INR"
+     },
+     "laser_cut_bend": {
+      "amount": 999,
+      "currency": "INR"
+     }
+    }
+   },
    "country": "IN"
   },
   {
@@ -160,6 +184,10 @@
    "city": "Bengaluru",
    "kind": "online_instant_quote",
    "notes": "Instant laser-cutting quote from DXF (up to 100 MB); bending quoted by their team. No MOQ; delivery across India in 3-7 days.",
+   "capabilities": {
+    "bending": true,
+    "min_quantity": 1
+   },
    "country": "IN"
   },
   {
@@ -174,6 +202,20 @@
    "city": "Vadodara",
    "kind": "online_quote",
    "notes": "Upload STEP/DXF/DWG/PDF without an account; quote within 3 hours. No MOQ for mild steel/stainless; aluminium and copper need 20+ pieces. GST invoice; 2-3 days to Maharashtra, 8-10 to the south.",
+   "capabilities": {
+    "materials": [
+     "mild steel",
+     "stainless steel",
+     "aluminium",
+     "copper"
+    ],
+    "min_quantity": {
+     "mild steel": 1,
+     "stainless steel": 1,
+     "aluminium": 20,
+     "copper": 20
+    }
+   },
    "country": "IN"
   },
   {
@@ -191,6 +233,9 @@
    "city": "Hyderabad",
    "kind": "online_quote",
    "notes": "Upload CAD on the site or send STEP/DXF; engineers quote, usually same business day. Min 1 piece. 3-axis milling (no turning listed), fibre and CO2 lasers, SLS. Delivers across India.",
+   "capabilities": {
+    "min_quantity": 1
+   },
    "country": "IN"
   },
   {
@@ -206,6 +251,9 @@
    "city": "Mumbai",
    "kind": "online_quote",
    "notes": "Andheri (E), Mumbai. Quote form takes STL/STEP/IGES/3MF/DXF up to 250 MB. Min order 1; MJF 3-7 days, CNC 5-14 days. Also DMLS, SLA, vacuum casting; 3- and 5-axis milling.",
+   "capabilities": {
+    "min_quantity": 1
+   },
    "country": "IN"
   },
   {
@@ -220,6 +268,23 @@
    "city": "Mumbai",
    "kind": "local_shop",
    "notes": "Vasai East. Fibre laser (MS to 12 mm, SS to 6 mm, Al/brass/copper to 3 mm) and press brake. Request-a-quote form or send DXF/PDF. GST-registered.",
+   "capabilities": {
+    "materials": [
+     "mild steel",
+     "stainless steel",
+     "aluminium",
+     "brass",
+     "copper"
+    ],
+    "max_thickness_mm": {
+     "mild steel": 12,
+     "stainless steel": 6,
+     "aluminium": 3,
+     "brass": 3,
+     "copper": 3
+    },
+    "bending": true
+   },
    "country": "IN"
   },
   {
@@ -234,6 +299,16 @@
    "city": "Mumbai",
    "kind": "local_shop",
    "notes": "Mazgaon, Mumbai. Laser cutting of mild steel only (no bending). Upload DXF/DWG/PDF. Minimum order Rs5,000; indicative Rs84-90/kg. GST-registered.",
+   "capabilities": {
+    "materials": [
+     "mild steel"
+    ],
+    "bending": false,
+    "min_order_value": {
+     "amount": 5000,
+     "currency": "INR"
+    }
+   },
    "country": "IN"
   },
   {
@@ -246,6 +321,17 @@
    "city": "Mumbai",
    "kind": "local_shop",
    "notes": "Govandi, Mumbai. Laser cutting (steel, SS, Al, copper, brass, acrylic); bending not mentioned. Send DXF/DWG/STEP. Min 1 piece; courier within Maharashtra.",
+   "capabilities": {
+    "materials": [
+     "mild steel",
+     "stainless steel",
+     "aluminium",
+     "copper",
+     "brass",
+     "acrylic"
+    ],
+    "min_quantity": 1
+   },
    "country": "IN"
   },
   {
@@ -259,6 +345,9 @@
    "city": "Pune",
    "kind": "local_shop",
    "notes": "Katraj, Pune. Quote form for STEP/IGES/PDF/DXF, reply within 24 h. No MOQ (small setup charge for 1-10 pieces). 5-axis milling, turning, mill-turn.",
+   "capabilities": {
+    "min_quantity": 1
+   },
    "country": "IN"
   },
   {
@@ -271,6 +360,10 @@
    "city": "Bengaluru",
    "kind": "local_shop",
    "notes": "Fibre laser and CNC press brake. Email DXF/DWG/STEP/PDF, quote within 24 business hours. Min 1 piece. GST-registered.",
+   "capabilities": {
+    "bending": true,
+    "min_quantity": 1
+   },
    "country": "IN"
   },
   {
@@ -285,6 +378,20 @@
    "city": "Bengaluru",
    "kind": "local_shop",
    "notes": "Jigani. 3 kW fibre laser (MS 16, SS 10, Al 8 mm), 340 t press brake. Upload DXF/DWG/PDF. No minimum; supplies across India. GST-registered.",
+   "capabilities": {
+    "materials": [
+     "mild steel",
+     "stainless steel",
+     "aluminium"
+    ],
+    "max_thickness_mm": {
+     "mild steel": 16,
+     "stainless steel": 10,
+     "aluminium": 8
+    },
+    "bending": true,
+    "min_quantity": 1
+   },
    "country": "IN"
   },
   {
@@ -299,6 +406,10 @@
    "city": "Sonipat (Delhi NCR)",
    "kind": "local_shop",
    "notes": "HSIIDC Rai, Sonipat. Laser cutting and CNC bending; send DXF/DWG with material, thickness and quantity. No MOQ; supplies pan-India.",
+   "capabilities": {
+    "bending": true,
+    "min_quantity": 1
+   },
    "country": "IN"
   },
   {
@@ -311,6 +422,9 @@
    "city": "Faridabad (Delhi NCR)",
    "kind": "local_shop",
    "notes": "Laser cutting, press-brake forming and rolling. Quote form takes DXF/DWG/STEP/PDF.",
+   "capabilities": {
+    "bending": true
+   },
    "country": "IN"
   },
   {
@@ -325,6 +439,9 @@
    "city": "Hyderabad",
    "kind": "local_shop",
    "notes": "Cherlapally, Hyderabad. Its site lists fibre laser cutting, press-brake bending and CNC turning and milling; not verified whether these are done in-house (it may be a trader or aggregator). No GSTIN shown on its site: check GST before ordering. Takes STEP/DXF/PDF by email or WhatsApp; site offers a same-day quote.",
+   "capabilities": {
+    "bending": true
+   },
    "country": "IN"
   },
   {
@@ -352,6 +469,9 @@
    "city": "Ahmedabad",
    "kind": "local_shop",
    "notes": "Vatva GIDC, Ahmedabad. Fibre, CO2 and tube lasers plus press brake. Send DXF/DWG/PDF; same-day quote. Delivery in Ahmedabad/Gandhinagar.",
+   "capabilities": {
+    "bending": true
+   },
    "country": "IN"
   }
  ]

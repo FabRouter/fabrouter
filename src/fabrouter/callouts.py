@@ -116,12 +116,24 @@ def spec_for(diameter: float, callouts: list[dict]) -> str:
     return ""
 
 
+# Geometric (GD&T) characteristics are a zone the feature must stay within, not a plus/minus around a
+# nominal value: "FLATNESS 0.05" is correct, "FLATNESS 0.05 ±0.05" states a tolerance on the tolerance.
+_GDT_RE = re.compile(r"\b(flatness|straightness|circularity|cylindricity|profile|perpendicularity|"
+                      r"parallelism|angularity|position|concentricity|symmetry|total runout|runout)\b")
+
+
 def drawing_notes(callouts: list[dict]) -> list[str]:
-    notes = [
-        f"CRITICAL: {c['feature'].upper()} ±{c['tolerance_mm']:g}"
-        for c in callouts
-        if "feature" in c
-    ]
+    notes = []
+    for c in callouts:
+        if "feature" not in c:
+            continue
+        feature = c["feature"].upper()
+        tol = f"{c['tolerance_mm']:g}"
+        gdt = bool(_GDT_RE.search(c["feature"].lower()))
+        if gdt and feature.endswith(tol):  # e.g. feature already says "flatness 0.05": don't repeat the number
+            notes.append(f"CRITICAL: {feature}")
+        else:
+            notes.append(f"CRITICAL: {feature} {'' if gdt else '±'}{tol}")
     notes += [f"NOTE: {c['note'].upper()}" for c in callouts if c.get("note")]
     return notes
 
@@ -211,6 +223,14 @@ def check(
     called = {round(c["hole_dia"], 2) for c in callouts if "hole_dia" in c}
     if process not in PRINTED:
         for size, drill in TAP_DRILL.items():
+            if abs(drill - round(drill)) < 1e-6:
+                # A hole exactly on a whole millimetre (M6->5, M14->12, M16->14, M24->21) is far more often a
+                # generic clearance hole, bearing bore, shaft/motor bore or dowel hole than a coincidentally
+                # modelled tap drill: round numbers are what a designer reaches for by default. The non-round
+                # tap-drill sizes (M3->2.5, M4->3.3, M5->4.2, M8->6.8, M10->8.5, M12->10.2, M20->17.5) are specific
+                # enough that matching one is a real signal, not noise. Example that motivated this: a plain 12 mm
+                # motor/bearing bore was flagged "M14 tap-drill size" (false positive).
+                continue
             cand = [
                 h
                 for h in holes
