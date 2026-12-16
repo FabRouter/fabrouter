@@ -1958,6 +1958,7 @@ def plan_project(
 
     results, used = [], set()
     mfg_reqs: dict[str, list[dict]] = {}
+    hw_total: dict[tuple, dict] = {}
     part_ctx: dict[str, dict] = {}  # per-part shape + pricing inputs, kept only to re-price budget-loop suggestions
     for i, spec in enumerate(parts):
         raw_name = spec.get("name") if isinstance(spec, dict) else None
@@ -2055,6 +2056,17 @@ def plan_project(
         ))
         row.update(status="ok" if report["ok"] else "blocked", process=proc, material=material,
                    finish=finish, files=_publish(files, file_id), check=report)
+        try:
+            from fabrouter import hardware
+
+            for it in hardware.scale(hardware.bill(shape, proc, spec["callouts"])["items"], qty):
+                k = (it["item"], it["size"], it.get("length_mm"))
+                agg = hw_total.setdefault(k, {kk: v for kk, v in it.items() if kk not in ("count", "per_part")}
+                                          | dict(count=0, used_by=[]))
+                agg["count"] += it["count"]
+                agg["used_by"].append(n)
+        except Exception:
+            pass
         est = _price(shape, proc, qty, c, material if material != "unspecified" else None, report,
                      th if proc == "laser_cut_bend" else None, material_class=mclass)
         if est:
@@ -2187,6 +2199,7 @@ def plan_project(
         makers_by_process=per_process,
         one_stop_makers=one_stop,
         makers_detail=makers_detail,
+        hardware=sorted(hw_total.values(), key=lambda x: (x["item"], x["size"])),
         summary=f"{sum(r.get('status') == 'ok' for r in results)}/{len(results)} parts ready; "
                 f"{len(blocking)} blocking issue(s); {len(one_stop)} maker(s) can make everything and ship to {c}.",
         note=MAKERS["note"] + " Upload each STEP (and PDF) on the maker's site to get quotes.",

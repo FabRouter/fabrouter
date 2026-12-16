@@ -44,3 +44,10 @@ def test_plain_block_needs_nothing(tmp_path):
     cq.exporters.export(cq.Workplane().box(20, 20, 20), str(p))
     r = server.list_hardware(process="cnc_milling", step_path=str(p))
     assert r["items"] == [] and "No screws" in r["summary"]
+
+
+def test_plan_project_totals_hardware(motor_plate):
+    r = server.plan_project(parts=[{"name": "plate", "quantity": 3, "step_path": motor_plate,
+                                    "process": "cnc_milling"}], country="IN")
+    m3 = next(h for h in r["hardware"] if h["size"] == "M3")
+    assert m3["count"] == 12 and m3["used_by"] == ["plate"]
