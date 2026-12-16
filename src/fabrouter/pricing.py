@@ -493,17 +493,6 @@ def estimate(
             stock = (bb.xlen + 4) * (bb.ylen + 4) * (bb.zlen + 4) / 1000
             facts = (report or {}).get("facts", {})
             setups = facts.get("setups_needed") or 2
-            # check_part's setups_needed counts the opposite (-Z) face as needing its own setup whenever the
-            # part has ANY feature on top, even if that opposite face is just the raw flat stock skin (nothing
-            # is actually cut there): a thin plate with through-holes/slots machines in one setup in practice
-            # (drill/mill from the top only; no flip needed to "reach" an unmachined flat underside). Narrow the
-            # discount to that exact case so a part that genuinely needs milling from the side keeps its setups.
-            if (
-                setups == 2
-                and set(facts.get("setup_directions") or []) == {"+Z", "-Z"}
-                and bb.zlen <= 0.3 * min(bb.xlen, bb.ylen)
-            ):
-                setups = 1
             prog_h = (0.4 + 0.2 * setups, 0.8 + 0.4 * setups)
             handling_min = 6 * setups
         else:

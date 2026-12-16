@@ -74,7 +74,6 @@ def _hole_alignment(
     seen_b: set[int] = set()
     for h in ha:
         i_ax = _axis_index(h.axis)
-        search = 3 * max(h.diameter, max((h2.diameter for h2 in hb), default=0))
         cands = [(j, h2) for j, h2 in enumerate(hb) if h2.axis == h.axis]
         if not cands:
             continue
@@ -85,10 +84,19 @@ def _hole_alignment(
                 [h2.center[k] for k in range(3) if k != i_ax],
             )
 
-        j, best = min(cands, key=lambda ih: perp(ih[1]))
+        # Only a hole on `b` whose footprint actually overlaps `h`'s at the interface (their circles overlap
+        # in the plane across the axis, i.e. the centre-to-centre offset is less than the sum of the two
+        # radii) is the same fastener hole on the other part. A centre bore next to an unrelated bolt
+        # pattern, or any other hole with no real overlap, is not a pair -- pairing by "nearest hole,
+        # whatever its size or distance" flagged a correct assembly (a hole far from everything nearby)
+        # as badly misaligned.
+        overlapping = [
+            (j, h2) for j, h2 in cands if perp(h2) < (h.diameter + h2.diameter) / 2
+        ]
+        if not overlapping:
+            continue
+        j, best = min(overlapping, key=lambda ih: perp(ih[1]))
         d = perp(best)
-        if d > search:
-            continue  # no fastener hole anywhere near this one on the other part: unrelated, not a mismatch
         tol = max(0.2, 0.3 * min(h.diameter, best.diameter))
         if d <= tol:
             seen_b.add(j)

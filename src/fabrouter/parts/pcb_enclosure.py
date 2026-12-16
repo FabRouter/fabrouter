@@ -11,6 +11,14 @@ for the Raspberry Pi 4/5 hole pattern) instead of deriving hole position from pc
 hole_inset, for a board whose holes are not a simple symmetric inset from its outline. Leave at 0 (the
 default) to keep the old hole_inset-derived behaviour.
 
+boss_offset_x/boss_offset_y: shift the whole boss_spacing_x x boss_spacing_y pattern by this much (mm)
+from the board/cavity centre, for a board whose hole pattern is not centred on its outline. Default 0
+(centred, unchanged). A Raspberry Pi 4/5 (85 x 56 mm board, 58 x 49 mm hole pattern, M2.5, holes 3.5 mm
+from one short edge and centred across the other axis) needs pcb_length=85, pcb_width=56,
+boss_spacing_x=58, boss_spacing_y=49, boss_offset_x=-10, boss_offset_y=0, pilot_dia=2.1 (centring the
+58 mm pattern on an 85 mm board would land it 3.5 mm shy of each end, not 3.5/23.5 mm as the real board
+is drilled).
+
 cutout_wall picks which wall the one connector cutout is on: 0 = +X (default, unchanged), 1 = -X,
 2 = +Y, 3 = -Y. cutout_offset is measured along the wall (Y for the X walls, X for the Y walls), same
 convention as before.
@@ -38,6 +46,8 @@ DEFAULTS: dict[str, float] = dict(
     cutout_wall=0,
     boss_spacing_x=0.0,
     boss_spacing_y=0.0,
+    boss_offset_x=0.0,
+    boss_offset_y=0.0,
 )
 
 
@@ -80,7 +90,18 @@ def make(**overrides: float) -> cq.Workplane:
         raise ValueError(
             "boss_spacing_x/boss_spacing_y must be > 0 and less than pcb_length/pcb_width"
         )
-    pts = [(x, y) for x in (-hx, hx) for y in (-hy, hy)]
+    ox, oy = p["boss_offset_x"], p["boss_offset_y"]
+    pts = [(ox + x, oy + y) for x in (-hx, hx) for y in (-hy, hy)]
+    if (
+        ox or oy
+    ):  # only this new knob is validated against the cavity; centred calls keep their old behaviour
+        margin = p["boss_dia"] / 2
+        if any(
+            abs(x) + margin > in_L / 2 or abs(y) + margin > in_W / 2 for x, y in pts
+        ):
+            raise ValueError(
+                "boss_offset_x/boss_offset_y puts the boss pattern outside the enclosure cavity"
+            )
     bosses = (
         cq.Workplane("XY")
         .workplane(offset=fl)
@@ -140,6 +161,7 @@ LIMITATIONS: list[str] = [
     "Sized from the PCB (pcb_length/width + clearance), not from the outer box size",
     "Open-top: no lid; one rectangular connector cutout, on any one of the four walls (cutout_wall)",
     "4 screw bosses: at the PCB's corner holes (hole_inset from each edge) by default, or at an explicit "
-    "boss_spacing_x x boss_spacing_y pitch (e.g. 58 x 49 for a Raspberry Pi 4/5)",
+    "boss_spacing_x x boss_spacing_y pitch (e.g. 58 x 49 for a Raspberry Pi 4/5), optionally shifted off "
+    "centre with boss_offset_x/boss_offset_y (Pi 4/5 holes sit 3.5 mm from one short edge, not centred)",
     "Material is PETG (FDM) only",
 ]
