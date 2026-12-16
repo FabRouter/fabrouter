@@ -174,6 +174,16 @@
       "amount": 999,
       "currency": "INR"
      }
+    },
+    "lead_time_business_days": {
+     "fdm": {
+      "min": 2,
+      "max": 3
+     },
+     "laser_cut_bend": {
+      "min": 4,
+      "max": 6
+     }
     }
    },
    "country": "IN"
@@ -258,7 +268,17 @@
    "kind": "online_quote",
    "notes": "Andheri (E), Mumbai. Quote form takes STL/STEP/IGES/3MF/DXF up to 250 MB. Min order 1; MJF 3-7 days, CNC 5-14 days. Also DMLS, SLA, vacuum casting; 3- and 5-axis milling.",
    "capabilities": {
-    "min_quantity": 1
+    "min_quantity": 1,
+    "lead_time_business_days": {
+     "sls_mjf": {
+      "min": 3,
+      "max": 7
+     },
+     "cnc_milling": {
+      "min": 5,
+      "max": 14
+     }
+    }
    },
    "country": "IN"
   },
