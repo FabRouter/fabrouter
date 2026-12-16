@@ -402,6 +402,10 @@ MATERIAL_PROCESSES = {
 MAX_PROJECT_PARTS = 50
 MAX_DIM_MM = 10_000.0
 
+# Generic shipping-time defaults (calendar days), used only to judge a deadline against a maker's own lead
+# time (or, failing that, the part's price estimate). Never sourced from a particular maker's notes.
+SHIP_CALENDAR_DAYS = {"local": 1, "domestic": 3, "cross_border": 10}
+
 
 def _check_params(mod, params: Any) -> tuple[dict, str | None]:
     """Template parameters must be known names with finite numbers in a sane range. Dimensions whose default is
@@ -993,6 +997,49 @@ def _makers_for(process: str, country: str, city: str | None = None) -> list[dic
     for m in hits:
         m["cross_border"] = _cross_border(m, country)
     return hits
+
+
+def _calendar_days(business_days: float) -> int:
+    """A business-day span (Mon-Fri) as calendar days, counting the weekends that fall inside it -- a
+    declared, generic conversion (7 calendar days per 5 business days), never a maker-stated fact."""
+    return math.ceil(business_days / 5 * 7)
+
+
+def _ship_category(m: dict, country: str, city: str | None) -> str:
+    """Which SHIP_CALENDAR_DAYS bucket shipping from `m` to the buyer falls into."""
+    if city and _city_match(m.get("city"), city):
+        return "local"
+    return "cross_border" if _cross_border(m, country) else "domestic"
+
+
+def _maker_process_lead_days(m: dict, process: str) -> tuple[float, float] | None:
+    """m's OWN stated lead time for `process`, in business days, from makers.json (never invented; derived
+    only from text already in a maker's notes). capabilities["lead_time_business_days"] is either one
+    {min, max} for every process, or a dict keyed by process. None when m states nothing for this process."""
+    lt = (m.get("capabilities") or {}).get("lead_time_business_days")
+    if isinstance(lt, dict) and "min" not in lt:
+        lt = lt.get(process)
+    if isinstance(lt, dict) and "min" in lt and "max" in lt:
+        return float(lt["min"]), float(lt["max"])
+    return None
+
+
+def _deadline_fit(m: dict, process: str, part_row: dict, country: str, city: str | None,
+                  available_days: float) -> dict | None:
+    """Whether `m` is likely to deliver `part_row` (already built and priced by plan_project) within
+    `available_days` calendar days from today. Uses m's OWN stated lead time for `process` if it has one,
+    otherwise the part's own FabRouter price estimate (the same number already shown to the user, never a
+    silent assumption of "fine"). None when there is nothing to go on at all. The WORST end of the lead-time
+    range decides `ok`: missing a deadline is worse than one false alarm."""
+    lead = _maker_process_lead_days(m, process)
+    source = "maker's stated lead time"
+    if lead is None:
+        est = (part_row.get("estimate") or {}).get("lead_time_business_days")
+        if not est:
+            return None
+        lead, source = (est[0], est[1]), "FabRouter's price estimate"
+    calendar_days = _calendar_days(lead[1]) + SHIP_CALENDAR_DAYS[_ship_category(m, country, city)]
+    return dict(ok=calendar_days <= available_days, calendar_days=calendar_days, source=source)
 
 
 @server.tool(title='Build a part from CadQuery/build123d code (local only)', annotations=_hints('Build a part from CadQuery/build123d code (local only)', read_only=False, idempotent=True))
@@ -1669,6 +1716,17 @@ def request_quotes(
     city: City = None,
     deadline: Annotated[str | None, Field(description='When the parts are needed, free text, e.g. "by 15 Jan". '
                                                       "Goes on the RFQ sheet and messages.")] = None,
+    needed_by: Annotated[str | None, Field(description='When the parts are needed, as an ISO date "YYYY-MM-DD". '
+                                                       "Checks it against each maker's OWN stated lead time for "
+                                                       "the process (or, failing that, the part's own price "
+                                                       "estimate) plus a generic shipping allowance: flags a "
+                                                       "maker that is likely to miss it, and drops cross-border "
+                                                       "makers outright when the deadline is too short for "
+                                                       "international shipping. Give this or deadline_days, not "
+                                                       "both; shown on the RFQ and in maker messages even if "
+                                                       "`deadline` is omitted.")] = None,
+    deadline_days: Annotated[int | None, Field(description="Alternative to needed_by: calendar days from today "
+                                                           "the parts are needed in.")] = None,
     note: Annotated[str | None, Field(description="Extra requirements for the RFQ sheet, e.g. finish or packing "
                                                   "needs.")] = None,
     max_makers: Annotated[int, Field(description="How many makers to list and draft messages for (1 to 15).")] = 5,
@@ -1678,10 +1736,15 @@ def request_quotes(
     For a price estimate use estimate_cost, compare_processes or plan_project instead.
     Prepare everything needed to get real quotes, WITHOUT sending anything. Takes the same parts as plan_project,
     builds and checks them, and returns: a zip (STEPs, PDF drawings, DXFs and an RFQ sheet listing every part's
-    quantity, process, material and tolerance), the makers that can make the whole order (or each process) and reach
-    the buyer, city first, each with its upload page and how it takes orders, and a ready-to-paste message for each.
-    The person uploads the zip or pastes the message on the maker's site; FabRouter never contacts a maker.
-    deadline is free text (e.g. "by 15 Jan"); note is added to the RFQ (e.g. finish or packing needs)."""
+    quantity, process, material and tolerance), a routing plan (which maker gets which parts and why: the top
+    local/domestic maker(s) for each process first, so every part reaches at least 2 makers where the directory
+    has that many, PLUS any one-stop service that can make the whole order), each maker's upload page, how it
+    takes orders, and a ready-to-paste message covering only its own parts. The person uploads the zip or pastes
+    the message on the maker's site; FabRouter never contacts a maker.
+    deadline is free text (e.g. "by 15 Jan") for the RFQ only; needed_by/deadline_days additionally check makers'
+    own lead times (or the part's price estimate) plus a generic shipping allowance against that date, flag any
+    maker likely to miss it, and drop cross-border makers when the deadline is too short for international
+    shipping. note is added to the RFQ (e.g. finish or packing needs)."""
     import zipfile
 
     for k, v, cap in (("deadline", deadline, 40), ("note", note, 600), ("city", city, 40)):
@@ -1689,6 +1752,24 @@ def request_quotes(
             return {"error": f"{k} must be text of at most {cap} characters"}
     if isinstance(max_makers, bool) or not isinstance(max_makers, int) or not 1 <= max_makers <= 15:
         return {"error": "max_makers must be a whole number from 1 to 15"}
+    if needed_by is not None and deadline_days is not None:
+        return {"error": "give needed_by or deadline_days, not both"}
+    deadline_date = None
+    if needed_by is not None:
+        if not isinstance(needed_by, str):
+            return {"error": "needed_by must be an ISO date string, e.g. 2027-01-15"}
+        try:
+            deadline_date = datetime.date.fromisoformat(needed_by.strip())
+        except ValueError:
+            return {"error": "needed_by must be an ISO date, e.g. 2027-01-15"}
+    elif deadline_days is not None:
+        if isinstance(deadline_days, bool) or not isinstance(deadline_days, int) or not 0 <= deadline_days <= 3650:
+            return {"error": "deadline_days must be a whole number of days from 0 to 3650"}
+        deadline_date = datetime.date.today() + datetime.timedelta(days=deadline_days)
+    if deadline_date is not None and deadline_date < datetime.date.today():
+        return {"error": "needed_by must not be in the past"}
+    available_days = (deadline_date - datetime.date.today()).days if deadline_date else None
+    deadline_display = deadline or (f"by {deadline_date.isoformat()}" if deadline_date else None)
     plan = plan_project(parts, country, out_dir=out_dir, city=city)
     if "error" in plan:
         return plan
@@ -1699,7 +1780,7 @@ def request_quotes(
                             "request_quotes again.")
     out, file_id = _out_dir(out_dir)
     note, budget_stripped = _strip_budget(note)
-    rfq = _rfq_text(plan, c, deadline, note, city)
+    rfq = _rfq_text(plan, c, deadline_display, note, city)
     (out / "rfq.md").write_text(rfq)
     zpath = out / "rfq_pack.zip"
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
@@ -1711,51 +1792,121 @@ def request_quotes(
                     z.write(lp, f"{r['name']}/{lp.name}")
     processes = sorted({r["process"] for r in plan["parts"] if r.get("process")})
     by_name = {m["name"]: m for m in MAKERS["makers"]}
-    covers: dict[str, list[str]] = {}
+    parts_by_process: dict[str, list[dict]] = {}
+    for r in plan["parts"]:
+        if r.get("process"):
+            parts_by_process.setdefault(r["process"], []).append(r)
+
+    # Routing: for EACH process, ask the top-ranked makers for it (plan["makers_by_process"] is already
+    # sorted same-city, then rest of the buyer's country, then cross-border -- see _makers_for), so a local
+    # laser shop or turner is never crowded out just because some other, non-local service also makes the
+    # whole order. One-stop makers are then layered on top of that split, for every process, as the
+    # easier-but-not-only option: this is "prefer one-stop, but also propose a split" from both directions
+    # at once, rather than one excluding the other.
+    PER_PROCESS_TARGET = 2  # at least this many makers asked per process, where the directory has that many
+    covers: dict[str, list[str]] = {}  # maker name -> processes it is asked to quote
+    why: dict[str, dict[str, str]] = {}  # maker name -> {process: reason it was picked}
+
+    def assign(n: str, proc: str, reason: str) -> None:
+        covers.setdefault(n, [])
+        if proc not in covers[n]:
+            covers[n].append(proc)
+        why.setdefault(n, {}).setdefault(proc, reason)
+
     city_l = (city or "").strip().lower()
     no_local: list[str] = []
-    if city_l:  # shops in the buyer's city first, each for the processes it offers
+    for proc in processes:  # phase 1: every LOCAL shop first, across ALL processes, before any non-local fill
+        cands = plan["makers_by_process"].get(proc, [])
+        local = [n for n in cands if city_l and _city_match(by_name[n].get("city"), city)]
+        if city_l and not local:
+            no_local.append(proc)
+        for n in local[:PER_PROCESS_TARGET]:
+            assign(n, proc, f"local {city.strip()} shop")
+    for proc in processes:  # phase 2: split the rest across specialists so every process reaches the target
+        cands = plan["makers_by_process"].get(proc, [])
+        have = [n for n in covers if proc in covers[n]]
+        for n in cands:
+            if len(have) >= PER_PROCESS_TARGET:
+                break
+            if n in have:
+                continue
+            reason = ("marketplace quote for this process" if by_name[n].get("kind") == "marketplace"
+                      else "specialist for this process")
+            assign(n, proc, reason)
+            have.append(n)
+    for n in plan["one_stop_makers"]:  # also offer the one-stop option: one shop, one shipment, for everything
         for proc in processes:
-            local = [n for n in plan["makers_by_process"].get(proc, [])
-                     if _city_match(by_name[n].get("city"), city)]
-            if not local:
-                no_local.append(proc)
-            for n in local[:2]:
-                covers.setdefault(n, [])
-                if proc not in covers[n]:
-                    covers[n].append(proc)
-    for n in plan["one_stop_makers"]:  # then services that make the whole order
-        covers.setdefault(n, list(processes))
-    if not plan["one_stop_makers"]:  # nobody makes everything: the best maker for each process
-        for proc in processes:
-            for n in plan["makers_by_process"].get(proc, [])[:2]:
-                covers.setdefault(n, [])
-                if proc not in covers[n]:
-                    covers[n].append(proc)
+            assign(n, proc, "makes the whole order")
+
+    dropped_cross_border: list[str] = []
+    if available_days is not None and available_days < SHIP_CALENDAR_DAYS["cross_border"]:
+        # Not even enough calendar days for the fastest-case international-shipping default: keeping a
+        # cross-border maker on the list would be misleading. Exception: it is the only maker left for one
+        # of its processes -- a maker who may be late beats no maker at all, so it stays (and shows up in
+        # deadline_risk below).
+        for n in list(covers):
+            if not _cross_border(by_name[n], c):
+                continue
+            sole_for = [proc for proc in covers[n] if not any(x != n and proc in covers[x] for x in covers)]
+            if sole_for:
+                continue
+            dropped_cross_border.append(n)
+            del covers[n]
+            why.pop(n, None)
+
     pick = list(covers)[:max_makers]
     total = plan["estimated_cost"]
     names = ", ".join(f"{r['quantity']} x {r['name']}" for r in plan["parts"])
     detail = plan.get("makers_detail", {})
     makers = []
+    at_risk: list[str] = []
     for n in pick:
         m = by_name[n]
         d = detail.get(n, {})
         mine = [r for r in plan["parts"] if r.get("process") in covers[n]]
+        risk = []
+        if available_days is not None:
+            for r in mine:
+                fit = _deadline_fit(m, r["process"], r, c, city, available_days)
+                if fit and not fit["ok"]:
+                    risk.append(f"{r['name']}: needs ~{fit['calendar_days']}d incl. shipping (from its "
+                               f"{fit['source']}), {available_days}d available")
+        if risk:
+            at_risk.append(n)
         msg = (f"Hello {n} team, please quote the attached parts: "
                + ", ".join(f"{r['quantity']} x {r['name']} ({r['process']}, {r.get('material') or 'material open'})"
                            for r in mine)
                + f", delivered to {city + ', ' if city else ''}{c}"
-               + (f", needed {deadline}" if deadline else "")
+               + (f", needed {deadline_display}" if deadline_display else "")
                + ". STEP files, PDF drawings and an RFQ sheet are in the zip. Please include setup, shipping, "
                  "tax and lead time, and any manufacturability suggestions. Thank you.")
         makers.append(dict(name=n, url=m["url"], kind=m["kind"], city=m.get("city"),
                            cross_border=d.get("cross_border", _cross_border(m, c)),
                            capability_note=d.get("capability_note"), min_order_value=d.get("min_order_value"),
-                           parts=[r["name"] for r in mine], how_to_order=m.get("notes", ""), message=msg))
+                           parts=[r["name"] for r in mine],
+                           why={proc: why.get(n, {}).get(proc) for proc in covers[n]},
+                           **({"deadline_risk": risk} if risk else {}),
+                           how_to_order=m.get("notes", ""), message=msg))
+    routing = [dict(process=proc, parts=[r["name"] for r in parts_by_process.get(proc, [])],
+                    makers=[dict(name=n, reason=why.get(n, {}).get(proc, "")) for n in pick
+                           if proc in covers.get(n, [])])
+               for proc in processes]
     files = _publish({"rfq_zip": str(zpath), "rfq_sheet": str(out / "rfq.md")}, file_id)
     est = (f"; FabRouter estimate {total['currency']} {total['total'][0]:,.0f}-{total['total'][1]:,.0f}"
            if total else "")
     cross_border_picked = [m["name"] for m in makers if m["cross_border"]]
+    warnings = []
+    if budget_stripped:
+        warnings.append("Removed a sentence from `note` that looked like it stated a budget or money figure: "
+                        "that text is not on the RFQ or in the maker messages. Use plan_project's `budget` "
+                        "parameter to check cost against a budget privately; don't put it in `note`.")
+    if dropped_cross_border:
+        warnings.append(f"Dropped {', '.join(dropped_cross_border)} (cross-border) from the makers to ask: a "
+                        f"{available_days}-day deadline is shorter than the {SHIP_CALENDAR_DAYS['cross_border']}"
+                        "-day default for international shipping alone.")
+    if at_risk:
+        warnings.append(f"{', '.join(at_risk)} may miss the deadline on some part(s) -- see deadline_risk on "
+                        "each; ask them to confirm lead time before ordering.")
     return dict(
         ready=True,
         sent=False,
@@ -1765,20 +1916,24 @@ def request_quotes(
                    if no_local else "")
                 + (f". {', '.join(cross_border_picked)} ship{'s' if len(cross_border_picked) == 1 else ''} from "
                    "abroad: customs/duties and a longer transit usually apply"
-                   + (f' and may miss "{deadline}"' if deadline else "")
+                   + (f' and may miss "{deadline_display}"' if deadline_display else "")
                    if cross_border_picked else "")
+                + (f". Dropped {', '.join(dropped_cross_border)}: too far to ship by the deadline"
+                   if dropped_cross_border else "")
+                + (f". {', '.join(at_risk)} may miss the deadline on some part(s)" if at_risk else "")
                 + ". Nothing has been sent.",
         no_local_maker_for=no_local,
+        routing=routing,
         files=files,
         makers=makers,
         estimated_cost=total,
         parts=plan["parts"],
         next_step="Open each maker's url, upload the zip (or the STEP and PDF per part) or paste the message. "
                   "Compare the replies with estimated_cost; a quote far outside it usually means a misread drawing.",
-        **({"warnings": ["Removed a sentence from `note` that looked like it stated a budget or money figure: "
-                        "that text is not on the RFQ or in the maker messages. Use plan_project's `budget` "
-                        "parameter to check cost against a budget privately; don't put it in `note`."]}
-           if budget_stripped else {}),
+        **({"deadline": dict(needed_by=deadline_date.isoformat(), available_days=available_days,
+                             dropped_cross_border=dropped_cross_border, at_risk=at_risk)}
+           if deadline_date else {}),
+        **({"warnings": warnings} if warnings else {}),
     )
 
 

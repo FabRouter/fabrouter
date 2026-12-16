@@ -137,7 +137,7 @@ The hosted server makes new parts from the templates only; it does not run code.
 | `design_part` | Builds a part from a template, exports STEP, STL, a PDF drawing (plus a flat DXF for sheet metal), and runs the checker |
 | `find_makers` | Services offering that process that reach your country (shops in your `city` first, local before cross-border), filtered by their own stated material/thickness/bending/quantity limits, with links to upload and how each takes orders |
 | `check_assembly` | Parts in assembled position: collisions, tight clearances, floating parts, and the assembled STEP |
-| `request_quotes` | Quote pack (zip of STEPs, drawings, RFQ sheet) and a drafted message per maker. Never sends anything |
+| `request_quotes` | Quote pack (zip of STEPs, drawings, RFQ sheet), a routing plan (which maker gets which parts and why -- local/domestic specialists split across processes, plus any one-stop service) and a drafted message per maker. Optional `needed_by`/`deadline_days` flags makers likely to miss the date and drops cross-border makers when it is too short for international shipping. Never sends anything |
 
 Checks are advice. FabRouter never changes your geometry, and the design stays your responsibility.
 
