@@ -19,6 +19,7 @@ import base64
 import binascii
 import datetime
 import json
+import logging
 import math
 import os
 import pathlib
@@ -38,6 +39,8 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 
 from fabrouter import __version__, checker, features
+
+logging.getLogger("ezdxf").setLevel(logging.WARNING)  # it logs ~13 INFO lines per DXF it writes
 from fabrouter.drawing import DrawingInfo, make_pdf
 from fabrouter.parts import (
     d_shaft_knob,
@@ -434,6 +437,33 @@ def check_part(
     return checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm, callouts=co)
 
 
+PROCESS_NAMES = ("cnc_milling", "cnc_turning", "laser_cut_bend", "sls_mjf", "fdm")
+PROCESS_ALIASES = {
+    **{a: "laser_cut_bend" for a in ("laser", "laser_cut", "laser_cutting", "laser_cut_and_bend", "sheet_laser",
+                                     "sheet_metal", "sheetmetal", "sheet", "bending", "press_brake", "laser_bend")},
+    **{a: "cnc_milling" for a in ("cnc", "milling", "mill", "cnc_mill", "cnc_machining", "machining")},
+    **{a: "cnc_turning" for a in ("turning", "lathe", "cnc_lathe", "cnc_turn", "turned")},
+    **{a: "sls_mjf" for a in ("sls", "mjf", "sls_or_mjf", "powder_bed", "multi_jet_fusion", "nylon_printing")},
+    **{a: "fdm" for a in ("fff", "fdm_printing", "filament", "filament_printing")},
+}
+
+
+def _canonical_process(process: Any) -> str | None:
+    """Map a process name an agent may plausibly use ("laser_cut", "sheet metal", "CNC") to FabRouter's own.
+    "3d printing" stays ambiguous (fdm or sls_mjf), so it returns None and the caller asks."""
+    if not isinstance(process, str):
+        return None
+    key = re.sub(r"[\s\-/&+]+", "_", process.strip().lower()).strip("_")
+    return key if key in PROCESS_NAMES else PROCESS_ALIASES.get(key)
+
+
+def _unknown_process_error(process: Any) -> dict:
+    fix = f"Use one of {list(PROCESS_NAMES)}."
+    if isinstance(process, str) and re.search(r"3\s*d|print|additive", process, re.I):
+        fix += " For 3D printing: fdm (plastic filament, cheapest) or sls_mjf (nylon powder, stronger, no supports)."
+    return {"error": f"unknown process {process!r}", "fix": fix}
+
+
 @server.tool(title='Find makers for a process', annotations=_hints('Find makers for a process', read_only=True, idempotent=True))
 def find_makers(
     process: Process,
@@ -461,6 +491,10 @@ def find_makers(
     line (no files or personal data)."""
     if city is not None and (not isinstance(city, str) or len(city) > 40):
         return {"error": "city must be text of at most 40 characters"}
+    canonical = _canonical_process(process)
+    if canonical is None:
+        return _unknown_process_error(process)
+    process = canonical
     c = country.strip().upper()[:2]
     hits = _filter_capability(_makers_for(process, c, city), process,
                               [dict(material=material, thickness_mm=thickness_mm, quantity=quantity,
@@ -1798,6 +1832,35 @@ async def healthz(request: Request) -> Response:
     return JSONResponse({"ok": True, "version": __version__})
 
 
+REPO_URL = "https://github.com/FabRouter/fabrouter"
+_CRAWLER_FILES: dict[str, tuple[str, str]] = {
+    # Glama checks this file on the server itself to link the connector to its maintainers.
+    "/.well-known/glama.json": ("application/json", json.dumps(
+        {"$schema": "https://glama.ai/mcp/schemas/server.json", "maintainers": ["viratkota316"]})),
+    "/robots.txt": ("text/plain", "User-agent: *\nAllow: /\nDisallow: /files/\n"),
+    "/llms.txt": ("text/plain", (
+        "# FabRouter\n\n> MCP server that makes AI-designed parts shop-ready: manufacturability checks, STEP/STL, "
+        "PDF shop drawings, price estimates, assembly fit, makers and quote packs.\n\n"
+        "- MCP endpoint (streamable HTTP, POST): /mcp\n"
+        f"- Tool and template reference: {REPO_URL}/blob/main/llms.txt\n"
+        f"- Source and local install (pip install fabrouter): {REPO_URL}\n")),
+    "/.well-known/security.txt": ("text/plain", (
+        f"Contact: {REPO_URL}/security/advisories/new\n"
+        "Expires: 2027-12-31T00:00:00Z\n"
+        "Preferred-Languages: en\n"
+        f"Canonical: https://fabrouter.vbottechnologies.com/.well-known/security.txt\n")),
+}
+
+
+async def _crawler_file(request: Request) -> Response:
+    media_type, body = _CRAWLER_FILES[request.url.path]
+    return Response(body, media_type=media_type, headers={"Cache-Control": "public, max-age=3600"})
+
+
+for _path in _CRAWLER_FILES:
+    server.custom_route(_path, methods=["GET"])(_crawler_file)
+
+
 @server.tool(title='Check how parts fit together', annotations=_hints('Check how parts fit together', read_only=False, idempotent=True))
 def check_assembly(
     parts: Annotated[list[dict], Field(description='The parts in assembled position. Each has "name", ONE source '
@@ -2236,11 +2299,111 @@ def main() -> None:
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
+_UA_TOKEN = re.compile(r"[A-Za-z0-9._-]{1,40}")
+
+
+def _client_name(context: Any) -> str | None:
+    """The product token of the caller's User-Agent ("Claude-User", "python-httpx"), never the whole header."""
+    try:
+        ua = context.request_context.request.headers.get("user-agent", "")
+    except AttributeError:
+        return None
+    m = _UA_TOKEN.match(ua.strip())
+    return m.group(0) if m else None
+
+
+def _usage_line(tool: str, status: str, started: float, context: Any) -> None:
+    """One anonymous line per hosted tool call: tool name, outcome, time and client product. No arguments,
+    geometry, file names or IP addresses."""
+    if not HOSTED["on"]:
+        return
+    print(json.dumps({"event": "tool_call", "tool": tool[:60], "status": status,
+                      "ms": round((time.perf_counter() - started) * 1000), "client": _client_name(context)}),
+          flush=True)
+
+
+def _has_error_key(result: Any) -> bool:
+    """True when the tool returned its own {"error": ..., "fix": ...} dict (a handled refusal, not a crash)."""
+    structured = getattr(result, "structured_content", None)
+    if isinstance(structured, dict):
+        return "error" in structured or (isinstance(structured.get("result"), dict) and "error" in structured["result"])
+    content = getattr(result, "content", None) or []
+    text = getattr(content[0], "text", "") if len(content) == 1 else ""
+    if not text.lstrip().startswith("{"):
+        return False
+    try:
+        return "error" in json.loads(text)
+    except (ValueError, TypeError):
+        return False
+
+
+_sdk_call_tool = server.call_tool
+
+
+async def _call_tool_logged(name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+    started = time.perf_counter()
+    try:
+        result = await _sdk_call_tool(name, arguments, context)
+    except Exception:
+        _usage_line(name, "rejected_or_failed", started, context)
+        raise
+    status = "error" if getattr(result, "is_error", False) else "tool_error" if _has_error_key(result) else "ok"
+    _usage_line(name, status, started, context)
+    return result
+
+
+server.call_tool = _call_tool_logged  # type: ignore[method-assign]
+
+
+class _NoStandaloneSSE:
+    """Answer GET /mcp with 405, as the MCP spec allows for a server that offers no standalone SSE stream."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http" and scope["method"] == "GET" and scope["path"].rstrip("/") == "/mcp":
+            await Response("Method Not Allowed: no SSE stream; POST JSON-RPC requests to /mcp", 405,
+                           headers={"Allow": "POST, OPTIONS"}, media_type="text/plain")(scope, receive, send)
+            return
+        if not (HOSTED["on"] and scope["type"] == "http" and scope["path"].rstrip("/") == "/mcp"):
+            await self.app(scope, receive, send)
+            return
+        status: dict[str, int] = {}
+
+        async def send_logged(message: Any) -> None:
+            if message["type"] == "http.response.start":
+                status["code"] = message["status"]
+            elif message["type"] == "http.response.body" and status.get("code", 0) in (400, 406, 415):
+                print(json.dumps({"event": "http_error", "status": status["code"],
+                                  "reason": _error_reason(message.get("body", b""))}), flush=True)
+                status["code"] = 0
+            await send(message)
+
+        await self.app(scope, receive, send_logged)
+
+
+def _error_reason(body: bytes) -> str:
+    """The SDK's own error category ("Parse error", "Validation error", "Not Acceptable", ...): never the
+    client's input, which the full message can quote."""
+    try:
+        text = json.loads(body)["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        text = body[:200].decode("utf-8", "replace")
+    m = re.match(r"\s*([A-Za-z][A-Za-z ]{0,40}?)\s*[:(]", text)
+    return m.group(1) if m else "other"
+
+
 def http_app(host: str = "127.0.0.1") -> Any:
     """The streamable-HTTP app. Served on a public address it also answers CORS, so browser-based MCP clients
     (web inspectors, in-browser agents) can connect; there are no cookies or credentials to protect. On a
-    loopback address it keeps the SDK's DNS-rebinding protection and adds no CORS."""
-    app = server.streamable_http_app(stateless_http=True, host=host)
+    loopback address it keeps the SDK's DNS-rebinding protection and adds no CORS.
+
+    Each POST gets one plain JSON reply (json_response) and GET /mcp is refused with 405: FabRouter never
+    sends server-to-client messages, and behind AWS Lambda's web adapter an SSE body that is left open holds the
+    request until the 120 s timeout instead of returning."""
+    app = server.streamable_http_app(stateless_http=True, json_response=True, host=host)
+    app.add_middleware(_NoStandaloneSSE)
     if host not in LOOPBACK:
         from starlette.middleware.cors import CORSMiddleware
 
