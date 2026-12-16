@@ -1670,6 +1670,63 @@ def suggest_tolerances(
     return dict(summary=summary, process=process, **advice)
 
 
+@server.tool(title='Split an assembly into parts',
+             annotations=_hints('Split an assembly into parts', read_only=False, idempotent=True))
+def split_assembly(
+    step_path: StepPath = None,
+    step_base64: StepBase64 = None,
+    step_url: StepUrl = None,
+    out_dir: OutDir = None,
+) -> dict:
+    """Use when a STEP holds a whole design (an assembly or several bodies), which the single-part tools refuse
+    with SOLID_COUNT. Writes one STEP per distinct part, merges identical copies into a quantity (same volume,
+    area and faces, in any position), keeps the part names from the STEP's assembly labels, and returns
+    `plan_project_parts`: pass it straight to plan_project to check, draw and price every part in one call.
+    Standard hardware in the assembly (screws, bearings, motors) comes back as parts too: drop those before
+    planning, since they are bought, not made."""
+    from fabrouter import split
+
+    if step_url or (HOSTED["on"] and step_path and step_path.startswith(("http://", "https://"))):
+        shape, err = _load_step(step_path, step_base64, step_url)
+        if err:
+            return err
+        src_dir = tempfile.mkdtemp()
+        src = str(pathlib.Path(src_dir) / "assembly.step")
+        exporters.export(shape, src)
+    elif step_base64:
+        try:
+            data = base64.b64decode(step_base64, validate=True)
+        except (binascii.Error, ValueError):
+            return {"error": "step_base64 is not valid base64"}
+        if len(data) > MAX_STEP_BYTES:
+            return {"error": "STEP file too large (max 3 MB)"}
+        src_dir = tempfile.mkdtemp()
+        src = str(pathlib.Path(src_dir) / "assembly.step")
+        pathlib.Path(src).write_bytes(data)
+    elif step_path and not HOSTED["on"]:
+        if not pathlib.Path(step_path).is_file():
+            return {"error": f"no such file: {step_path}"}
+        src = step_path
+    else:
+        return _load_step(step_path, step_base64, step_url)[1] or {"error": "no STEP file given"}
+    out, file_id = _out_dir(out_dir)
+    try:
+        r = split.split(src, out)
+    except Exception as e:
+        return {"error": f"could not read this STEP ({type(e).__name__})",
+                "fix": "export it again from your CAD tool as STEP AP214 or AP242"}
+    if "error" in r:
+        return r
+    urls = _publish({p["name"]: p["step"] for p in r["parts"]}, file_id)
+    key = "step_url" if HOSTED["on"] else "step_path"
+    for p in r["parts"]:
+        p["step"] = urls[p["name"]]
+    plan = [{"name": p["name"], "quantity": p["quantity"], key: p["step"]} for p in r["parts"]]
+    summary = (f"{r['solids']} solid(s) -> {len(r['parts'])} distinct part(s). Pass plan_project_parts to "
+               "plan_project (multiply each quantity by the number of assemblies you are building).")
+    return dict(summary=summary, parts=r["parts"], plan_project_parts=plan)
+
+
 @server.tool(title='Make a PDF shop drawing', annotations=_hints('Make a PDF shop drawing', read_only=False, idempotent=True))
 def make_drawing(
     step_path: StepPath = None,

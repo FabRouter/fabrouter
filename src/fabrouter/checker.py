@@ -172,7 +172,8 @@ def check(
             )
         )
     if len(solids) != 1:
-        fix = "Union the bodies, or make them separate parts."
+        fix = ("Union the bodies, or, if this is an assembly of separate parts, call split_assembly: it writes "
+               "one STEP per part, ready for plan_project.")
         if process == "laser_cut_bend":
             fix = (
                 "Loose pieces fall out when cut: the insides of cut-out letters (O, A, B, D, P, R) and other "
