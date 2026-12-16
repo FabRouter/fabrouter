@@ -21,6 +21,7 @@ discount; a bent part carries a press-brake setup; aluminium roughs faster than 
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 
 import cadquery as cq
@@ -191,12 +192,16 @@ MATERIALS = {  # density g/cm3, USD/kg small-qty stock, roughing cm3/min, finish
     "brass": Material("brass C360", 8.5, (12, 18), 9, 20, 2, "metal"),
     "copper": Material("copper", 8.96, (14, 22), 5, 12, 1.5, "metal"),
     "titanium": Material("titanium Ti-6Al-4V", 4.43, (45, 90), 1, 3, 2, "metal"),
-    "pom": Material("POM (acetal)", 1.41, (12, 22), 20, 30, 0, "plastic"),
-    "nylon": Material("PA12 nylon", 1.01, (60, 120), 20, 30, 0, "plastic"),
+    # CNC roughing/finishing rates for pom/nylon/abs are well above aluminium's (25/25): plastic stock cuts
+    # with far lower cutting forces, so a small shop runs much higher feeds/speeds and skips coolant -- a CNC
+    # acetal or nylon part should come out cheaper than the same part in aluminium, not priced the same (the
+    # old values, copied from the FDM/SLS rows, made CNC plastic price almost identical to CNC metal).
+    "pom": Material("POM (acetal)", 1.41, (12, 22), 45, 45, 0, "plastic"),
+    "nylon": Material("PA12 nylon", 1.01, (60, 120), 35, 40, 0, "plastic"),
     "petg": Material("PETG", 1.27, (20, 35), 20, 30, 0, "plastic"),
     "pla": Material("PLA", 1.24, (18, 30), 20, 30, 0, "plastic"),
-    "abs": Material("ABS", 1.04, (20, 35), 20, 30, 0, "plastic"),
-    "peek": Material("PEEK", 1.30, (150, 300), 12, 20, 0, "plastic"),
+    "abs": Material("ABS", 1.04, (20, 35), 35, 40, 0, "plastic"),
+    "peek": Material("PEEK", 1.30, (150, 300), 15, 22, 0, "plastic"),
 }
 KEYWORDS = [
     ("7075", "aluminium_7075"),
@@ -264,6 +269,14 @@ DEFAULT_MATERIAL = dict(
     sls_mjf="nylon",
     fdm="petg",
 )
+# When material_class="plastic" is given but no material string, CNC needs a plastic default too (it does
+# legitimately machine plastic stock): without this, "auto" + material_class "plastic" silently switched to
+# aluminium the moment CNC was the cheapest/only process without capability warnings (e.g. a thread callout
+# that pushes FDM/SLS out of contention).
+DEFAULT_MATERIAL_PLASTIC = dict(
+    cnc_milling="pom",
+    cnc_turning="pom",
+)
 
 
 # What a buyer should know before using a material: heat, sunlight, water, food contact, load. Typical values; check
@@ -312,13 +325,31 @@ def caveats(material_name: str, process: str) -> list[str]:
     return [*CAVEATS.get(material_name, []), *PROCESS_CAVEATS.get(process, [])]
 
 
-def material_for(name: str | None, process: str) -> tuple[Material, bool]:
-    """(material, guessed). Unknown names fall back to the usual material for the process."""
+# Alloy numbers KEYWORDS already recognises specifically (6061, 5052, 7075 aluminium; 304, 316 stainless).
+# A name carrying some OTHER 3-4 digit alloy number (e.g. "aluminium 1050", "steel 4140") still matches the
+# generic "alumin"/"steel" keyword, but it names a specific alloy this model does not model separately --
+# that must not be priced as if it were the given alloy with material_source "given"; it is a substitution.
+_ALLOY_NUM_RE = re.compile(r"\b\d{3,4}\b")
+_RECOGNISED_ALLOY_NUMBERS = frozenset(kw for kw, _ in KEYWORDS if kw[:1].isdigit())
+
+
+def material_for(
+    name: str | None, process: str, material_class: str | None = None
+) -> tuple[Material, bool]:
+    """(material, guessed). Unknown names fall back to the usual material for the process -- or, with
+    material_class="plastic" and a CNC process, to a machinable plastic instead of aluminium (CNC does cut
+    plastic stock; defaulting to metal there silently switches the material class the caller asked for)."""
     m = f"{(name or '').lower()} "
     for kw, key in KEYWORDS:
         if kw in m:
-            return MATERIALS[key], False
-    return MATERIALS[DEFAULT_MATERIAL[process]], True
+            unknown_alloy = any(
+                n not in _RECOGNISED_ALLOY_NUMBERS for n in _ALLOY_NUM_RE.findall(m)
+            )
+            return MATERIALS[key], unknown_alloy
+    default_key = (
+        DEFAULT_MATERIAL_PLASTIC.get(process) if material_class == "plastic" else None
+    )
+    return MATERIALS[default_key or DEFAULT_MATERIAL[process]], True
 
 
 def _bends(shape: cq.Shape, t: float) -> int:
@@ -459,10 +490,11 @@ def estimate(
     material: str | None = None,
     report: dict | None = None,
     thickness: float | None = None,
+    material_class: str | None = None,
 ) -> dict:
     """Rough price range per part and for the order, in the buyer's region currency."""
     reg = region_for(country)
-    mat, guessed = material_for(material, process)
+    mat, guessed = material_for(material, process, material_class)
     warnings: list[str] = []
     allowed = processes_for(material)
     if material and not guessed and allowed is not None and process not in allowed:
@@ -472,12 +504,15 @@ def estimate(
         )
         mat, guessed = MATERIALS[DEFAULT_MATERIAL[process]], True
     elif not material:
+        in_class = f" in {material_class}" if material_class else ""
         warnings.append(
-            f"No material given; priced as {mat.name}, the usual choice for {process}. Say the material "
-            "if the part must take heat, sun, load, chemicals or food contact."
+            f"No material given; priced as {mat.name}, the usual choice for {process}{in_class}. Say the "
+            "material if the part must take heat, sun, load, chemicals or food contact."
         )
     elif guessed:
-        warnings.append(f"Material '{material}' not recognised; priced as {mat.name}.")
+        warnings.append(
+            f"'{material}' is not an alloy/grade this model has its own rates for; priced as {mat.name}."
+        )
     q = max(int(quantity), 1)
     bb = shape.BoundingBox()
     dims = sorted((bb.xlen, bb.ylen, bb.zlen))
@@ -493,17 +528,6 @@ def estimate(
             stock = (bb.xlen + 4) * (bb.ylen + 4) * (bb.zlen + 4) / 1000
             facts = (report or {}).get("facts", {})
             setups = facts.get("setups_needed") or 2
-            # check_part's setups_needed counts the opposite (-Z) face as needing its own setup whenever the
-            # part has ANY feature on top, even if that opposite face is just the raw flat stock skin (nothing
-            # is actually cut there): a thin plate with through-holes/slots machines in one setup in practice
-            # (drill/mill from the top only; no flip needed to "reach" an unmachined flat underside). Narrow the
-            # discount to that exact case so a part that genuinely needs milling from the side keeps its setups.
-            if (
-                setups == 2
-                and set(facts.get("setup_directions") or []) == {"+Z", "-Z"}
-                and bb.zlen <= 0.3 * min(bb.xlen, bb.ylen)
-            ):
-                setups = 1
             prog_h = (0.4 + 0.2 * setups, 0.8 + 0.4 * setups)
             handling_min = 6 * setups
         else:
@@ -572,8 +596,15 @@ def estimate(
         kg = sheet_area * t / 10 * mat.density / 1000 * 1.43  # nesting waste
         material_cost = tuple(kg * p * reg.material / usd for p in mat.usd_per_kg)
         machine = tuple(minutes / 60 * r for r in reg.laser)
+        # Per-bend press-brake labour (loading the part, actuating the brake -- a few seconds each hit). This
+        # used to be a flat $3-15/bend PER PART at every quantity, with no batch discount at all, unlike every
+        # other setup-driven cost here -- a bent part kept adding a flat ~$18 (India ~Rs213) to every unit even
+        # at 500 pcs, dominating the price instead of shrinking like a real per-order brake setup does. A small
+        # batch (<=10 pcs) still pays close to the full per-bend fee (the brake really is reset for each short
+        # run), but past that it behaves like a per-order cost amortised over the extra pieces, same as `setup`
+        # above.
         extras = tuple(
-            bends * b * r / us
+            bends * b * r / us / max(q / 10, 1.0)
             for b, r, us in zip((3.0, 15.0), reg.laser, REGIONS["US"].laser)
         )
         assumptions.append(
@@ -624,6 +655,8 @@ def estimate(
         why.append(
             f"{ops['tight_features']} feature(s) with a tight tolerance (inspection)"
         )
+    if process == "laser_cut_bend" and bends:
+        why.append(f"{bends} bend(s) (press-brake setup, amortised per order)")
     per_part = (
         material_cost[0] + machine[0] + extras[0],
         material_cost[1] + machine[1] + extras[1],

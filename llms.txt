@@ -22,7 +22,7 @@ All dimensions are millimetres. Every result starts with a one-line `summary` yo
 - `check_assembly(parts, min_clearance_mm=0.1, allow_press?, name?, out_dir?)`: parts in assembled position (each `name` + one source, optional `placement` {`rotate_deg`, `translate`}); reports COLLISION (located, with overlap volume), TIGHT_CLEARANCE, ZERO_CLEARANCE (info: parts touch exactly; fine for resting faces, not for a pin that must slide), FLOATING_PART, every touching pair's gap, and writes the assembled STEP. List deliberate press fits in `allow_press`.
 - `request_quotes(parts, country, city?, deadline?, note?, max_makers=5, out_dir?)`: builds and checks the parts like `plan_project`, then returns a zip (STEPs, PDFs, DXFs, RFQ sheet), the makers to ask (shops in `city` first for each process they offer, then one-stop services; `no_local_maker_for` lists processes with no shop in that city) with their upload page and a ready-to-paste message each. `sent` is always false: the user uploads or pastes it.
 
-`callouts` (all of the above that take it): `[{"hole_dia": 2.5, "thread": "M3x0.5", "depth_mm"?: 6}, {"hole_dia": 22, "fit": "H7"}, {"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]`. Model a tapped hole at its tap-drill size. They go on the drawing, are checked against the holes and the process, and are priced (tapping, reaming, inspection). Logs one anonymous demand line (no files or personal data).
+`callouts` (all of the above that take it): `[{"hole_dia": 2.5, "thread": "M3x0.5", "depth_mm"?: 6}, {"hole_dia": 22, "fit": "H7"}, {"hole_dia": 4.0, "insert": "M3"}, {"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]`. Model a tapped hole at its tap-drill size (a hole at or above the screw's own diameter is a clearance hole, not a tap) and a heat-set/threaded insert at its install diameter. They go on the drawing, are checked against the holes and the process, and are priced (tapping, reaming, inspection). Logs one anonymous demand line (no files or personal data).
 
 When hosted, `build_part` and `code` parts are refused (no code execution), paths are ignored (send `step_base64`, max 3 MB, or `step_url` for a STEP URL the server returned earlier) and files come back as download URLs that expire after 24 hours.
 
@@ -47,7 +47,7 @@ Every issue has `code`, `severity` (error, warning, info), `message`, `fix`, and
 - INTERNAL_VOID: sealed cavity inside the part (error for machining and sheet, warning for SLS/MJF trapped powder, info for FDM).
 - HOLE_NEAR_EDGE: too little material between a hole and the nearest wall (sheet: under 1x thickness; others: under the wall minimum).
 - NO_SOLID: empty geometry or a STEP file with no solid.
-- THREAD_CANDIDATE (info: holes at tap-drill size with no callout), THREAD_DRILL_MISMATCH, THREAD_IN_PRINT, FIT_NOT_HELD, FEATURE_TOLERANCE_TIGHT, CALLOUT_NO_MATCH: from `callouts`.
+- THREAD_CANDIDATE (info: holes at tap-drill size with no callout), THREAD_DRILL_MISMATCH, THREAD_IN_PRINT, THREAD_SHALLOW (thread depth under about 1xD steel/1.5xD aluminium/2xD plastic), INSERT_HOLE_MISMATCH, FIT_NOT_HELD, FEATURE_TOLERANCE_TIGHT, CALLOUT_NO_MATCH: from `callouts`.
 - INVALID_SOLID, SOLID_COUNT, ZERO_VOLUME, SOLID_BLOCK (a failed shell), TOO_BIG, UNITS, HOLE_TOO_SMALL, TOLERANCE_TIGHT.
 
 ## Templates (defaults)
@@ -57,7 +57,7 @@ Every issue has `code`, `severity` (error, warning, info), `message`, `fix`, and
 - `enclosure` (sls_mjf): length 80, width 60, height 30, wall 2, corner_radius 4, boss_dia 6, boss_hole 2.5, boss_inset 6, cable_hole 8
 - `motor_plate` (laser_cut_bend): frame 17 or 23 (NEMA), or 1 for no motor pattern (corner holes only), width 60, height 60, thickness 3, mount_hole_dia 4.5, mount_hole_inset 6, corner_radius 3
 - `standoff` (cnc_turning): outer_dia 8, inner_dia 3.4, length 12, chamfer 0.4
-- `pcb_enclosure` (fdm): pcb_length 70, pcb_width 50, pcb_thickness 1.6, clearance 1.5, hole_inset 3.5, standoff_height 5, component_height 15, wall 2, floor 2, pilot_dia 2.5, boss_dia 6, cutout_width 12, cutout_height 7, cutout_offset 0, cutout_wall 0 (0=+X, 1=-X, 2=+Y, 3=-Y), boss_spacing_x 0, boss_spacing_y 0 (set both to an explicit hole pitch, e.g. 58 and 49 for a Raspberry Pi 4/5, instead of deriving from hole_inset)
+- `pcb_enclosure` (fdm): pcb_length 70, pcb_width 50, pcb_thickness 1.6, clearance 1.5, hole_inset 3.5, standoff_height 5, component_height 15, wall 2, floor 2, pilot_dia 2.5, boss_dia 6, cutout_width 12, cutout_height 7, cutout_offset 0, cutout_wall 0 (0=+X, 1=-X, 2=+Y, 3=-Y), boss_spacing_x 0, boss_spacing_y 0 (set both to an explicit hole pitch, e.g. 58 and 49 for a Raspberry Pi 4/5, instead of deriving from hole_inset), boss_offset_x 0, boss_offset_y 0 (shift that pitch off-centre; a Raspberry Pi 4/5 needs pcb_length 85, pcb_width 56, boss_spacing_x 58, boss_spacing_y 49, boss_offset_x -10, boss_offset_y 0, pilot_dia 2.1 for its M2.5 holes, 3.5 mm from one short edge)
 - `shelf_bracket` (cnc_milling): wall_leg 120, shelf_leg 120, width 30, thickness 5, gusset_thickness 5, gusset_size 80, hole_dia 5.5, inner_radius 3, material_id 0 (0=Al 6061-T6, 1=mild steel, 2=stainless 304; only changes the thickness rule, not the drawing/price material)
 - `d_shaft_knob` (fdm): knob_dia 30, height 18, shaft_dia 6, flat 4.5 (flat to far side), bore_depth 12, clearance 0.2, ribs 18, rib_depth 0.8, top_fillet 2
 

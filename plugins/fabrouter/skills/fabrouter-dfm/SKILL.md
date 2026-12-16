@@ -9,7 +9,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: VBOT Technologies
-  version: "0.3.10"
+  version: "0.3.11"
 ---
 
 # Designing parts that pass FabRouter's checks
@@ -26,6 +26,9 @@ server refuses code: there, use a template (`design_part`) or send a STEP file.
    that location, then build again. Stop when no issue has `"severity": "error"`.
 4. Model tapped holes at tap-drill size and put the thread in `callouts`, e.g.
    `[{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}]`.
+   A thread callout on a hole at or above the screw size is read as a clearance hole, not a tap.
+   Give tapped holes at least 1x the screw diameter of thread in steel, 1.5x in aluminium and 2x in
+   plastic, or use a through bolt or an insert (`{"hole_dia": 4.0, "insert": "M3"}`).
 
 ## The limits FabRouter checks
 
