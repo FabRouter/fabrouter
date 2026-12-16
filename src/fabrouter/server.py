@@ -138,7 +138,7 @@ Finish = Annotated[str | None, Field(description='Surface finish for the drawing
 MAKERS = json.loads((ROOT / "makers.json").read_text())
 MAX_STEP_BYTES = 3 * 1024 * 1024
 _FILE_ID = re.compile(r"^[0-9a-f]{32}$")
-_FILE_NAME = re.compile(r"^[A-Za-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|_preview\.png|\.py|\.zip|\.md)$")
+_FILE_NAME = re.compile(r"^[A-Za-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|_preview\.png|_views\.png|\.py|\.zip|\.md)$")
 
 # Set by main() when serving over HTTP.
 HOSTED: dict[str, Any] = {"on": False, "files_dir": None, "public_url": None, "bucket": None}
@@ -1613,6 +1613,46 @@ def check_quote(
                 cost_driver_savings=est.get("cost_driver_savings", []), questions_for_the_shop=questions,
                 lead_time_note=lead_note, unit_price_by_quantity=breaks,
                 note="A cost model, not a verdict on the shop: real prices commonly differ by +-50%.")
+
+
+@server.tool(title='Render views of a part',
+             annotations=_hints('Render views of a part', read_only=False, idempotent=True))
+def render_views(
+    step_path: StepPath = None,
+    step_base64: StepBase64 = None,
+    step_url: StepUrl = None,
+    section_axis: Annotated[str, Field(description="Axis the cross-section is normal to: 'x', 'y' or 'z'.")] = "y",
+    section_at: Annotated[float, Field(description="Where to cut, as a fraction of the part's extent along "
+                                                   "section_axis (0 to 1).")] = 0.5,
+    name: Annotated[str, Field(description="File name stem.")] = "part",
+    out_dir: OutDir = None,
+) -> dict:
+    """Look at a part before trusting it: one PNG with six views in a 3 x 2 grid (`layout`: iso, front, top /
+    right, iso from the back, and a cross-section with the cut face in orange). If you can see images, open
+    `files.views_png` and compare it with what was asked (hole count and placement, openings, wall thickness,
+    which side features are on) before checking, pricing or ordering. A wrong shape is cheapest to catch here.
+    Front looks along +Y, top looks down -Z, right looks along -X."""
+    from fabrouter import preview
+
+    if section_axis not in ("x", "y", "z"):
+        return {"error": "section_axis must be 'x', 'y' or 'z'"}
+    if isinstance(section_at, bool) or not isinstance(section_at, (int, float)) or not 0 < section_at < 1:
+        return {"error": "section_at must be a number between 0 and 1 (not 0 or 1)"}
+    shape, err = _load_step(step_path, step_base64, step_url)
+    if err:
+        return err
+    stem = re.sub(r"[^A-Za-z0-9_]+", "_", name).strip("_")[:40] or "part"
+    out, file_id = _out_dir(out_dir)
+    path = out / f"{stem}_views.png"
+    try:
+        info = preview.write_views(shape, str(path), section_axis, float(section_at))
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"could not render this part ({type(e).__name__})"}
+    bb = shape.BoundingBox()
+    return dict(files=_publish({"views_png": str(path)}, file_id), **info,
+                bbox_mm=[round(bb.xlen, 2), round(bb.ylen, 2), round(bb.zlen, 2)],
+                summary=f"6 views of a {bb.xlen:.1f} x {bb.ylen:.1f} x {bb.zlen:.1f} mm part; section normal to "
+                        f"{section_axis} at {info.get('section_at_mm', '?')} mm.")
 
 
 @server.tool(title='List the hardware a part needs',

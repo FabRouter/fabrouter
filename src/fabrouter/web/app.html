@@ -106,6 +106,10 @@
   @keyframes wipe { to { clip-path:inset(0 0 0 0); } }
   .files a { display:inline-flex; align-items:center; gap:6px; font:500 13px/1 var(--mono); text-decoration:none; border:1.5px solid var(--ink); padding:10px 12px; margin:0 8px 8px 0; min-height:40px; transition:background .2s var(--ease-snap), color .2s var(--ease-snap); }
   .files a:hover { background:var(--ink); color:var(--paper); }
+  .views-btn { font:500 13px/1 var(--mono); background:transparent; border:1px dashed var(--mute); color:var(--ink); padding:10px 12px; min-height:40px; cursor:pointer; text-align:left; transition:border-color .2s var(--ease); }
+  .views-btn:hover { border-color:var(--accent); color:var(--accent); }
+  .views-out img { width:100%; height:auto; border:1px solid var(--line); background:#fff; display:block; }
+  .views-out p { margin:6px 0 0; font-size:12.5px; color:var(--mute); }
   .files a.primary { background:var(--ink); color:var(--paper); }
   .files a.primary:hover { background:var(--accent); border-color:var(--accent); }
   dl.facts { display:grid; grid-template-columns:auto 1fr; gap:4px 14px; margin:0; font-size:14px; }
@@ -418,6 +422,19 @@
     }
     h += `<p class="note">FabRouter never contacts a shop. Upload the STEP and the PDF drawing on a shop's own site to get a real quote. ${esc(ec.note || "")}</p>`;
     $("#results").innerHTML = h;
+    document.querySelectorAll(".views-btn").forEach((b) => b.addEventListener("click", async () => {
+      const out = b.nextElementSibling;
+      b.disabled = true; b.textContent = "Rendering six views…";
+      try {
+        const v = await rpc("render_views", {step_url: b.dataset.step, name: b.dataset.name});
+        if (v.error) throw new Error(v.error);
+        out.innerHTML = `<img src="${esc(v.files.views_png)}" alt="Six views of ${esc(b.dataset.name)}: iso, front, top, right, back and a cross-section" width="962" height="641"><p>Top row: 3D, front, top. Bottom row: right side, 3D from behind, cross-section (cut face in orange, at ${esc(v.section_at_mm)} mm).</p>`;
+        b.remove();
+      } catch (err) {
+        b.disabled = false; b.textContent = "All views and a cross-section";
+        out.innerHTML = `<p>${esc(err.message)}</p>`;
+      }
+    }));
     $("#results").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"});
   }
 
@@ -452,6 +469,7 @@
             ${files.stl ? `<a href="${esc(files.stl)}" download>STL</a>` : ""}
             ${files.flat_dxf ? `<a href="${esc(files.flat_dxf)}" download>Flat pattern (DXF)</a>` : ""}
           </div>
+          ${files.step ? `<button type="button" class="views-btn" data-step="${esc(files.step)}" data-name="${esc(p.name)}">All views and a cross-section</button><div class="views-out"></div>` : ""}
           <dl class="facts">
             <dt>Size</dt><dd class="mono">${esc(bb)}</dd>
             ${f.mass_g ? `<dt>Mass</dt><dd class="mono">${esc(Math.round(f.mass_g))} g</dd>` : ""}

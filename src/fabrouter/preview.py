@@ -21,9 +21,25 @@ EDGE = np.array([40, 48, 60], dtype=np.float64)
 MAX_TRIANGLES = 60_000
 
 
-def _view_basis() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    toward_camera = np.array([1.0, -1.0, 1.0]) / np.sqrt(3.0)
-    right = np.cross(np.array([0.0, 0.0, 1.0]), toward_camera)
+CUT = np.array([194, 65, 12], dtype=np.float64)  # section faces, in the brand accent
+# name: (direction toward the camera, screen-up hint). Engineering views look along an axis.
+VIEWS: dict[str, tuple[tuple[float, float, float], tuple[float, float, float]]] = {
+    "iso": ((1.0, -1.0, 1.0), (0.0, 0.0, 1.0)),
+    "iso_back": ((-1.0, 1.0, 1.0), (0.0, 0.0, 1.0)),
+    "iso_below": ((1.0, -1.0, -1.0), (0.0, 0.0, 1.0)),
+    "front": ((0.0, -1.0, 0.0), (0.0, 0.0, 1.0)),
+    "back": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+    "right": ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+    "left": ((-1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+    "top": ((0.0, 0.0, 1.0), (0.0, 1.0, 0.0)),
+    "bottom": ((0.0, 0.0, -1.0), (0.0, -1.0, 0.0)),
+}
+
+
+def _view_basis(view: str = "iso") -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    d, up_hint = VIEWS[view]
+    toward_camera = np.array(d) / np.linalg.norm(d)
+    right = np.cross(np.array(up_hint), toward_camera)
     right /= np.linalg.norm(right)
     up = np.cross(toward_camera, right)
     return right, up, toward_camera
@@ -52,15 +68,17 @@ def _mesh(shape: cq.Shape) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return np.vstack(verts), np.vstack(tris), np.concatenate(face_ids)
 
 
-def render(shape: cq.Shape, width: int = WIDTH, height: int = HEIGHT) -> np.ndarray:
-    """An (height, width, 3) uint8 image of `shape`."""
+def render(shape: cq.Shape, width: int = WIDTH, height: int = HEIGHT, view: str = "iso",
+           highlight: set[int] | None = None) -> np.ndarray:
+    """An (height, width, 3) uint8 image of `shape` seen from `view` (a key of VIEWS). Faces whose 1-based index
+    is in `highlight` are drawn in the section colour."""
     verts, tris, fids = _mesh(shape)
     if (
         len(tris) > MAX_TRIANGLES
     ):  # keep hosted calls fast: draw the largest triangles first
         keep = np.argsort(-_areas(verts, tris))[:MAX_TRIANGLES]
         tris, fids = tris[keep], fids[keep]
-    right, up, toward = _view_basis()
+    right, up, toward = _view_basis(view)
     sx, sy, depth = verts @ right, verts @ up, verts @ toward
     span = max(sx.max() - sx.min(), sy.max() - sy.min(), 1e-9)
     scale = (
@@ -78,7 +96,7 @@ def render(shape: cq.Shape, width: int = WIDTH, height: int = HEIGHT) -> np.ndar
     a, b, c = verts[tris[:, 0]], verts[tris[:, 1]], verts[tris[:, 2]]
     normals = np.cross(b - a, c - a)
     normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
-    light = np.array([0.35, -0.55, 0.76])
+    light = 0.55 * toward + 0.45 * np.array([0.35, -0.55, 0.76]) / np.linalg.norm([0.35, -0.55, 0.76])
     light /= np.linalg.norm(light)
     shade = 0.38 + 0.62 * np.abs(normals @ light)
 
@@ -122,6 +140,9 @@ def render(shape: cq.Shape, width: int = WIDTH, height: int = HEIGHT) -> np.ndar
     img[:] = BG
     filled = fbuf > 0
     img[filled] = BODY * cbuf[filled][:, None] + (255 - BODY) * 0.12
+    if highlight:
+        cut = np.isin(fbuf, np.array(sorted(highlight), dtype=np.int32))
+        img[cut] = CUT * (0.55 + 0.45 * cbuf[cut][:, None])
     # outline: where the CAD face changes between neighbouring pixels, or the part meets the background
     edge = np.zeros_like(filled)
     for dy, dx in ((0, 1), (1, 0)):
@@ -155,6 +176,67 @@ def png_bytes(img: np.ndarray) -> bytes:
         + chunk(b"IDAT", zlib.compress(raw, 6))
         + chunk(b"IEND", b"")
     )
+
+
+def section(shape: cq.Shape, axis: str = "y", at: float = 0.5) -> tuple[cq.Shape, set[int], float]:
+    """Cut `shape` by the plane normal to `axis` at fraction `at` of its extent, keeping the half on the camera's
+    far side for the matching view. Returns (cut shape, 1-based indices of the faces on the cut plane, plane
+    coordinate in mm)."""
+    bb = shape.BoundingBox()
+    lo, hi = {"x": (bb.xmin, bb.xmax), "y": (bb.ymin, bb.ymax), "z": (bb.zmin, bb.zmax)}[axis]
+    c = lo + (hi - lo) * at
+    big = 4 * max(bb.xlen, bb.ylen, bb.zlen, 1.0)
+    centre = [(bb.xmin + bb.xmax) / 2, (bb.ymin + bb.ymax) / 2, (bb.zmin + bb.zmax) / 2]
+    i = "xyz".index(axis)
+    # Remove the half nearer the camera of SECTION_VIEW[axis]: left and front look from -x / -y, top from +z.
+    centre[i] = c + big / 2 if axis == "z" else c - big / 2
+    box = cq.Solid.makeBox(big, big, big, cq.Vector(centre[0] - big / 2, centre[1] - big / 2, centre[2] - big / 2))
+    cut = shape.cut(box)
+    tol = max(1e-4 * big, 1e-3)
+    faces = set()
+    for k, f in enumerate(cut.Faces(), start=1):
+        fb = f.BoundingBox()
+        span = {"x": fb.xlen, "y": fb.ylen, "z": fb.zlen}[axis]
+        mid = {"x": (fb.xmin + fb.xmax) / 2, "y": (fb.ymin + fb.ymax) / 2, "z": (fb.zmin + fb.zmax) / 2}[axis]
+        if span < tol and abs(mid - c) < tol:
+            faces.add(k)
+    return cut, faces, c
+
+
+# The view that looks straight at each section's cut face.
+SECTION_VIEW = {"x": "left", "y": "front", "z": "top"}
+SHEET = (("iso", "front", "top"), ("right", "iso_back", "section"))
+
+
+def views_sheet(shape: cq.Shape, cell: int = 320, section_axis: str = "y", at: float = 0.5) -> tuple[np.ndarray, dict]:
+    """A 3 x 2 sheet of views (layout in SHEET) with a 1 px rule between cells. Returns (image, info)."""
+    rows, cols = len(SHEET), len(SHEET[0])
+    img = np.empty((rows * cell + rows - 1, cols * cell + cols - 1, 3), dtype=np.uint8)
+    img[:] = np.array([217, 213, 202], dtype=np.uint8)
+    info: dict = {"layout": [list(r) for r in SHEET], "section_axis": section_axis}
+    for r, row in enumerate(SHEET):
+        for c, name in enumerate(row):
+            if name == "section":
+                try:
+                    cut, faces, at_mm = section(shape, section_axis, at)
+                    tile = render(cut, cell, cell, SECTION_VIEW[section_axis], faces)
+                    info["section_at_mm"] = round(at_mm, 2)
+                    info["section_faces"] = len(faces)
+                except Exception as e:  # noqa: BLE001 - a failed cut must not lose the other views
+                    tile = render(shape, cell, cell, "bottom")
+                    info["section_error"] = f"{type(e).__name__}; showing the bottom view instead"
+                    info["layout"][r][c] = "bottom"
+            else:
+                tile = render(shape, cell, cell, name)
+            img[r * (cell + 1): r * (cell + 1) + cell, c * (cell + 1): c * (cell + 1) + cell] = tile
+    return img, info
+
+
+def write_views(shape: cq.Shape, path: str, section_axis: str = "y", at: float = 0.5) -> dict:
+    img, info = views_sheet(shape, section_axis=section_axis, at=at)
+    with open(path, "wb") as fh:
+        fh.write(png_bytes(img))
+    return info
 
 
 def write_png(shape: cq.Shape, path: str) -> str:
