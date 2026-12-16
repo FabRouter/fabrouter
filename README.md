@@ -9,6 +9,7 @@ FabRouter gives AI agents (Claude Code, Cursor, Codex, ChatGPT and others) what 
 
 - **Build from your agent's own code**: CadQuery or build123d scripts become STEP, STL and a PDF drawing in one call.
 - **Check a quote you already have**: paste a shop's price and FabRouter says whether it is low, in range or high for that part, what explains it, and what to ask the shop.
+- **Stop paying for tolerances you don't need**: FabRouter says which holes need a fit or thread class and which a general ISO 2768 tolerance covers, and what a blanket tight tolerance adds to the price.
 - **See what was built**: every part also comes back with a shaded preview image (`preview_png`), so the agent and you can catch a wrong shape before paying for it.
 - **Real hole patterns for real parts**: a `mount` feature places the holes of a NEMA motor, fan, bearing seat, aluminium extrusion or Raspberry Pi from their standards, instead of guessed dimensions.
 - **Sheet metal that unfolds**: bent sheet parts come with a flat-pattern DXF (bend lines on their own layer) and bend checks: sharp bends, flanges too short to bend, holes too close to a bend.
@@ -149,6 +150,7 @@ The hosted server does not run code. It makes new parts from the templates, or f
 | `compare_processes` | Checks a STEP against every process, estimates each one it passes and recommends the cheapest for your quantity and country |
 | `make_drawing` | Dimensioned PDF shop drawing for any STEP |
 | `check_quote` | Is a shop's quote fair? Compares it with the cost model for the same part and explains the gap, with questions to ask the shop |
+| `suggest_tolerances` | Which features need a tight tolerance and which a general one covers: ISO 2768 class, thread and fit callouts per hole, and what a blanket tight tolerance adds to the price |
 | `list_standard_parts` | Mounting patterns of motors, fans, bearings, extrusion and boards, placed with a `mount` feature |
 | `list_templates` | Templates with their process, material and adjustable parameters |
 | `design_part` | Builds a part from a template, exports STEP, STL, a PDF drawing (plus a flat DXF for sheet metal), and runs the checker. Optional `features` adds no-code holes, slots and pockets |

@@ -1606,6 +1606,70 @@ def check_quote(
                 note="A cost model, not a verdict on the shop: real prices commonly differ by +-50%.")
 
 
+@server.tool(title='Suggest tolerances for a part',
+             annotations=_hints('Suggest tolerances for a part', read_only=True, idempotent=True))
+def suggest_tolerances(
+    process: ProcessAuto = "auto",
+    step_path: StepPath = None,
+    step_base64: StepBase64 = None,
+    step_url: StepUrl = None,
+    material: Material = None,
+    quantity: Quantity = 1,
+    country: Country = "US",
+    tolerance_mm: Tolerance = None,
+    callouts: Callouts = None,
+) -> dict:
+    """Which features of a part need a tight tolerance, and which a general one covers. Gives the general
+    tolerance for the title block (ISO 2768 class by process), classifies every hole size (tapped thread,
+    screw clearance, likely bearing seat, or a question when a shaft or dowel might go there), returns
+    `callouts_to_add` ready to pass as `callouts` to the drawing and price tools, and, when `tolerance_mm` is a
+    blanket value, says whether it is tighter than the part needs and what it adds to the estimated price.
+    Tight tolerances on everything are a common reason quotes come back expensive. Advice only: nothing is
+    changed, and unclear holes come back as `questions` rather than guesses."""
+    from fabrouter import tolerances
+    from fabrouter.callouts import normalize
+
+    shape, err = _load_step(step_path, step_base64, step_url)
+    if err:
+        return err
+    co, cerr = normalize(callouts)
+    if cerr:
+        return {"error": cerr}
+    q, qerr = _quantity(quantity)
+    if qerr:
+        return qerr
+    if process == "auto":
+        r = _rank_processes(shape, None, None, None, q, country, material, co)
+        process = r["recommended"] or "cnc_milling"
+    elif process not in checker.PROCESS_RULES:
+        return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
+    advice = tolerances.advise(shape, process, tolerance_mm, co)
+    if tolerance_mm is not None and advice["blanket_tolerance"]:
+        tight = _price(shape, process, q, country, material,
+                       checker.check(shape, process, tolerance_mm, callouts=co, material=material), None)
+        general = advice["general_tolerance"]["at_largest_size"]["plus_minus_mm"]
+        loose = _price(shape, process, q, country, material,
+                       checker.check(shape, process, general, callouts=co + advice["callouts_to_add"],
+                                     material=material), None)
+        if tight and loose:
+            t_mid = (tight["total"][0] + tight["total"][1]) / 2
+            l_mid = (loose["total"][0] + loose["total"][1]) / 2
+            if t_mid > 0:
+                advice["blanket_tolerance"]["price_effect"] = dict(
+                    with_blanket_total=tight["total"], with_suggested_total=loose["total"],
+                    currency=tight["currency"], saving_pct=round(100 * (t_mid - l_mid) / t_mid))
+    tight_n = advice["tight_features"]
+    summary = (f"{advice['general_tolerance']['standard']} for {process}; "
+               f"{len(advice['holes'])} hole size(s) checked, {len(advice['callouts_to_add'])} callout(s) to add"
+               + (f", {tight_n} needing a fit" if tight_n else "")
+               + (f", {len(advice['questions'])} question(s) for the designer" if advice["questions"] else "")
+               + ".")
+    eff = (advice.get("blanket_tolerance") or {}).get("price_effect")
+    if eff and eff["saving_pct"] > 0:
+        summary += f" Dropping the blanket tolerance saves about {eff['saving_pct']}% on this estimate."
+    return dict(summary=summary, process=process, **advice)
+
+
 @server.tool(title='Make a PDF shop drawing', annotations=_hints('Make a PDF shop drawing', read_only=False, idempotent=True))
 def make_drawing(
     step_path: StepPath = None,
