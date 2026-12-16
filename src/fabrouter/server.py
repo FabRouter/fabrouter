@@ -138,7 +138,7 @@ Finish = Annotated[str | None, Field(description='Surface finish for the drawing
 MAKERS = json.loads((ROOT / "makers.json").read_text())
 MAX_STEP_BYTES = 3 * 1024 * 1024
 _FILE_ID = re.compile(r"^[0-9a-f]{32}$")
-_FILE_NAME = re.compile(r"^[A-Za-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|\.py|\.zip|\.md)$")
+_FILE_NAME = re.compile(r"^[A-Za-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|_preview\.png|\.py|\.zip|\.md)$")
 
 # Set by main() when serving over HTTP.
 HOSTED: dict[str, Any] = {"on": False, "files_dir": None, "public_url": None, "bucket": None}
@@ -552,6 +552,9 @@ def find_makers(
     )
 
 
+# Errors that say the part is the wrong kind for a process (not a fixable detail): a solid block is "not sheet".
+WRONG_PROCESS = {"NOT_SHEET", "NOT_TURNABLE", "SHEET_TOO_THICK", "SHEET_THICK", "CLOSED_SECTION", "NO_FLAT_PATTERN",
+                 "TOO_BIG", "SOLID_BLOCK"}
 PROCESS_PREFERENCE = ["laser_cut_bend", "fdm", "sls_mjf", "cnc_turning", "cnc_milling"]  # typical cost, 1-50 pcs
 MATERIAL_PROCESSES = {
     "metal": {"cnc_milling", "cnc_turning", "laser_cut_bend"},
@@ -943,7 +946,13 @@ def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: f
                    f"({', '.join(f'{p} is cheaper but warns {misfit(p)}' for p in cheaper)})")
         if not material and not material_class and best in ("fdm", "sls_mjf"):
             why += ". No material was given, so plastic printing won; give material (e.g. 'aluminium 6061') if it must be metal"
-    return dict(recommended=best, why=why, table=table)
+    closest = best or min(table, key=lambda p: (bool(set(table[p]["errors"]) & WRONG_PROCESS),
+                                                len(table[p]["errors"]), PROCESS_PREFERENCE.index(p)),
+                          default="cnc_milling")
+    if not best and table:
+        why = (f"no process passes yet; {closest} is the closest (fewest errors, and the part's shape suits it): "
+               "fix its errors, or see table for the others")
+    return dict(recommended=best, closest=closest, why=why, table=table)
 
 
 def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, material: str = "unspecified",
@@ -1285,7 +1294,7 @@ def build_part(
     if process == "auto":
         ranking = _rank_processes(shape, tolerance_mm, thickness_mm, material_class, quantity, country,
                                   material if material != "unspecified" else None, callouts)
-        process = ranking["recommended"] or next(iter(ranking["table"]), "cnc_milling")
+        process = ranking["recommended"] or ranking["closest"]
         report = ranking["table"][process]["report"] if process in ranking["table"] else None
     files, report = _finish(shape, n, process, out, material=material, quantity=quantity,
                             tolerance_mm=tolerance_mm, thickness_mm=thickness_mm,
@@ -1368,7 +1377,7 @@ def custom_part(
     ranking, check = None, None
     if process == "auto":
         ranking = _rank_processes(shape, tolerance_mm, thickness_mm, material_class, q, country, material, co)
-        process = ranking["recommended"] or next(iter(ranking["table"]), "cnc_milling")
+        process = ranking["recommended"] or ranking["closest"]
         check = ranking["table"][process]["report"] if process in ranking["table"] else None
     files, check = _finish(shape, n, process, out, material=material or "unspecified", quantity=q,
                            tolerance_mm=tolerance_mm, thickness_mm=thickness_mm, finish=finish or "-",
@@ -1636,7 +1645,7 @@ def list_hardware(
         return qerr
     if process == "auto":
         r = _rank_processes(shape, None, None, None, q, "US", None, co)
-        process = r["recommended"] or "cnc_milling"
+        process = r["recommended"] or r["closest"]
     elif process not in checker.PROCESS_RULES:
         return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
     b = hardware.bill(shape, process, co)
@@ -1681,7 +1690,7 @@ def suggest_tolerances(
         return qerr
     if process == "auto":
         r = _rank_processes(shape, None, None, None, q, country, material, co)
-        process = r["recommended"] or "cnc_milling"
+        process = r["recommended"] or r["closest"]
     elif process not in checker.PROCESS_RULES:
         return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
     advice = tolerances.advise(shape, process, tolerance_mm, co)
@@ -2034,7 +2043,7 @@ def plan_project(
         if proc == "auto":
             rk = _rank_processes(shape, tol, th, mclass, qty, c, material if material != "unspecified" else None,
                                  spec["callouts"])
-            proc = rk["recommended"] or next(iter(rk["table"]), "cnc_milling")
+            proc = rk["recommended"] or rk["closest"]
             report = rk["table"][proc]["report"]
             row["process_ranking"] = {p: dict(ok=t["ok"], errors=t["errors"]) for p, t in rk["table"].items()}
         elif proc not in checker.PROCESS_RULES:
@@ -2250,6 +2259,17 @@ async def get_file(request: Request) -> Response:
 @server.custom_route("/healthz", methods=["GET"])
 async def healthz(request: Request) -> Response:
     return JSONResponse({"ok": True, "version": __version__})
+
+
+_WEB_APP = pathlib.Path(__file__).with_name("web") / "app.html"
+
+
+@server.custom_route("/app", methods=["GET"])
+async def web_app(request: Request) -> Response:
+    """The free web app: a page that calls this server's own tools over /mcp, for people without an MCP client."""
+    return Response(_WEB_APP.read_text(encoding="utf-8"), media_type="text/html; charset=utf-8",
+                    headers={"Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff",
+                             "Referrer-Policy": "strict-origin-when-cross-origin"})
 
 
 REPO_URL = "https://github.com/FabRouter/fabrouter"

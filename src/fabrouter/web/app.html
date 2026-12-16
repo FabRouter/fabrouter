@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FabRouter: check, draw and price a part for free</title>
+<meta name="description" content="Drop a STEP file and get manufacturability checks, a shop drawing, a price range, tolerance advice, the hardware list and shops that ship to you. Free, no sign-up, open source.">
+<meta property="og:title" content="FabRouter: will your part get made?">
+<meta property="og:description" content="Drop a STEP file: manufacturability checks, a PDF shop drawing, a price range and shops that ship to you. Free, no sign-up.">
+<meta property="og:image" content="https://fabrouter.github.io/fabrouter/jet.png">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper:#f6f4ee; --ink:#16181b; --mute:#5d6168; --line:#d9d5ca; --accent:#c2410c; --sheet:#fbfaf6;
+    --ok:#3f6212; --warn:#a16207;
+    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    --sans: "IBM Plex Sans", ui-sans-serif, -apple-system, "Segoe UI", sans-serif;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-snap: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  * { box-sizing:border-box; }
+  html { -webkit-text-size-adjust:100%; }
+  body { margin:0; color:var(--ink); font:16px/1.6 var(--sans); font-weight:400;
+         background:var(--paper);
+         background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+         background-size: 48px 48px; background-position: -1px -1px; }
+  body::before { content:""; position:fixed; inset:0; background:linear-gradient(180deg, rgba(246,244,238,.86), rgba(246,244,238,.97) 40%); pointer-events:none; z-index:-1; }
+  a { color:var(--ink); }
+  a:hover { color:var(--accent); }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .skip { position:absolute; left:-999px; top:8px; background:var(--ink); color:var(--paper); padding:8px 12px; z-index:10; }
+  .skip:focus { left:8px; }
+  .wrap { max-width:1180px; margin:0 auto; padding:0 clamp(16px, 4vw, 40px); }
+  .mono, .label { font-family:var(--mono); }
+  .label { font-size:11.5px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:var(--mute); }
+
+  header.top { display:flex; justify-content:space-between; align-items:center; padding:20px 0; border-bottom:1px solid var(--line); }
+  .brand { font:600 14px/1 var(--mono); letter-spacing:.08em; text-transform:uppercase; text-decoration:none; display:flex; gap:10px; align-items:center; }
+  .brand i { width:10px; height:10px; background:var(--accent); display:inline-block; }
+  nav a { text-decoration:none; margin-left:22px; font-size:14px; }
+
+  .hero { display:grid; grid-template-columns: minmax(0,1.05fr) minmax(0,1fr); grid-template-areas:"intro panel" "gets panel"; column-gap:clamp(28px,5vw,72px); row-gap:0; padding:clamp(36px,7vw,88px) 0 clamp(28px,5vw,56px); align-items:start; }
+  .intro { grid-area:intro; } .panel { grid-area:panel; } .gets { grid-area:gets; }
+  h1 { font-weight:300; font-size:clamp(42px, 6.4vw, 92px); line-height:.94; letter-spacing:-.045em; margin:14px 0 22px; text-wrap:balance; }
+  h1 em { font-style:normal; font-weight:600; color:var(--accent); }
+  .lede { font-size:clamp(17px,1.5vw,19px); color:var(--mute); max-width:32em; margin:0 0 26px; font-weight:300; }
+  .gets { list-style:none; padding:0; margin:0; display:grid; grid-template-columns:1fr 1fr; border-top:1px solid var(--line); }
+  .gets li { padding:10px 0; border-bottom:1px solid var(--line); font-size:14.5px; display:flex; gap:10px; }
+  .gets li span { font:500 11px/1.9 var(--mono); color:var(--accent); }
+
+  /* The input panel is drawn as a sheet with a title-block edge. */
+  .panel { background:var(--sheet); border:1.5px solid var(--ink); position:relative; box-shadow: 8px 8px 0 -1px var(--paper), 8px 8px 0 0 var(--ink); }
+  .panel-head { display:flex; justify-content:space-between; border-bottom:1.5px solid var(--ink); }
+  .panel-head div { padding:9px 14px; }
+  .panel-head div + div { border-left:1.5px solid var(--ink); }
+  .drop { margin:18px; border:1.5px dashed var(--mute); min-height:188px; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:22px; cursor:pointer; transition:background .3s var(--ease), border-color .3s var(--ease); }
+  .drop:hover, .drop.over { background:#fff; border-color:var(--accent); }
+  .drop strong { font-size:19px; font-weight:600; letter-spacing:-.01em; }
+  .drop p { margin:6px 0 0; color:var(--mute); font-size:14px; }
+  .drop .file { font-family:var(--mono); font-size:13px; color:var(--accent); margin-top:10px; word-break:break-all; }
+  .fields { display:grid; grid-template-columns:1fr 1fr 1.3fr; border-top:1.5px solid var(--ink); }
+  .fields label { display:block; padding:10px 14px 12px; }
+  .fields label + label { border-left:1.5px solid var(--ink); }
+  .fields select, .fields input { display:block; width:100%; margin-top:4px; font:500 15px/1.3 var(--sans); color:var(--ink); background:transparent; border:0; border-bottom:1px solid var(--line); padding:4px 0; border-radius:0; min-height:32px; }
+  .go { display:flex; border-top:1.5px solid var(--ink); }
+  .go button { flex:1; min-height:56px; font:600 15px/1 var(--mono); letter-spacing:.08em; text-transform:uppercase; border:0; background:var(--ink); color:var(--paper); cursor:pointer; transition:background .25s var(--ease-snap); }
+  .go button:hover:not(:disabled) { background:var(--accent); }
+  .go button:active:not(:disabled) { transform:translateY(1px); }
+  .go button:disabled { background:var(--mute); cursor:not-allowed; }
+  .samples { padding:12px 18px 16px; border-top:1px solid var(--line); font-size:14px; color:var(--mute); }
+  .samples button { font:500 13px/1 var(--sans); background:transparent; border:1px solid var(--line); color:var(--ink); padding:8px 11px; margin:6px 6px 0 0; cursor:pointer; min-height:34px; transition:border-color .2s var(--ease), transform .2s var(--ease); }
+  .samples button:hover { border-color:var(--accent); transform:translateX(2px); }
+  .privacy { font-size:12.5px; color:var(--mute); margin:22px 2px 0; }
+
+  #status { min-height:24px; }
+  .working { display:flex; gap:14px; align-items:center; padding:22px 0; font-family:var(--mono); font-size:14px; border-top:1px solid var(--line); }
+  .working .bar { flex:1; height:2px; background:var(--line); overflow:hidden; position:relative; }
+  .working .bar::after { content:""; position:absolute; inset:0 auto 0 0; width:30%; background:var(--accent); animation:slide 1.3s var(--ease) infinite; }
+  @keyframes slide { from { transform:translateX(-100%);} to { transform:translateX(340%);} }
+  .err { border:1.5px solid var(--accent); background:#fff; padding:14px 16px; margin:16px 0; }
+
+  /* Results: one traveller sheet per part. */
+  .results { padding-bottom:40px; }
+  .order { display:grid; grid-template-columns: repeat(4, minmax(0,1fr)); border:1.5px solid var(--ink); background:var(--sheet); margin:8px 0 30px; }
+  .order > div { padding:14px 16px; }
+  .order > div + div { border-left:1.5px solid var(--ink); }
+  .big { font:500 clamp(22px,2.4vw,30px)/1.1 var(--mono); letter-spacing:-.02em; margin-top:6px; }
+  .sheet { border:1.5px solid var(--ink); background:var(--sheet); margin:0 0 34px; animation:rise .7s var(--ease) both; }
+  @keyframes rise { from { opacity:0; transform:translateY(14px);} to { opacity:1; transform:none; } }
+  .sheet-head { display:flex; flex-wrap:wrap; align-items:stretch; border-bottom:1.5px solid var(--ink); }
+  .sheet-head > div { padding:10px 16px; border-right:1.5px solid var(--ink); }
+  .sheet-head > div:last-child { border-right:0; margin-left:auto; }
+  .sheet-head h2 { margin:2px 0 0; font-size:22px; font-weight:600; letter-spacing:-.015em; }
+  .badge { display:inline-block; font:600 12px/1 var(--mono); letter-spacing:.1em; text-transform:uppercase; padding:8px 10px; margin-top:6px; }
+  .badge.ok { background:var(--ok); color:#fff; }
+  .badge.blocked { background:var(--accent); color:#fff; }
+  .sheet-body { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); }
+  .view { border-right:1.5px solid var(--ink); padding:18px; display:flex; flex-direction:column; gap:12px; }
+  .view figure { margin:0; background:#fff; border:1px solid var(--line); aspect-ratio:4/3; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+  .view figure img { width:100%; height:100%; object-fit:contain; clip-path:inset(0 100% 0 0); animation:wipe .9s var(--ease) .15s forwards; }
+  @keyframes wipe { to { clip-path:inset(0 0 0 0); } }
+  .files a { display:inline-flex; align-items:center; gap:6px; font:500 13px/1 var(--mono); text-decoration:none; border:1.5px solid var(--ink); padding:10px 12px; margin:0 8px 8px 0; min-height:40px; transition:background .2s var(--ease-snap), color .2s var(--ease-snap); }
+  .files a:hover { background:var(--ink); color:var(--paper); }
+  .files a.primary { background:var(--ink); color:var(--paper); }
+  .files a.primary:hover { background:var(--accent); border-color:var(--accent); }
+  dl.facts { display:grid; grid-template-columns:auto 1fr; gap:4px 14px; margin:0; font-size:14px; }
+  dl.facts dt { font:500 12px/1.9 var(--mono); color:var(--mute); text-transform:uppercase; letter-spacing:.06em; }
+  dl.facts dd { margin:0; }
+  .info > section { padding:16px 18px; border-bottom:1px solid var(--line); }
+  .info > section:last-child { border-bottom:0; }
+  .info h3 { margin:0 0 10px; }
+  .price { display:flex; gap:28px; flex-wrap:wrap; align-items:baseline; }
+  .price .big { color:var(--ink); }
+  table { width:100%; border-collapse:collapse; font-size:14px; margin-top:10px; }
+  th, td { text-align:left; padding:7px 8px 7px 0; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font:600 11px/1.4 var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--mute); }
+  td.num { font-family:var(--mono); white-space:nowrap; }
+  ul.issues { list-style:none; margin:0; padding:0; }
+  ul.issues li { padding:10px 0; border-bottom:1px dashed var(--line); }
+  ul.issues li:last-child { border-bottom:0; }
+  .sev { font:600 10.5px/1 var(--mono); letter-spacing:.1em; text-transform:uppercase; padding:4px 6px; margin-right:8px; vertical-align:2px; border:1px solid currentColor; }
+  .sev.error { color:var(--accent); }
+  .sev.warning { color:var(--warn); }
+  .sev.info { color:var(--mute); }
+  .fix { color:var(--mute); font-size:14px; margin-top:3px; }
+  .fix b { color:var(--ink); font-weight:500; }
+  .chips span { display:inline-block; font:500 12px/1 var(--mono); border:1px solid var(--line); padding:6px 8px; margin:0 6px 6px 0; }
+  .chips span.pass { border-color:var(--ok); color:var(--ok); }
+  .chips span.fail { color:var(--mute); text-decoration:line-through; }
+  .chips span.used { background:var(--ink); color:var(--paper); border-color:var(--ink); text-decoration:none; }
+  .muted { color:var(--mute); }
+  .small { font-size:13.5px; }
+  .makers { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(260px,100%),1fr)); gap:0; border:1.5px solid var(--ink); background:var(--sheet); }
+  .makers div { padding:12px 16px; border-right:1px solid var(--line); border-bottom:1px solid var(--line); font-size:14.5px; }
+  .makers div small { display:block; color:var(--mute); font-size:12.5px; }
+  .note { font-size:13.5px; color:var(--mute); margin:12px 0 0; max-width:62em; }
+
+  section.how { border-top:1px solid var(--line); padding:clamp(40px,6vw,72px) 0; display:grid; grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr); gap:clamp(24px,5vw,64px); }
+  section.how h2 { font-weight:300; font-size:clamp(30px,3.6vw,48px); line-height:1; letter-spacing:-.035em; margin:10px 0 0; }
+  pre { font:13.5px/1.5 var(--mono); background:var(--sheet); border:1.5px solid var(--ink); padding:14px 16px; overflow-x:auto; margin:10px 0 14px; }
+  footer { border-top:1px solid var(--line); padding:26px 0 48px; color:var(--mute); font-size:13.5px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+  footer a { color:var(--mute); }
+
+  @media (max-width: 900px) {
+    .sheet-body, section.how { grid-template-columns:1fr; }
+    .hero { grid-template-columns:1fr; grid-template-areas:"intro" "panel" "gets"; row-gap:28px; }
+    .view { border-right:0; border-bottom:1.5px solid var(--ink); }
+    .order { grid-template-columns:1fr 1fr; }
+    .order > div:nth-child(3) { border-left:0; }
+    .order > div:nth-child(n+3) { border-top:1.5px solid var(--ink); }
+  }
+  @media (max-width: 560px) {
+    .fields { grid-template-columns:1fr 1fr; }
+    .fields label:nth-child(3) { grid-column:1 / -1; border-left:0; border-top:1.5px solid var(--ink); }
+    .gets { grid-template-columns:1fr; }
+    nav a:not(:last-child) { display:none; }
+    .sheet-head > div:last-child { margin-left:0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; }
+    .view figure img { clip-path:none; }
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the tool</a>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="/app"><i aria-hidden="true"></i>FabRouter</a>
+    <nav aria-label="Main">
+      <a href="#agents">For AI agents</a>
+      <a href="https://github.com/FabRouter/fabrouter">Source</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <div class="hero">
+      <div class="intro">
+        <div class="label" style="color:var(--accent)">Free · no sign-up · open source</div>
+        <h1>Will your part <em>get made?</em></h1>
+        <p class="lede">Drop the STEP file from any CAD tool. In about a minute you get what a shop would tell you after a week of emails, before you send anything to anyone.</p>
+      </div>
+        <ul class="gets">
+          <li><span>01</span>Manufacturability checks, each with a fix</li>
+          <li><span>02</span>The cheapest process it passes</li>
+          <li><span>03</span>A dimensioned PDF shop drawing</li>
+          <li><span>04</span>A price range and lead time</li>
+          <li><span>05</span>Which tolerances actually matter</li>
+          <li><span>06</span>Screws, inserts and bearings it needs</li>
+          <li><span>07</span>Assemblies split into parts</li>
+          <li><span>08</span>Shops that ship to you</li>
+        </ul>
+
+      <form class="panel" id="form" novalidate>
+        <div class="panel-head label"><div>Part</div><div>Sheet 1 / 1</div></div>
+        <div class="drop" id="drop" tabindex="0" role="button" aria-describedby="drop-help">
+          <strong>Drop a STEP file here</strong>
+          <p id="drop-help">or click to choose one · .step or .stp, up to 3 MB · a single part or a whole assembly</p>
+          <div class="file" id="fname" aria-live="polite"></div>
+          <input type="file" id="file" accept=".step,.stp,.STEP,.STP" hidden>
+        </div>
+        <div class="fields">
+          <label><span class="label">Quantity</span>
+            <input id="qty" type="number" min="1" max="100000" step="1" value="10" inputmode="numeric"></label>
+          <label><span class="label">Ship to</span>
+            <select id="country">
+              <option value="IN">India (INR)</option>
+              <option value="US">United States (USD)</option>
+              <option value="GB">United Kingdom</option>
+              <option value="DE">Germany (EUR)</option>
+              <option value="FR">France (EUR)</option>
+              <option value="NL">Netherlands (EUR)</option>
+              <option value="CA">Canada</option>
+              <option value="AU">Australia</option>
+            </select></label>
+          <label><span class="label">Material</span>
+            <select id="material">
+              <option value="">Best fit (any)</option>
+              <option value="aluminium 6061">Aluminium 6061</option>
+              <option value="mild steel">Mild steel</option>
+              <option value="stainless 304">Stainless 304</option>
+              <option value="PA12">Nylon PA12 (printed)</option>
+              <option value="PLA">PLA (printed)</option>
+            </select></label>
+        </div>
+        <div class="go"><button type="submit" id="go" disabled>Check this part</button></div>
+        <div class="samples">No file to hand? Try a sample:
+          <div>
+            <button type="button" data-sample="motor">NEMA 17 motor plate</button>
+            <button type="button" data-sample="pi">Raspberry Pi 4 case</button>
+            <button type="button" data-sample="bracket">L-bracket</button>
+          </div>
+        </div>
+      </form>
+    </div>
+
+    <div id="status" aria-live="polite"></div>
+    <div id="results" class="results"></div>
+
+    <section class="how" id="agents">
+      <div>
+        <div class="label" style="color:var(--accent)">For AI agents</div>
+        <h2>The same engine, as an MCP server.</h2>
+      </div>
+      <div>
+        <p>Everything on this page is one MCP server your agent can call: Claude, ChatGPT, Cursor, Codex and others. It can also design the part from a description (templates, standard-part mounts, no-code custom parts), check assemblies and write quote packs.</p>
+        <pre>https://fabrouter.vbottechnologies.com/mcp</pre>
+        <p class="small muted">Or run it on your own machine: <span class="mono">pip install fabrouter</span>. Setup for each client is in the <a href="https://github.com/FabRouter/fabrouter#readme">README</a>.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span>FabRouter is open source (Apache-2.0). Estimates come from a cost model, not a shop: real quotes commonly differ by ±50%.</span>
+    <span><a href="https://github.com/FabRouter/fabrouter">GitHub</a> · <a href="https://github.com/FabRouter/fabrouter/issues">Report a problem</a></span>
+  </footer>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  const MAX = 3 * 1024 * 1024;
+  let stepB64 = null, fileName = null, busy = false, rpcId = 0;
+
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const PROC = {cnc_milling:"CNC milling", cnc_turning:"CNC turning", laser_cut_bend:"Laser cut + bend", sls_mjf:"SLS / MJF printing", fdm:"FDM printing"};
+  const CUR = {INR:"₹", USD:"$", EUR:"€"};
+  const money = (v, c) => (CUR[c] || (c + " ")) + Number(v).toLocaleString("en", {maximumFractionDigits: v < 10 ? 2 : 0});
+  const range = (r, c) => r ? `${money(r[0], c)}–${money(r[1], c)}` : "–";
+
+  async function rpc(name, args) {
+    const res = await fetch("/mcp", {
+      method: "POST",
+      headers: {"content-type": "application/json", "accept": "application/json, text/event-stream"},
+      body: JSON.stringify({jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: {name, arguments: args}}),
+    });
+    if (res.status === 429) throw new Error("Too many requests from your network right now. Wait a minute and try again.");
+    if (!res.ok) throw new Error(`The server answered ${res.status}. Try again in a moment.`);
+    const msg = await res.json();
+    if (msg.error) throw new Error(msg.error.message || "The server could not run that.");
+    const r = msg.result || {};
+    let data = r.structuredContent;
+    if (data && Object.keys(data).length === 1 && "result" in data) data = data.result;
+    if (!data && r.content && r.content[0]) {
+      try { data = JSON.parse(r.content[0].text); } catch { data = {error: r.content[0].text}; }
+    }
+    if (r.isError) throw new Error((data && data.error) || "The tool reported an error.");
+    return data || {};
+  }
+
+  // ---- input
+  const drop = $("#drop"), input = $("#file"), go = $("#go");
+  const pick = () => input.click();
+  drop.addEventListener("click", pick);
+  drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+  ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", (e) => { if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); });
+  input.addEventListener("change", () => { if (input.files[0]) load(input.files[0]); });
+
+  function load(f) {
+    stepB64 = null; go.disabled = true;
+    if (!/\.(step|stp)$/i.test(f.name)) { $("#fname").textContent = "That is not a .step or .stp file. Export STEP from your CAD tool."; return; }
+    if (f.size > MAX) { $("#fname").textContent = `${(f.size / 1048576).toFixed(1)} MB is over the 3 MB limit. For bigger files run FabRouter locally (pip install fabrouter).`; return; }
+    const rd = new FileReader();
+    rd.onload = () => {
+      stepB64 = String(rd.result).split(",")[1]; fileName = f.name.replace(/\.(step|stp)$/i, "");
+      $("#fname").textContent = `${f.name} · ${(f.size / 1024).toFixed(0)} KB`;
+      go.disabled = false;
+    };
+    rd.readAsDataURL(f);
+  }
+
+  const safeName = (s) => (s || "part").replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40) || "part";
+  const opts = () => {
+    const q = Math.max(1, Math.min(100000, parseInt($("#qty").value, 10) || 1));
+    $("#qty").value = q;
+    return {quantity: q, country: $("#country").value, material: $("#material").value || null};
+  };
+
+  $("#form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!stepB64 || busy) return;
+    const o = opts();
+    run([{name: safeName(fileName), quantity: o.quantity, step_base64: stepB64, ...(o.material && {material: o.material})}], o, true);
+  });
+
+  const SAMPLES = {
+    motor: {name: "nema17_motor_plate", template: "motor_plate", parameters: {}},
+    pi: {name: "raspberry_pi_4_case", template: "pcb_enclosure", parameters: {board_id: 2}},
+    bracket: {name: "l_bracket", template: "l_bracket", parameters: {}},
+  };
+  document.querySelectorAll("[data-sample]").forEach((b) => b.addEventListener("click", () => {
+    if (busy) return;
+    const o = opts();
+    run([{...SAMPLES[b.dataset.sample], quantity: o.quantity, ...(o.material && {material: o.material})}], o, false);
+  }));
+
+  // ---- run
+  function working(text) {
+    const t0 = Date.now();
+    $("#status").innerHTML = `<div class="working"><span id="wtext">${esc(text)}</span><div class="bar"></div><span id="wsec">0 s</span></div>`;
+    const iv = setInterval(() => { const s = $("#wsec"); if (s) s.textContent = `${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
+    return {set: (t) => { const w = $("#wtext"); if (w) w.textContent = t; }, done: () => { clearInterval(iv); $("#status").innerHTML = ""; }};
+  }
+
+  async function run(parts, o, mayBeAssembly) {
+    busy = true; go.disabled = true;
+    $("#results").innerHTML = "";
+    const w = working("Checking every process, drawing and pricing…");
+    try {
+      let plan = await rpc("plan_project", {parts, country: o.country});
+      const solidCount = mayBeAssembly && (plan.blocking || []).some((b) => b.code === "SOLID_COUNT");
+      let split = null;
+      if (solidCount) {
+        w.set("This is an assembly: splitting it into parts…");
+        split = await rpc("split_assembly", {step_base64: stepB64});
+        if (split.error) throw new Error(split.error);
+        const sp = split.plan_project_parts.map((p) => ({...p, quantity: p.quantity * o.quantity, ...(o.material && {material: o.material})}));
+        if (!sp.length) throw new Error("Every part in this assembly looks like bought hardware, so there is nothing to make.");
+        w.set(`Checking ${sp.length} part(s)…`);
+        plan = await rpc("plan_project", {parts: sp, country: o.country});
+      }
+      if (plan.error) throw new Error(plan.error);
+      w.set("Reading tolerances and hardware…");
+      const extras = await Promise.all((plan.parts || []).map(async (p) => {
+        const url = p.files && p.files.step;
+        if (!url || !p.process) return {};
+        const [tol, hw] = await Promise.all([
+          rpc("suggest_tolerances", {step_url: url, process: p.process}).catch(() => null),
+          rpc("list_hardware", {step_url: url, process: p.process, quantity: p.quantity || 1}).catch(() => null),
+        ]);
+        return {tol, hw};
+      }));
+      w.done();
+      render(plan, extras, split, o);
+    } catch (err) {
+      w.done();
+      $("#status").innerHTML = `<div class="err"><strong>Could not check this part.</strong> ${esc(err.message)}</div>`;
+    } finally {
+      busy = false; go.disabled = !stepB64;
+    }
+  }
+
+  // ---- render
+  function render(plan, extras, split, o) {
+    const parts = plan.parts || [];
+    const ec = plan.estimated_cost || {};
+    const ready = parts.filter((p) => p.status === "ok").length;
+    let h = `<div class="label">Result · ${esc(new Date().toLocaleString())}</div>
+      <div class="order">
+        <div><div class="label">Parts ready</div><div class="big">${ready} / ${parts.length}</div></div>
+        <div><div class="label">Estimated order</div><div class="big">${range(ec.total, ec.currency)}</div></div>
+        <div><div class="label">Lead time</div><div class="big">${ec.lead_time_business_days ? esc(ec.lead_time_business_days.join("–")) + " days" : "–"}</div></div>
+        <div><div class="label">Shops for all of it</div><div class="big">${(plan.one_stop_makers || []).length}</div></div>
+      </div>`;
+    if (split) {
+      h += `<p class="note">Your file held ${esc(split.parts.length)} distinct part(s). ` +
+        (split.bought_parts && split.bought_parts.length ? `Left out as bought hardware: ${split.bought_parts.map((b) => esc(b.name) + " ×" + esc(b.quantity)).join(", ")}.` : "") + `</p>`;
+    }
+    parts.forEach((p, i) => { h += sheet(p, extras[i] || {}, i + 1, parts.length); });
+    const hwAll = plan.hardware || [];
+    if (parts.length > 1 && hwAll.length) {
+      h += `<h2 class="label" style="margin:0 0 10px">Hardware for the whole order</h2>` + hwTable(hwAll, true);
+    }
+    const makers = (plan.one_stop_makers || []).slice(0, 12);
+    if (makers.length) {
+      h += `<h2 class="label" style="margin:30px 0 10px">Shops that can make ${parts.length > 1 ? "every part" : "it"} and ship to you</h2><div class="makers">` +
+        makers.map((m) => { const d = (plan.makers_detail || {})[m] || {};
+          return `<div>${esc(m)}<small>${d.cross_border ? "ships from abroad" : "local"}${d.min_order_value ? " · min order " + (typeof d.min_order_value === "object" ? money(d.min_order_value.amount, d.min_order_value.currency) : esc(d.min_order_value)) : ""}${d.capability_note ? " · " + esc(d.capability_note) : ""}</small></div>`; }).join("") +
+        `</div>`;
+    }
+    h += `<p class="note">FabRouter never contacts a shop. Upload the STEP and the PDF drawing on a shop's own site to get a real quote. ${esc(ec.note || "")}</p>`;
+    $("#results").innerHTML = h;
+    $("#results").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"});
+  }
+
+  function hwTable(items, withUsedBy) {
+    return `<table><thead><tr><th>Item</th><th>Size</th><th>Length</th><th>Count</th>${withUsedBy ? "<th>Used by</th>" : ""}</tr></thead><tbody>` +
+      items.map((x) => `<tr><td>${esc(x.item)}</td><td class="num">${esc(x.size)}</td><td class="small">${x.length_mm ? esc(x.length_mm) + " mm" + (x.length_with_nut_mm ? ` (${esc(x.length_with_nut_mm)} mm with a nut)` : "") : esc(x.length || x.note || "–")}</td><td class="num">${esc(x.count)}</td>${withUsedBy ? `<td class="small">${esc((x.used_by || []).join(", "))}</td>` : ""}</tr>`).join("") +
+      `</tbody></table>`;
+  }
+
+  function sheet(p, ex, n, total) {
+    if (p.status === "error") {
+      return `<article class="sheet"><div class="sheet-head"><div><div class="label">Part ${n} of ${total}</div><h2>${esc(p.name)}</h2></div></div>
+        <div class="info"><section>${esc(p.error)}</section></div></article>`;
+    }
+    const c = p.check || {}, f = c.facts || {}, e = p.estimate, files = p.files || {};
+    const issues = (c.issues || []).slice().sort((a, b) => ["error", "warning", "info"].indexOf(a.severity) - ["error", "warning", "info"].indexOf(b.severity));
+    const bb = f.bbox_mm ? f.bbox_mm.map((v) => Math.round(v * 10) / 10).join(" × ") + " mm" : "–";
+    const rank = p.process_ranking || {};
+    let h = `<article class="sheet">
+      <div class="sheet-head">
+        <div><div class="label">Part ${n} of ${total}</div><h2>${esc(p.name)}</h2></div>
+        <div><div class="label">Process</div><div style="margin-top:6px">${esc(PROC[p.process] || p.process)}</div></div>
+        <div><div class="label">Material</div><div style="margin-top:6px">${esc(p.material || "–")}</div></div>
+        <div><div class="label">Status</div><span class="badge ${p.status === "ok" ? "ok" : "blocked"}">${p.status === "ok" ? "Ready to quote" : "Needs changes"}</span></div>
+      </div>
+      <div class="sheet-body">
+        <div class="view">
+          <figure>${files.preview_png ? `<img src="${esc(files.preview_png)}" alt="3D view of ${esc(p.name)}" width="640" height="480">` : `<span class="muted small">No preview</span>`}</figure>
+          <div class="files">
+            ${files.drawing_pdf ? `<a class="primary" href="${esc(files.drawing_pdf)}" target="_blank" rel="noopener">Shop drawing (PDF)</a>` : ""}
+            ${files.step ? `<a href="${esc(files.step)}" download>STEP</a>` : ""}
+            ${files.stl ? `<a href="${esc(files.stl)}" download>STL</a>` : ""}
+            ${files.flat_dxf ? `<a href="${esc(files.flat_dxf)}" download>Flat pattern (DXF)</a>` : ""}
+          </div>
+          <dl class="facts">
+            <dt>Size</dt><dd class="mono">${esc(bb)}</dd>
+            ${f.mass_g ? `<dt>Mass</dt><dd class="mono">${esc(Math.round(f.mass_g))} g</dd>` : ""}
+            <dt>Quantity</dt><dd class="mono">${esc(p.quantity)}</dd>
+          </dl>
+          ${Object.keys(rank).length ? `<div><div class="label" style="margin-bottom:6px">Processes checked</div><div class="chips">${Object.entries(rank).map(([k, v]) =>
+            `<span class="${k === p.process ? "used" : v.ok ? "pass" : "fail"}" title="${esc(v.ok ? "passes" : (v.errors || []).join(", "))}">${esc(PROC[k] || k)}</span>`).join("")}</div></div>` : ""}
+          <p class="small muted" style="margin:0">Links work for 24 hours.</p>
+        </div>
+        <div class="info">`;
+    if (e) {
+      const breaks = e.unit_price_by_quantity || {};
+      h += `<section><h3 class="label">Estimated price</h3>
+        <div class="price"><div><div class="label">Each</div><div class="big">${range(e.unit_price, e.currency)}</div></div>
+          <div><div class="label">For ${esc(e.quantity)}</div><div class="big">${range(e.total, e.currency)}</div></div>
+          ${e.lead_time_business_days ? `<div><div class="label">Lead time</div><div class="big">${esc(e.lead_time_business_days.join("–"))} d</div></div>` : ""}</div>
+        ${Object.keys(breaks).length > 1 ? `<table><thead><tr><th>Quantity</th><th>Each</th></tr></thead><tbody>${Object.entries(breaks).map(([q, u]) => `<tr><td class="num">${esc(q)}</td><td class="num">${range(u, e.currency)}</td></tr>`).join("")}</tbody></table>` : ""}
+        ${(e.cost_drivers || []).filter((d) => !/^no unusual/i.test(String(d))).length ? `<p class="small muted" style="margin:10px 0 0">What drives the price: ${(e.cost_drivers || []).slice(0, 3).map((d) => esc(typeof d === "string" ? d : d.driver || d.message || "")).join("; ")}</p>` : ""}
+        ${e.confidence === "low" ? `<p class="small" style="color:var(--accent);margin:8px 0 0">Low confidence: ${esc((e.warnings || []).join(" "))}</p>` : ""}
+      </section>`;
+    }
+    h += `<section><h3 class="label">Manufacturability · ${issues.filter((x) => x.severity === "error").length} to fix, ${issues.filter((x) => x.severity === "warning").length} to review</h3>` +
+      (issues.length ? `<ul class="issues">${issues.slice(0, 12).map((x) => `<li><span class="sev ${esc(x.severity)}">${esc(x.severity)}</span>${esc(x.message)}<div class="fix"><b>Fix:</b> ${esc(x.fix)}${x.location_mm ? ` <span class="mono">@ ${x.location_mm.map((v) => Math.round(v * 10) / 10).join(", ")}</span>` : ""}</div></li>`).join("")}</ul>` + (issues.length > 12 ? `<p class="small muted">${issues.length - 12} more in the drawing notes.</p>` : "")
+        : `<p class="muted" style="margin:0">No problems found for ${esc(PROC[p.process] || p.process)}.</p>`) + `</section>`;
+    const t = ex.tol;
+    if (t && t.general_tolerance) {
+      h += `<section><h3 class="label">Tolerances</h3>
+        <p style="margin:0">Title block: <span class="mono">${esc(t.general_tolerance.standard)}</span>. <span class="muted small">${esc(t.general_tolerance.why)}</span></p>
+        ${(t.callouts_to_add || []).length ? `<p class="small" style="margin:8px 0 0">Call out only these: ${t.callouts_to_add.map((c) => `<span class="mono">Ø${esc(c.hole_dia)} ${esc(c.thread || c.fit || "")}</span>`).join(", ")}</p>` : `<p class="small muted" style="margin:8px 0 0">No feature needs a tighter tolerance than that.</p>`}
+        ${(t.questions || []).length ? `<p class="small" style="margin:8px 0 0">Questions for you: ${t.questions.map(esc).join(" ")}</p>` : ""}
+      </section>`;
+    }
+    const hw = ex.hw;
+    if (hw && (hw.items || []).length) {
+      h += `<section><h3 class="label">Hardware to buy · for ${esc(hw.quantity)}</h3>${hwTable(hw.items, false)}${(hw.notes || []).length ? `<p class="small muted" style="margin:8px 0 0">${hw.notes.map(esc).join(" ")}</p>` : ""}</section>`;
+    }
+    return h + `</div></div></article>`;
+  }
+})();
+</script>
+</body>
+</html>
