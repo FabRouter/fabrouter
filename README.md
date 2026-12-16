@@ -5,6 +5,8 @@
 
 **Your agent designs it. FabRouter makes it shop-ready.**
 
+**No agent? Try it in your browser:** [fabrouter.vbottechnologies.com/app](https://fabrouter.vbottechnologies.com/app). Drop a STEP file (or a whole assembly) and get checks, a shop drawing, a price range, tolerances, the hardware list and shops that ship to you. Free, no sign-up.
+
 FabRouter gives AI agents (Claude Code, Cursor, Codex, ChatGPT and others) what they need to turn a prompt into a real part:
 
 - **Build from your agent's own code**: CadQuery or build123d scripts become STEP, STL and a PDF drawing in one call.
