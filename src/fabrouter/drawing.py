@@ -252,6 +252,76 @@ def find_slots(shape: cq.Shape) -> list[Slot]:
     return sorted(slots, key=lambda s: (s.width, s.length, s.center))
 
 
+@dataclass
+class Cutout:
+    """A rectangular (or other straight-sided) through-cutout in a flat wall: a connector window, a cable
+    port, a vent. Found as an inner wire of a planar face that is not a round hole (find_holes' job) or a
+    slot (find_slots' job); the two skin faces either side of the wall are merged into one entry."""
+
+    width: float
+    height: float
+    axis: str  # X, Y or Z: the axis the cutout passes through (the wall's normal direction)
+    center: tuple[float, float, float]
+
+
+def find_cutouts(shape: cq.Shape) -> list[Cutout]:
+    """Rectangular/polygon through-cutouts in flat walls (connector windows, cable ports), one entry per
+    cutout even though it shows up as an inner wire on both skin faces of the wall."""
+    raw: list[tuple[int, tuple[float, float, float], float, float]] = []
+    for f in shape.Faces():
+        if f.geomType() != "PLANE":
+            continue
+        n = f.normalAt()
+        comps = (abs(n.x), abs(n.y), abs(n.z))
+        i = max(range(3), key=lambda k: comps[k])
+        if comps[i] < 0.999:
+            continue  # tilted wall: not representable in an axis-based table
+        obb = f.outerWire().BoundingBox()
+        outer_area = math.prod(d for k, d in enumerate((obb.xlen, obb.ylen, obb.zlen)) if k != i) or 1.0
+        for w in f.innerWires():
+            edges = w.Edges()
+            if any(e.geomType() not in ("LINE", "CIRCLE") for e in edges):
+                continue  # not a simple straight/round-ended boundary
+            if len(edges) == 1 and edges[0].geomType() == "CIRCLE":
+                continue  # a round hole: find_holes' job
+            arcs = sum(1 for e in edges if e.geomType() == "CIRCLE")
+            lines = sum(1 for e in edges if e.geomType() == "LINE")
+            if arcs == 2 and lines == 2:
+                continue  # a stadium-shaped slot: find_slots' job
+            bb = w.BoundingBox()
+            dims = (bb.xlen, bb.ylen, bb.zlen)
+            width, height = sorted(d for k, d in enumerate(dims) if k != i)
+            if width < 1e-3 or width * height > 0.5 * outer_area:
+                continue  # fills most of the face: the open side of a hollow part, not a window cut into it
+            c = w.Center()
+            raw.append((i, (c.x, c.y, c.z), round(width, 3), round(height, 3)))
+    used = [False] * len(raw)
+    cutouts = []
+    for a in range(len(raw)):
+        if used[a]:
+            continue
+        ia, ca, wa, ha = raw[a]
+        used[a] = True
+        pair = None
+        for b in range(a + 1, len(raw)):
+            if used[b]:
+                continue
+            ib, cb, wb, hb = raw[b]
+            if ib != ia or abs(wa - wb) > 0.05 or abs(ha - hb) > 0.05:
+                continue
+            if any(abs(ca[k] - cb[k]) > 0.1 for k in range(3) if k != ia):
+                continue
+            pair = b
+            break
+        if pair is None:
+            continue  # no matching opening on the far side of the wall: a blind feature, not a through-cutout
+        _, cb, _, _ = raw[pair]
+        used[pair] = True
+        center = tuple((ca[k] + cb[k]) / 2 if k == ia else ca[k] for k in range(3))
+        cutouts.append(Cutout(wa, ha, "XYZ"[ia], tuple(round(x, 3) for x in center)))
+    return sorted(cutouts, key=lambda ct: (ct.width, ct.height, ct.center))
+
+
 def _exact_bounds(s: cq.Shape) -> tuple[float, ...]:
     """Exact (xmin, ymin, zmin, xmax, ymax, zmax) from the geometry. Shape.BoundingBox() uses the mesh once
     the part has been triangulated (any STL export does that) and pads it, so a hole that starts on the
@@ -519,6 +589,7 @@ def make_pdf(
     projs = {v: project(shape, v) for v in VIEWS}
     holes = find_holes(shape)
     slot_feats = find_slots(shape)  # named apart from the unrelated `slots` (continuation-page columns) below
+    cutout_feats = find_cutouts(shape)
     bb = tight_bbox(shape)
     sheet_info = sheet_summary(shape, info.thickness_mm) if info.process == "laser_cut_bend" else None
     sheet_notes: list[str] = []
@@ -576,8 +647,20 @@ def make_pdf(
         )
         for i, sl in enumerate(slot_feats)
     ]
+    cutout_rows = [("ID", "SIZE (W x H)", "X", "Y", "Z", "AXIS")] + [
+        (
+            f"C{i + 1}",
+            f"{_fmt(ct.width)} x {_fmt(ct.height)}",
+            _coord(ct.center[0] - bb.xmin),
+            _coord(ct.center[1] - bb.ymin),
+            _coord(ct.center[2] - bb.zmin),
+            ct.axis,
+        )
+        for i, ct in enumerate(cutout_feats)
+    ]
     text_lines = ((1 + len(notes)) + (1.5 + key_rows if key_items else 0) + 1.5 + (len(hole_rows) if holes else 0)
-                  + (1.5 + len(slot_rows) if slot_feats else 0))
+                  + (1.5 + len(slot_rows) if slot_feats else 0)
+                  + (1.5 + len(cutout_rows) if cutout_feats else 0))
     floor = margin + tb_h + 6 * MM
     col_top = H - margin - 8 * MM
     iso_label = 6 * MM
@@ -701,6 +784,10 @@ def make_pdf(
         y -= line_h / 2
         heading("SLOT TABLE (origin = min X, min Y, min Z corner)")
         table(slot_rows)
+    if cutout_feats:
+        y -= line_h / 2
+        heading("CUTOUT TABLE (origin = min X, min Y, min Z corner)")
+        table(cutout_rows)
     boxes["column"] = (col_x, y + line_h - 2, col_x + tb_w, col_start)
 
     def fields(sheet: int) -> list[tuple[str, str]]:
@@ -745,6 +832,7 @@ def make_pdf(
         scale=_scale_label(s),
         holes=len(holes),
         slots=len(slot_feats),
+        cutouts=len(cutout_feats),
         sheets=sheets,
         overall_mm=[round(bb.xlen, 3), round(bb.ylen, 3), round(bb.zlen, 3)],
         sheet=sheet_info,

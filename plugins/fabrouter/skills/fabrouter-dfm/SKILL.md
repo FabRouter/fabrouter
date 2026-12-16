@@ -60,8 +60,13 @@ Hole-to-wall webs are checked against the same "warn" value (sheet thickness for
   least 1/3 of the pocket depth and never under 1 mm, or add a dog-bone relief.
 - Internal radii under 1 mm need a tiny end mill: slow and expensive.
 - Holes deeper than 10x their diameter (through) or 6x (blind) are hard to drill.
+- Pockets deeper than 4x their narrowest width need a long, slender end mill that deflects and
+  chatters: widen the pocket, step the depth, or accept a long-reach/stepped tool.
 - Features no side can reach (undercuts) and extra setups (part flips) are reported and cost more.
 - A D-shaped bore's flat needs broaching or wire EDM: print it, or use a round bore and a set screw.
+- A radial set-screw hole (a `thread` callout) must break into any wider cross-axis bore/shaft hole
+  it is aimed at: offset from the bore's axis or too shallow to reach it is an error, with a fix.
+- FLATNESS under 0.05 mm over the whole part needs grinding or lapping, not just milling/turning.
 
 **CNC turning**: keep the part a body of revolution about one axis; features off the turned
 diameter need milling as well.

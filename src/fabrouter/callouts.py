@@ -5,6 +5,7 @@ check, the drawing's hole table and the price."""
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -31,6 +32,9 @@ FIT_RE = re.compile(r"^[A-Za-z]{1,2}\d{1,2}$")  # H7, G6, h6, js7 ...
 THREAD_RE = re.compile(r"^(M\d+(?:\.\d+)?)(?:\s*[xX]\s*\d+(?:\.\d+)?)?$")
 PRINTED = ("fdm", "sls_mjf")
 MATCH = 0.05  # mm: a callout's hole_dia matches holes within this
+# A general-purpose mill or lathe commonly holds flatness to about 0.05-0.1 mm over a part; tighter than
+# that needs grinding or lapping as a separate operation (ASME Y14.5 / common machine-shop DFM guidance).
+FLATNESS_NEEDS_GRINDING = 0.05
 
 # Minimum thread engagement (depth / nominal screw diameter) that holds under normal load without stripping
 # or pulling loose (Fastenal/Engineers Edge/Shigley tapped-hole guidance): roughly 1xD into steel, 1.5xD into
@@ -63,6 +67,35 @@ def _engagement_ratio(material: str | None, process: str) -> float:
     return THREAD_ENGAGEMENT_RATIO[
         "aluminium"
     ]  # aluminium/brass/copper/unspecified: the common CNC default
+
+
+_AXIS_I = {"X": 0, "Y": 1, "Z": 2}
+
+
+def _target_bore(hole, holes: list, nominal: float):
+    """The biggest cross-axis hole wider than the screw itself: the shaft/bore a radial set-screw hole is
+    most likely drilled at (a hub or knob bore is always wider than the screw going into it). None when no
+    such hole exists, so an ordinary tapped hole on a bracket is never mistaken for one aimed at a bore."""
+    candidates = [h for h in holes if h.axis != hole.axis and h.diameter > nominal]
+    return max(candidates, key=lambda h: h.diameter, default=None)
+
+
+def _setscrew_reach(hole, bore) -> tuple[float, float]:
+    """(radial_gap, reach_dist) in mm: radial_gap is the closest this hole's axis line can ever get to the
+    bore's axis, however deep it is drilled (0 if the two axes cross); reach_dist is how close the hole AS
+    MODELLED actually gets. The hole breaks into the bore when reach_dist <= the bore's radius; if
+    radial_gap alone already exceeds the radius, no amount of extra depth helps."""
+    it, ib = _AXIS_I[hole.axis], _AXIS_I[bore.axis]
+    is_ = 3 - it - ib
+    lo_t, hi_t = sorted((hole.center[it], hole.center[it] + hole.depth))
+    lo_b, hi_b = sorted((bore.center[ib], bore.center[ib] + bore.depth))
+    clamped_b = min(max(hole.center[ib], lo_b), hi_b)
+    radial_gap = math.hypot(
+        hole.center[ib] - clamped_b, hole.center[is_] - bore.center[is_]
+    )
+    clamped_t = min(max(bore.center[it], lo_t), hi_t)
+    reach_dist = math.hypot(clamped_t - bore.center[it], radial_gap)
+    return radial_gap, reach_dist
 
 
 def is_clearance(c: dict) -> bool:
@@ -229,6 +262,22 @@ def check(
                         fix="Keep it only if it matters; it adds machining and inspection time.",
                     )
                 )
+            if (
+                "flatness" in c["feature"].lower()
+                and c["tolerance_mm"] < FLATNESS_NEEDS_GRINDING
+            ):
+                issues.append(
+                    dict(
+                        code="FLATNESS_NEEDS_GRINDING",
+                        severity="warning",
+                        value_mm=c["tolerance_mm"],
+                        message=f"FLATNESS {c['tolerance_mm']:g} over the part is tighter than milling or "
+                        f"turning normally holds (about {FLATNESS_NEEDS_GRINDING:g} mm and up): it needs "
+                        "grinding or lapping as a separate operation.",
+                        fix=f"Loosen it to >= {FLATNESS_NEEDS_GRINDING:g} mm if it is not load-bearing or "
+                        "sealing, or keep it and add grinding/lapping (extra cost and lead time).",
+                    )
+                )
             continue
         found = hits(c["hole_dia"])
         if not found:
@@ -294,6 +343,35 @@ def check(
                         "and nut instead of a shallow blind tap.",
                     )
                 )
+            bore = _target_bore(found[0], holes, nominal)
+            if bore is not None:
+                radial_gap, reach_dist = _setscrew_reach(found[0], bore)
+                if radial_gap > bore.diameter / 2 + 1e-6:
+                    issues.append(
+                        dict(
+                            code="SETSCREW_MISSES_BORE",
+                            severity="error",
+                            location_mm=loc,
+                            value_mm=round(radial_gap, 3),
+                            count=len(found),
+                            message=f"{c['thread']} radial hole is {radial_gap:.2f} mm off the axis of the "
+                            f"Ø{bore.diameter:g} bore: however deep it is tapped, it will never reach it.",
+                            fix="Re-centre the hole on the bore (or shaft flat) axis, or move the bore.",
+                        )
+                    )
+                elif reach_dist > bore.diameter / 2 + 1e-6:
+                    issues.append(
+                        dict(
+                            code="SETSCREW_SHORT_OF_BORE",
+                            severity="error",
+                            location_mm=loc,
+                            value_mm=round(reach_dist - bore.diameter / 2, 3),
+                            count=len(found),
+                            message=f"{c['thread']} tapped hole stops {reach_dist - bore.diameter / 2:.2f} mm "
+                            f"short of the Ø{bore.diameter:g} bore: the screw cannot reach the shaft.",
+                            fix="Deepen the hole (or thin the wall around the bore) so it breaks into the bore.",
+                        )
+                    )
         elif "insert" in c:
             ops["inserts"] += len(found)
             want = INSERT_HOLE.get(c["insert"])

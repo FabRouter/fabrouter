@@ -348,6 +348,7 @@ def _geometry(
     if process == "cnc_milling":
         run("corners", lambda: dfm.cnc_corners(shape))
         run("access", lambda: dfm.tool_access(shape, tris))
+        run("pockets", lambda: dfm.deep_narrow_pockets(shape))
     if process == "cnc_turning":
         run("turning", lambda: dfm.turnability(shape))
     if process in ("cnc_milling", "cnc_turning"):
