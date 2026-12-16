@@ -434,3 +434,13 @@ def test_features_never_execute_a_string_as_code():
     assert applied == []
     assert len(errors) == 1 and errors[0]["index"] == 0
     assert new_shape.Volume() == pytest.approx(box.Volume())
+
+
+def test_features_on_a_sheet_template_reach_the_flat_dxf(tmp_path):
+    import ezdxf
+
+    feats = [{"type": "hole", "face": "top", "x": 30, "y": 0, "dia_mm": 10, "through": True}]
+    r = server.design_part(template="sheet_flange_plate", features=feats, out_dir=str(tmp_path))
+    assert r["features"]["errors"] == []
+    circles = [e for e in ezdxf.readfile(r["files"]["flat_dxf"]).modelspace() if e.dxftype() == "CIRCLE"]
+    assert len(circles) == 5

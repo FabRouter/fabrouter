@@ -263,12 +263,21 @@ def design_part(
         exporters.export(part, str(p))
         files[ext] = str(p)
     extra: dict[str, Any] = {}
-    if hasattr(mod, "flat_pattern"):
+    if hasattr(mod, "flat_pattern") and not feat_applied:
         blank, info = mod.flat_pattern(**params)
         p = out / f"{template}_flat.dxf"
         exporters.export(blank.section(), str(p))
         files["flat_dxf"] = str(p)
         extra = info
+    elif hasattr(mod, "flat_pattern"):
+        t_flat = {**mod.DEFAULTS, **params}.get("thickness")
+        p = out / f"{template}_flat.dxf"
+        dxf = _flat_plate_dxf(shape, p, t_flat) if t_flat else None
+        if not dxf and t_flat:
+            dxf, info = _unfolded_dxf(shape, p, t_flat)
+            extra = {k: v for k, v in (info or {}).items() if k == "flat_length"}
+        if dxf:
+            files["flat_dxf"] = dxf
     merged = {**mod.DEFAULTS, **params}
     M = dict(mod.META)  # copy: material_id below may override material/finish, and must not mutate the template
     mat_name, mat_finish = _template_material_override(mod, merged)
