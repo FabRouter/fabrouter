@@ -147,24 +147,17 @@ def test_makers_own_stated_lead_time_is_used_over_the_generic_estimate():
 
 
 def test_short_deadline_drops_cross_border_makers_but_keeps_a_sole_survivor():
-    # GB + cnc_turning: only cross-border services (Xometry, Hubs, JLC3DP) reach GB for this process. A
-    # 2-day deadline is far short of the cross-border shipping default, so all but one must be dropped --
-    # dropping every last one would leave the part with no maker to ask at all.
-    plan = server.plan_project(
-        [dict(name="shaft", template="standoff", quantity=5)], "GB"
-    )
-    assert all(
-        n in {"JLC3DP / JLCCNC", "Protolabs Network (Hubs)", "Xometry"}
-        for n in plan["makers_by_process"]["cnc_turning"]
-    )
-    r = server.request_quotes(
-        [dict(name="shaft", template="standoff", quantity=5)],
-        "GB",
-        deadline_days=2,
-        out_dir="/tmp/fabrouter_test_dl_cb",
-    )
+    # BR + cnc_turning: no maker is based in or ships nationwide within Brazil, so every one that reaches it is
+    # cross-border. A 2-day deadline is far short of the cross-border shipping default, so all but one must be
+    # dropped -- dropping every last one would leave the part with no maker to ask at all.
+    parts = [dict(name="shaft", template="standoff", quantity=5)]
+    plan = server.plan_project(parts, "BR")
+    before = plan["makers_by_process"]["cnc_turning"]
+    assert len(before) >= 2
+    assert all(m["cross_border"] for m in server._makers_for("cnc_turning", "BR"))
+    r = server.request_quotes(parts, "BR", deadline_days=2, out_dir="/tmp/fabrouter_test_dl_cb")
     assert len(r["makers"]) == 1 and r["makers"][0]["cross_border"] is True
-    assert len(r["deadline"]["dropped_cross_border"]) == 2
+    assert len(r["deadline"]["dropped_cross_border"]) == len(before) - 1
 
 
 def test_dropping_cross_border_never_discards_a_domestic_specialist():
