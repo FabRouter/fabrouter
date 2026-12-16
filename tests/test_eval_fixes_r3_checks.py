@@ -259,3 +259,11 @@ def test_insert_callout_checks_hole_against_install_diameter():
     r2 = checker.check(small, "fdm", callouts=co2)
     mism = [i for i in r2["issues"] if i["code"] == "INSERT_HOLE_MISMATCH"]
     assert mism and mism[0]["severity"] == "warning"
+
+
+@pytest.mark.parametrize("kw", [{"hole_dia": 287.0}, {"length": 20.0}, {"width": 20.0}])
+def test_sheet_flange_plate_rejects_holes_that_do_not_fit_the_plate(kw):
+    from fabrouter.parts import sheet_flange_plate
+
+    with pytest.raises(ValueError):
+        sheet_flange_plate.make(**kw)
