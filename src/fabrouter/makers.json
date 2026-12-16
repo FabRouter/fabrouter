@@ -1,5 +1,5 @@
 {
- "last_checked": "2026-12-14",
+ "last_checked": "2026-12-16",
  "note": "Public info only; ships_to '*' = worldwide per the service. Verify current terms before ordering. No affiliation unless stated.",
  "makers": [
   {
@@ -499,6 +499,713 @@
     "bending": true
    },
    "country": "IN"
+  },
+  {
+   "name": "247TailorSteel",
+   "url": "https://247tailorsteel.com/en/sophia",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "country": "NL",
+   "city": "Varsseveld",
+   "ships_to": [
+    "NL"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Upload DXF, DWG or STEP to the Sophia platform and get a quote within about a minute; bending can be added in the same order. Free business account required (a valid VAT number is needed to register); delivery from 48 hours; site says it delivers throughout Europe but names no countries.",
+   "capabilities": {
+    "materials": [
+     "aluminium",
+     "brass",
+     "mild steel",
+     "stainless steel"
+    ],
+    "bending": true,
+    "max_thickness_mm": {
+     "mild steel": 25,
+     "stainless steel": 20,
+     "aluminium": 10,
+     "brass": 3
+    },
+    "min_quantity": 1
+   }
+  },
+  {
+   "name": "Laserboost",
+   "url": "https://www.laserboost.com/industrial-laser-cutting-bending/",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "country": "ES",
+   "city": "Madrid",
+   "ships_to": [
+    "*"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Spain-based. Upload DXF, DWG, SVG, AI, PDF, EPS, STEP or SLDPRT in the online configurator for an instant price; PDF quote valid one month. States worldwide shipping via DHL and 72h dispatch; cutting up to 3000 x 1500 mm, bending up to 3000 mm, 0.5-15 mm thickness; no minimum order.",
+   "capabilities": {
+    "materials": [
+     "aluminium",
+     "brass",
+     "copper",
+     "mild steel",
+     "stainless steel"
+    ],
+    "bending": true,
+    "min_quantity": 1
+   }
+  },
+  {
+   "name": "Weerg",
+   "url": "https://www.weerg.com/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning",
+    "laser_cut_bend",
+    "sls_mjf",
+    "fdm"
+   ],
+   "country": "IT",
+   "city": "Scorze",
+   "ships_to": [
+    "*"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Italy-based. Upload CAD for an instant quote (about 3 seconds); orders of 1 to 10,000 parts, no commitment. Site states it ships all over the world (DHL, FedEx or DPD, excluding embargoed countries); EU delivery 1 working day Express or 2-3 days Standard on CNC. Laser cutting is flat cutting only (bending not stated); 3D printing page lists MJF and FDM, SLS not mentioned.",
+   "capabilities": {
+    "materials": [
+     "abs",
+     "aluminium",
+     "brass",
+     "mild steel",
+     "nylon",
+     "peek",
+     "stainless steel"
+    ],
+    "max_thickness_mm": {
+     "mild steel": 12,
+     "stainless steel": 12,
+     "aluminium": 5
+    },
+    "min_quantity": 1
+   }
+  },
+  {
+   "name": "Materialise (i.materialise)",
+   "url": "https://www.materialise.com/en/industrial/3d-printing-services/online-3d-printing",
+   "processes": [
+    "sls_mjf",
+    "fdm"
+   ],
+   "country": "BE",
+   "ships_to": [
+    "*"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Belgium-headquartered. Upload a file for an instant quote; offline quote answered within one working day. States worldwide shipping (embargoed countries excluded at checkout); Fast Lane parts ready to ship within 48 hours before 2 pm CET for select materials. VAT depends on VAT number and destination; EU and UK orders have no duties or import taxes."
+  },
+  {
+   "name": "Fractory",
+   "url": "https://fractory.com/",
+   "processes": [
+    "laser_cut_bend",
+    "cnc_milling",
+    "cnc_turning"
+   ],
+   "country": "GB",
+   "city": "Manchester",
+   "ships_to": [
+    "GB"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "UK site. Upload 3D CAD or DXF to the platform for an instant quote; DXF gives an instant laser-cutting price and bends can be added by entering the number of bends per piece. No minimum order quantity; delivery is included at cost; flat laser profiling usually about 7 working days; orders over GBP 2000 need a manual quote.",
+   "capabilities": {
+    "bending": true,
+    "min_quantity": 1
+   }
+  },
+  {
+   "name": "Andover Laser",
+   "url": "https://www.andoverlaser.co.uk/",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "country": "GB",
+   "city": "Andover",
+   "ships_to": [
+    "GB"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Upload DXF or STEP at the online quote page for an instant price; PDFs and sketches are quoted by the team. Collect from Andover or shipped across the UK; no minimum quantity; lead times from next day to 9 days; prices shown ex VAT.",
+   "capabilities": {
+    "materials": [
+     "aluminium",
+     "brass",
+     "mild steel",
+     "stainless steel"
+    ],
+    "bending": true,
+    "max_thickness_mm": {
+     "mild steel": 20,
+     "stainless steel": 20,
+     "aluminium": 15,
+     "brass": 10
+    },
+    "min_quantity": 1
+   }
+  },
+  {
+   "name": "Protolabs UK (Telford factory)",
+   "url": "https://www.protolabs.com/en-gb/services/cnc-machining/locations/uk/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning",
+    "sls_mjf",
+    "fdm"
+   ],
+   "country": "GB",
+   "city": "Telford",
+   "ships_to": [
+    "GB"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Upload a 3D CAD file for a quote with manufacturing analysis; the factory workflow shows live price changes when material or quantity change. States UK shipping in as fast as 1 day; 3D printing (SLS, MJF, FDM) is listed on the UK site. Distinct from the Protolabs Network/Hubs entry already in the directory.",
+   "capabilities": {
+    "materials": [
+     "abs",
+     "aluminium",
+     "brass",
+     "copper",
+     "mild steel",
+     "nylon",
+     "peek",
+     "pom",
+     "stainless steel",
+     "titanium"
+    ]
+   }
+  },
+  {
+   "name": "RYSE 3D",
+   "url": "https://ryse3d.com/pages/3d-printing-services",
+   "processes": [
+    "sls_mjf",
+    "fdm"
+   ],
+   "country": "GB",
+   "city": "Shipston-on-Stour",
+   "ships_to": [
+    "GB"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Upload STEP or STL to the instant quote tool (GBP pricing, 1 to 100,000 parts). SLS, MJF, FDM and SLA printed in-house; states UK-wide shipping and no minimum order. Lead times: SLS express 1-3 working days, MJF typically 5-7, FDM next-day options.",
+   "capabilities": {
+    "min_quantity": 1
+   }
+  },
+  {
+   "name": "uMake",
+   "url": "https://umake.ca/",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "country": "CA",
+   "city": "Montreal",
+   "ships_to": [
+    "CA"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Upload DXF, AI, SVG, PDF or STEP at app.umake.ca for an instant quote (also fiber/CO2 laser, waterjet, CNC routing, CNC metal bending). No minimum quantity; ships across Canada, free shipping over $250 (non-oversize); in-stock material ships in 24-48 hours.",
+   "capabilities": {
+    "bending": true,
+    "max_thickness_mm": {
+     "mild steel": 19.05,
+     "aluminium": 19.05
+    },
+    "min_quantity": 1
+   }
+  },
+  {
+   "name": "MCI Machining Canada",
+   "url": "https://machiningcanada.ca/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning",
+    "laser_cut_bend"
+   ],
+   "country": "CA",
+   "city": "Concord, ON",
+   "ships_to": [
+    "CA"
+   ],
+   "kind": "online_quote",
+   "notes": "Request a free quote through the site form (attachments up to 10 MB each); not instant, site says it typically responds within 24 hours on business days. Offers 3/4/5-axis milling, turning, fiber laser cutting and sheet-metal bending; standard delivery 2-3 weeks, rush 24-48 hours; says it serves all of Canada.",
+   "capabilities": {
+    "materials": [
+     "aluminium",
+     "brass",
+     "mild steel",
+     "pla",
+     "titanium"
+    ],
+    "bending": true
+   }
+  },
+  {
+   "name": "Misumi Korea meviy (한국미스미 메비)",
+   "url": "https://meviy.misumi-ec.com/ko-kr/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning"
+   ],
+   "country": "KR",
+   "ships_to": [
+    "KR"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Site in Korean. Upload a 3D CAD file for an instant price and lead time (page says about 1 minute), then order; parts arrive by courier. Page lists three services: sheet metal (bend examples such as L/Z/U-shape), machined plate parts, and turned parts; a longer-lead-time discount is offered. Laser cutting is not named explicitly on the page.",
+   "capabilities": {
+    "bending": true
+   }
+  },
+  {
+   "name": "Boltnnut (바로발주 / Baro-Order)",
+   "url": "https://baro-order.com/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning",
+    "laser_cut_bend",
+    "fdm",
+    "sls_mjf"
+   ],
+   "country": "KR",
+   "city": "Seoul",
+   "ships_to": [],
+   "kind": "online_instant_quote",
+   "notes": "Site in Korean. Upload a drawing and the site's AI gives an instant quote; then pay online and production starts. States orders from 1 piece. Lists CNC milling/turning, sheet-metal laser cutting and bending, and 3D printing (FDM, SLA, SLS). Shipping area not stated.",
+   "capabilities": {
+    "bending": true,
+    "min_quantity": 1
+   }
+  },
+  {
+   "name": "Creallo",
+   "url": "https://creallo.com/en/services/3d-printing",
+   "processes": [
+    "sls_mjf",
+    "fdm"
+   ],
+   "country": "KR",
+   "city": "Seoul",
+   "ships_to": [],
+   "kind": "online_instant_quote",
+   "notes": "Upload an STL or STEP file in the Instant Quote tool, choose process, material and finish, then pay online. States no minimum order (from 1 unit). Lists SLS/MJF in PA12 and FDM in PLA (plus SLA and metal SLM). Shipping countries not stated.",
+   "capabilities": {
+    "materials": [
+     "nylon",
+     "pla"
+    ],
+    "min_quantity": 1
+   }
+  },
+  {
+   "name": "HY3D (Hanyang 3D Factory)",
+   "url": "https://www.hanyang3d.kr/en/",
+   "processes": [
+    "sls_mjf",
+    "cnc_milling",
+    "cnc_turning"
+   ],
+   "country": "KR",
+   "city": "Ansan-si, Gyeonggi-do",
+   "ships_to": [],
+   "kind": "online_quote",
+   "notes": "Site in Korean and English. Send a quote request through the contact page with an STL/STP/STEP model (or drawings/photos), quantity and delivery date. 3D printing page names SLS and MJF (PA12, ABS-like, ABS-clear, silicone); CNC page names milling and turning (aluminium, stainless steel, ABS, PC, acrylic, PP, nylon). Minimum order and shipping countries not stated.",
+   "capabilities": {
+    "materials": [
+     "abs",
+     "nylon",
+     "stainless steel"
+    ]
+   }
+  },
+  {
+   "name": "Additive3D Asia",
+   "url": "https://additive3dasia.com/",
+   "processes": [
+    "sls_mjf",
+    "fdm"
+   ],
+   "country": "SG",
+   "city": "Singapore (Kallang)",
+   "ships_to": [
+    "SG",
+    "MY",
+    "TH",
+    "ID",
+    "PH",
+    "VN",
+    "BN",
+    "MM",
+    "KH",
+    "IN",
+    "AU",
+    "NZ"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Upload a 3D file to the Instant Quote tool, pick technology and material, get an instant price. Lists HP MJF, SLS and FDM (plus SLA, metal). Delivery within Singapore is a flat S$20; overseas by DHL/FedEx with rates shown in the quote tool. Typical lead time 3-7 working days (FAQ)."
+  },
+  {
+   "name": "3D Specialist",
+   "url": "https://3dspecialist.com.sg/services/machining-service",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning",
+    "sls_mjf",
+    "fdm"
+   ],
+   "country": "SG",
+   "city": "Singapore (Henderson Industrial Park)",
+   "ships_to": [],
+   "kind": "online_quote",
+   "notes": "Use the Get a Free Quote form and attach a file up to 10MB (STL, STEP, OBJ, 3MF, IGES, DXF, DWG, PDF). Page says instant quotes for standard jobs and engineer reply within one business day. Lists CNC milling/turning and 3D printing (FDM, SLA, SLS, SLM, MJF). No fixed minimum order; parts delivered or collected at the facility.",
+   "capabilities": {
+    "materials": [
+     "abs",
+     "aluminium",
+     "brass",
+     "mild steel",
+     "nylon",
+     "peek",
+     "stainless steel",
+     "titanium"
+    ],
+    "min_quantity": 1
+   }
+  },
+  {
+   "name": "Shine Precision Engineering",
+   "url": "https://www.shineprecision.com/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning"
+   ],
+   "country": "SG",
+   "city": "Singapore (Jurong)",
+   "ships_to": [],
+   "kind": "online_quote",
+   "notes": "Submit an RFQ via the sales contact form with 2D drawings or 3D CAD (STEP, IGES, Parasolid, SolidWorks); itemised pricing with DFM feedback in 24-48 hours. Supports 1-10 piece prototype runs through volume production. Ships by air cargo or ocean freight; no specific country list.",
+   "capabilities": {
+    "materials": [
+     "aluminium",
+     "brass",
+     "copper",
+     "mild steel",
+     "nylon",
+     "peek",
+     "stainless steel",
+     "titanium"
+    ]
+   }
+  },
+  {
+   "name": "Nyalt Precision",
+   "url": "https://nyalt.com/services/cnc-machining/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning"
+   ],
+   "country": "SG",
+   "city": "Singapore (Ubi)",
+   "ships_to": [],
+   "kind": "online_quote",
+   "notes": "Send a STEP file and PDF drawing via the request-a-quote page; engineers reply within 24 hours; uploads up to 800 MB. No minimum order, one-offs welcome. Page says parts ship to Europe, the US and elsewhere. Materials listed are mainly high-spec alloys.",
+   "capabilities": {
+    "materials": [
+     "aluminium",
+     "titanium"
+    ],
+    "min_quantity": 1
+   }
+  },
+  {
+   "name": "The Monster Builder",
+   "url": "https://www.themonsterbuilder.com/services/cnc-machining-services-singapore/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning",
+    "fdm"
+   ],
+   "country": "SG",
+   "city": "Singapore",
+   "ships_to": [],
+   "kind": "online_quote",
+   "notes": "Send STEP, IGES or X_T plus a 2D PDF drawing with material, quantity and finish via the online quote form, WhatsApp or email; quote within 24 hours. No minimum order; delivery stated as within 10 working days. Shipping destinations not stated.",
+   "capabilities": {
+    "materials": [
+     "aluminium",
+     "brass",
+     "copper",
+     "stainless steel",
+     "titanium"
+    ],
+    "min_quantity": 1
+   }
+  },
+  {
+   "name": "JDL Innovations",
+   "url": "https://jdlinnovations.au/instant-quote-sheet-metal",
+   "processes": [
+    "laser_cut_bend",
+    "fdm"
+   ],
+   "country": "AU",
+   "city": "Jimboomba, QLD",
+   "ships_to": [
+    "AU"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Upload DXF (flat laser cutting) or STEP/3MF (bent parts) to the instant quoting tool, no account needed. 3kW fibre laser, 135-tonne press brake. Ships Australia-wide with live carrier rates; standard turnaround 3-5 business days plus shipping. CNC machining is quoted by the team from STEP files (not instant); FDM printing also listed. Page is inconsistent on mild steel max (18mm table vs 16mm FAQ); the lower value is used.",
+   "capabilities": {
+    "materials": [
+     "aluminium",
+     "mild steel",
+     "stainless steel"
+    ],
+    "bending": true,
+    "max_thickness_mm": {
+     "mild steel": 16,
+     "stainless steel": 8,
+     "aluminium": 8
+    },
+    "min_order_value": {
+     "amount": 47.25,
+     "currency": "AUD"
+    }
+   }
+  },
+  {
+   "name": "Ferracut",
+   "url": "https://ferracut.com.au/",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "country": "AU",
+   "city": "Dandenong, VIC",
+   "ships_to": [
+    "AU"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Upload DXF or DWG for an instant price and order online. Ships Australia-wide (freight at checkout) or pickup in Dandenong; dispatch within 5 business days. Homepage does not mention bending.",
+   "capabilities": {
+    "materials": [
+     "aluminium",
+     "mild steel",
+     "stainless steel"
+    ],
+    "max_thickness_mm": {
+     "mild steel": 20,
+     "stainless steel": 12,
+     "aluminium": 12
+    }
+   }
+  },
+  {
+   "name": "Kerf",
+   "url": "https://kerf.au/laser-cutting",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "country": "AU",
+   "city": "Melbourne (Mount Eliza), VIC",
+   "ships_to": [
+    "AU"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Upload DXF, DWG, SVG, AI, PDF, STEP, IGES or EPS (up to 25MB), choose metal, thickness and quantity for an instant AUD price incl. GST. Flat laser-cut parts only; bending is not offered. At time of reading, new orders were paused until mid-January (quoting still works). Ships via Australia Post.",
+   "capabilities": {
+    "materials": [
+     "aluminium",
+     "mild steel",
+     "stainless steel"
+    ],
+    "bending": false,
+    "max_thickness_mm": {
+     "mild steel": 16,
+     "stainless steel": 10,
+     "aluminium": 6
+    },
+    "min_quantity": 1
+   }
+  },
+  {
+   "name": "Laser Corp",
+   "url": "https://www.lasercorp.com.au/",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "country": "AU",
+   "city": "North Richmond, NSW",
+   "ships_to": [
+    "AU"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Upload a 1:1 mm DXF for an instant price; folding/bending, tapping and deburring are available as extra-charge secondary processes. No minimum order. Parts shipped express across Australia.",
+   "capabilities": {
+    "materials": [
+     "aluminium",
+     "mild steel",
+     "stainless steel"
+    ],
+    "bending": true,
+    "max_thickness_mm": {
+     "mild steel": 12,
+     "stainless steel": 12,
+     "aluminium": 12
+    }
+   }
+  },
+  {
+   "name": "CutFold Direct (Westberg Sheet Metal)",
+   "url": "https://www.cutfolddirect.com.au/",
+   "processes": [
+    "laser_cut_bend"
+   ],
+   "country": "AU",
+   "city": "Heidelberg West, VIC",
+   "ships_to": [],
+   "kind": "online_instant_quote",
+   "notes": "Upload DXF/DWG (or use Quick Part / 3D / vector PDF tools) for instant pricing; stainless and non-catalogue materials go to an assisted quote. Standard parts targeted for pickup within one week; delivery coverage not stated on the home page.",
+   "capabilities": {
+    "materials": [
+     "aluminium",
+     "mild steel"
+    ],
+    "bending": true,
+    "max_thickness_mm": {
+     "mild steel": 10,
+     "aluminium": 12
+    },
+    "min_order_value": {
+     "amount": 200,
+     "currency": "AUD"
+    }
+   }
+  },
+  {
+   "name": "Rapid Manufacturing Australia",
+   "url": "https://rapidmanufacturing.com.au/cnc-machining-australia",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning"
+   ],
+   "country": "AU",
+   "city": "Toronto, NSW",
+   "ships_to": [
+    "AU"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Upload a STEP file to the instant CNC quote tool (AUD price incl. freight to your postcode); engineer confirms within 1 business day. Parts sourced from audited ISO 9001 suppliers. Standard lead time 7-14 business days; states shipping to 20+ countries without naming them. Page is inconsistent: 'from 1 part' vs $300 ex GST minimum order value.",
+   "capabilities": {
+    "materials": [
+     "aluminium",
+     "brass",
+     "copper",
+     "nylon",
+     "peek",
+     "stainless steel",
+     "titanium"
+    ],
+    "min_quantity": 1,
+    "min_order_value": {
+     "amount": 300,
+     "currency": "AUD"
+    }
+   }
+  },
+  {
+   "name": "ARPTech",
+   "url": "https://www.arptech.com.au/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning",
+    "sls_mjf",
+    "fdm"
+   ],
+   "country": "AU",
+   "city": "Mulgrave (Melbourne), VIC",
+   "ships_to": [
+    "*"
+   ],
+   "kind": "online_quote",
+   "notes": "Upload 3D CAD on the online quote page (STEP, IGES, Parasolid preferred); free no-obligation quote. Australian-owned since 2001. Lists CNC milling and turning and 3D printing in SLA, SLS, FDM and metal; MJF not mentioned. States delivery across Australia and worldwide."
+  },
+  {
+   "name": "Formada3D",
+   "url": "https://formada3d.com/quote",
+   "processes": [
+    "sls_mjf",
+    "fdm"
+   ],
+   "country": "AU",
+   "city": "Melbourne",
+   "ships_to": [
+    "AU",
+    "NZ",
+    "US"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "No account needed: upload STL, 3MF, OBJ or STEP for an instant price. FDM printed in-house in Melbourne; SLS and MJF nylon (PA12) via industrial processes. Minimum order A$8. Shipping A$10 tracked in Australia (free from A$80), A$15 NZ, A$20 US, A$25 other listed countries.",
+   "capabilities": {
+    "min_order_value": {
+     "amount": 8,
+     "currency": "AUD"
+    }
+   }
+  },
+  {
+   "name": "KAD3D",
+   "url": "https://kad3d.com.au",
+   "processes": [
+    "sls_mjf",
+    "fdm"
+   ],
+   "country": "AU",
+   "city": "Melbourne (Reservoir), VIC",
+   "ships_to": [
+    "AU",
+    "NZ",
+    "SG"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Upload a 3D model via the instant quote link, choose material and settings; parts printed and shipped. Lists FDM, SLA, SLS, MJF, SLM and CJP 3D printing, plus CNC machining and laser cutting (no detail given). Express shipping across Australia; says it serves Australia, New Zealand and Singapore. Specific materials and minimum order not stated on the home page."
+  },
+  {
+   "name": "XMAKE",
+   "url": "https://www.xmake.com",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning",
+    "laser_cut_bend",
+    "sls_mjf",
+    "fdm"
+   ],
+   "country": "HK",
+   "city": "Mong Kok, Kowloon",
+   "ships_to": [
+    "*"
+   ],
+   "kind": "online_instant_quote",
+   "notes": "Offices in Shenzhen and Hong Kong (production base appears to be Shenzhen). Upload STEP, STP, STL or SLDPRT for instant pricing on 3D printing and CNC; sheet metal (laser cutting, bending) is manually quoted. States no minimum order for on-demand production and door-to-door international express to customers worldwide.",
+   "capabilities": {
+    "materials": [
+     "abs",
+     "nylon",
+     "peek",
+     "stainless steel",
+     "titanium"
+    ]
+   }
   }
  ]
 }
