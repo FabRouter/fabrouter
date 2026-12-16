@@ -249,7 +249,10 @@ def design_part(
         files["flat_dxf"] = str(p)
         extra = info
     merged = {**mod.DEFAULTS, **params}
-    M = mod.META
+    M = dict(mod.META)  # copy: material_id below may override material/finish, and must not mutate the template
+    mat_name, mat_finish = _template_material_override(mod, merged)
+    if mat_name:
+        M["material"], M["finish"] = mat_name, mat_finish
     # the template's META material string bakes in a default thickness (e.g. "Mild steel CRCA 2 mm");
     # relabel it when the part overrides thickness, so the drawing and estimate never state a stale value
     material_label = _material_label(M["material"], M["process"], merged.get("thickness"))
@@ -593,18 +596,41 @@ def _material_kind(material: str | None) -> str | None:
     return None if guessed else m.kind
 
 
+def _known_min_order(process: str, country: str, currency: str) -> dict | None:
+    """The highest per-order minimum any maker that reaches `country` and offers `process` states for itself,
+    in the buyer's own currency (so it is only ever compared like-for-like). None if no maker says one in that
+    currency -- this is sourced strictly from makers.json's own capabilities.min_order_value, never invented."""
+    best = None
+    for m in _makers_for(process, country):
+        mov = _min_order_value_for(m.get("capabilities") or {}, process)
+        if mov and mov.get("currency") == currency and (best is None or mov["amount"] > best["amount"]):
+            best = dict(amount=mov["amount"], maker=m["name"])
+    return best
+
+
 def _price(shape: cq.Shape, process: str, quantity: int, country: str | None, material: str | None,
-           report: dict | None, thickness: float | None) -> dict | None:
+           report: dict | None, thickness: float | None, material_class: str | None = None) -> dict | None:
     from fabrouter.pricing import estimate
 
     try:
-        est = estimate(shape, process, quantity, country, material, report, thickness=thickness)
+        est = estimate(shape, process, quantity, country, material, report, thickness=thickness,
+                       material_class=material_class)
     except Exception:
         return None
     if report is not None and not report.get("ok", True):
         blocking = sorted({i["code"] for i in report["issues"] if i["severity"] == "error"})
         est.setdefault("warnings", []).insert(
             0, f"The part fails the {process} check ({', '.join(blocking)}); this price assumes it is fixed.")
+    # The model's own order_minimum is a generic, deliberately low floor (calibrated against the cheapest real
+    # instant quotes seen); some makers state a much higher one of their own (e.g. Unique3D's Rs249 fdm
+    # minimum vs this model's Rs50) -- say so instead of letting a low generic number read as universal.
+    known = _known_min_order(process, country or "US", est["currency"])
+    if known and known["amount"] > est["order_minimum"]:
+        est.setdefault("warnings", []).append(
+            f"{known['maker']} alone states a {SYMBOL.get(est['currency'], est['currency'] + ' ')}"
+            f"{known['amount']:,.0f} minimum order for {process}; this estimate's own floor "
+            f"({SYMBOL.get(est['currency'], est['currency'] + ' ')}{est['order_minimum']:,.0f}) is a "
+            "model default, not every shop's minimum.")
     return est
 
 
@@ -617,6 +643,19 @@ def _money(cur: str, lo: float, hi: float) -> str:
 
 
 _MATERIAL_MM = re.compile(r"(\d+(?:\.\d+)?)\s*mm\b")
+
+
+def _template_material_override(mod, merged: dict) -> tuple[str | None, str | None]:
+    """If this template exposes a MATERIALS table (material_id -> name/finish, e.g. shelf_bracket, l_bracket)
+    and `merged` picked a material_id, the name/finish that material_id maps to -- else (None, None).
+    material_id otherwise only changes the template's geometry rule (e.g. a thinner wall floor for steel): the
+    drawing/finish/price must not silently keep reading the template's default material_id=0 label."""
+    mat_table = getattr(mod, "MATERIALS", None)
+    if mat_table and "material_id" in merged:
+        mat_row = mat_table.get(int(merged["material_id"]))
+        if mat_row:
+            return mat_row["name"], mat_row["finish"]
+    return None, None
 
 
 def _material_label(material: str, process: str, thickness: float | None) -> str:
@@ -687,7 +726,7 @@ def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: f
             continue
         th = thickness_mm if proc == "laser_cut_bend" else None
         r = checker.check(shape, proc, tolerance_mm, thickness=th, callouts=callouts, material=material)
-        est = _price(shape, proc, quantity, country, material, r, th) if r["ok"] else None
+        est = _price(shape, proc, quantity, country, material, r, th, material_class=kind) if r["ok"] else None
         table[proc] = dict(
             ok=r["ok"],
             errors=[i["code"] for i in r["issues"] if i["severity"] == "error"],
@@ -1002,7 +1041,7 @@ def build_part(
     files["source_py"] = str(out / f"{n}.py")
     res = dict(name=n, process=process, files=_publish(files, file_id), check=report)
     est = _price(shape, process, quantity, country, material if material != "unspecified" else None, report,
-                 thickness_mm if process == "laser_cut_bend" else None)
+                 thickness_mm if process == "laser_cut_bend" else None, material_class=material_class)
     if est:
         res["estimate"] = est
     if ranking:
@@ -1226,10 +1265,14 @@ def plan_project(
                 shape, perr = _make_template(mod, params)
                 if perr:
                     raise ValueError(f"{spec['template']}: {perr}")
-                M = mod.META
+                M = dict(mod.META)  # copy: material_id below may override it, must not mutate the template
+                merged_params = {**mod.DEFAULTS, **params}
+                mat_name, mat_finish = _template_material_override(mod, merged_params)
+                if mat_name:
+                    M["material"], M["finish"] = mat_name, mat_finish
                 proc = spec["process"] if spec["process"] != "auto" else M["process"]
                 tol = tol if tol is not None else M.get("tolerance_mm")
-                th = th if th is not None else {**mod.DEFAULTS, **params}.get("thickness")
+                th = th if th is not None else merged_params.get("thickness")
                 # the template's META material string bakes in a default thickness (e.g. "Mild steel
                 # CRCA 2 mm"); relabel it when the part overrides thickness
                 material = spec["material"] or _material_label(M["material"], proc, th)
@@ -1282,7 +1325,7 @@ def plan_project(
         row.update(status="ok" if report["ok"] else "blocked", process=proc, material=material,
                    finish=finish, files=_publish(files, file_id), check=report)
         est = _price(shape, proc, qty, c, material if material != "unspecified" else None, report,
-                     th if proc == "laser_cut_bend" else None)
+                     th if proc == "laser_cut_bend" else None, material_class=mclass)
         if est:
             row["estimate"] = est
             if est.get("material_source") != "given":  # e.g. "unspecified" priced as an assumed default
@@ -1291,7 +1334,7 @@ def plan_project(
             th_arg = th if proc == "laser_cut_bend" else None
             breaks = {}
             for bq in sorted({1, 10, qty}):
-                e = est if bq == qty else _price(shape, proc, bq, c, mat_arg, report, th_arg)
+                e = est if bq == qty else _price(shape, proc, bq, c, mat_arg, report, th_arg, material_class=mclass)
                 if e:
                     breaks[str(bq)] = e["unit_price"]
             est["unit_price_by_quantity"] = breaks
@@ -1354,16 +1397,25 @@ def plan_project(
                               for s in r["estimate"].get("cost_driver_savings", [])),
                              key=lambda d: -d["est_savings_if_changed"])[:5]
             over = mid_total - amt
+            # A blocked part (ready:false -- NO_FLAT_PATTERN, etc.) is not actually buildable at this price:
+            # "within budget" on a part that cannot be made as drawn is actively misleading (the eval caught
+            # exactly this: a blocked part still got "within budget"). Blocked status overrides over/under.
+            status = "over budget" if over > 0 else "within budget"
+            if blocking:
+                status = "not valid: blocked part(s) must be fixed first"
             budget_check = dict(
                 currency=bcur,
                 budget=amt,
                 estimated_mid_total=round(mid_total, 2),
-                status="over budget" if over > 0 else "within budget",
+                status=status,
                 over_by=round(over, 2) if over > 0 else 0,
                 under_by=round(-over, 2) if over < 0 else 0,
                 top_cost_drivers_to_change=savings or [
                     "no flagged cost drivers; the bulk of the price is ordinary material/machine time"],
-                note="Checked against the MID of the estimate's range, which is itself a rough model, not a "
+                note=("This price is NOT valid until the blocking part(s) listed in `blocking` are fixed -- a "
+                      "blocked part's estimate assumes the error away, so the real cost once it is fixed may "
+                      "differ. " if blocking else "")
+                   + "Checked against the MID of the estimate's range, which is itself a rough model, not a "
                      "quote; savings are each driver's OWN estimated effect alone, not necessarily additive if "
                      "several are fixed together.",
             )
