@@ -635,6 +635,20 @@ def tool_access(
             break  # what is left is sub-mm^2 noise, not a feature worth its own setup
         setups.append(best)
         left = [(t, s) for t, s in left if best not in s]
+    if len(setups) == 2:
+        axes = {k[1] for k in setups}
+        if len(axes) == 1:
+            ax = axes.pop()
+            bb = shape.BoundingBox()
+            dims = {"X": bb.xlen, "Y": bb.ylen, "Z": bb.zlen}
+            other = min(v for a, v in dims.items() if a != ax)
+            # Both signs of the same axis were picked only because the far face is geometrically
+            # unreached, not because anything is actually cut there: for a thin plate, that face is the
+            # raw stock skin the part sits flat on, and every hole (through or tapped) is already cut
+            # from the opposite, featured face in one pass. Reporting it as a second setup/flip is wrong
+            # for this case, so collapse to the one setup that actually has the work.
+            if dims[ax] <= 0.3 * other:
+                setups = setups[:1]
     share = len(unreached) / len(picks)
     facts = dict(
         setups_needed=len(setups),

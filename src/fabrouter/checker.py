@@ -278,7 +278,7 @@ def check(
             from fabrouter.drawing import find_holes
 
             more, ops = co.check(
-                callouts or [], find_holes(shape), process, rules["min_tol"]
+                callouts or [], find_holes(shape), process, rules["min_tol"], material
             )
             issues += [
                 dict(location_mm=None, **i) if "location_mm" not in i else i

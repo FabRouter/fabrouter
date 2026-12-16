@@ -276,8 +276,8 @@ def test_india_cnc_material_rate_is_plausible():
 
 def test_cnc_setups_collapse_for_flat_plate_with_through_holes():
     """A thin plate machined only with through-holes from the top needs ONE real setup: dfm.tool_access()
-    still flags the raw, unmachined underside (-Z) as a needed 'setup direction' in the purely geometric
-    sense, which used to double the setup charge for a part a shop cuts in one pass."""
+    now collapses the raw, unmachined underside (-Z) into the same setup as the top, instead of reporting
+    it as a second flip, and pricing.estimate scales its setup cost with whatever check_part reports."""
     plate = (
         cq.Workplane()
         .box(80, 60, 6)
@@ -288,11 +288,14 @@ def test_cnc_setups_collapse_for_flat_plate_with_through_holes():
         .val()
     )
     r = checker.check(plate, "cnc_milling")
-    assert r["facts"]["setups_needed"] == 2
-    assert set(r["facts"]["setup_directions"]) == {"+Z", "-Z"}
+    assert r["facts"]["setups_needed"] == 1
+    assert r["facts"]["setup_directions"] in (["+Z"], ["-Z"])
     one_side = pricing.estimate(plate, "cnc_milling", 5, "US", "aluminium 6061", r)
     # a genuinely two-sided part (a feature on +X too) must NOT get the same discount
-    r2 = {**r, "facts": {**r["facts"], "setup_directions": ["+Z", "+X"]}}
+    r2 = {
+        **r,
+        "facts": {**r["facts"], "setups_needed": 2, "setup_directions": ["+Z", "+X"]},
+    }
     two_side = pricing.estimate(plate, "cnc_milling", 5, "US", "aluminium 6061", r2)
     assert (
         one_side["breakdown_mid"]["setup_per_order"]

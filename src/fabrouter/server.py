@@ -956,6 +956,22 @@ def _needs_bending(shape: cq.Shape, thickness_mm: float | None) -> bool:
         return False
 
 
+def _cross_border(m: dict, country: str) -> bool:
+    """True only when the maker is actually known to ship in from outside the buyer's own country. A maker
+    with no "country" on file is not necessarily foreign: a shop whose ships_to already names a specific,
+    non-worldwide list of countries (SendCutSend, OSH Cut) is domestic to every country in that list, and a
+    marketplace with no single home base (ships_to ["*"]: Xometry, Protolabs Network/Hubs, Craftcloud) routes
+    to whichever partner shop is closest, often a local one, so it is not known to cross a border for any
+    given buyer either. A plain `maker.country != buyer.country` treated every maker with no country field
+    as foreign for every buyer (seen as US-based/worldwide shops flagged cross_border, customs warning and
+    all, for a US buyer) -- missing data must not default to "yes"."""
+    mc = m.get("country")
+    if mc is not None:
+        return mc != country
+    ships = m.get("ships_to") or []
+    return "*" not in ships and country not in ships
+
+
 def _makers_for(process: str, country: str, city: str | None = None) -> list[dict]:
     """Makers that offer the process and reach the buyer: ship to the country, or are a local shop in it.
     Same-city shops first, then the rest of the country, THEN services that ship in from abroad (cross_border) —
@@ -968,13 +984,13 @@ def _makers_for(process: str, country: str, city: str | None = None) -> list[dic
 
     def rank(m: dict) -> tuple:
         same_city = bool(city_l) and _city_match(m.get("city"), city)
-        cross_border = m.get("country") != country  # ships in from outside the buyer's own country
+        cross_border = _cross_border(m, country)
         ships_here = country in m["ships_to"] and "*" not in m["ships_to"]  # delivers nationwide
         return (not same_city, cross_border, not ships_here, m["kind"] != "local_shop", m["name"])
 
     hits = sorted((dict(m) for m in MAKERS["makers"] if process in m["processes"] and reaches(m)), key=rank)
     for m in hits:
-        m["cross_border"] = m.get("country") != country
+        m["cross_border"] = _cross_border(m, country)
     return hits
 
 
@@ -1563,9 +1579,19 @@ def check_assembly(
     step = out / f"{_safe_name(name)}.step"
     cq.exporters.export(r.pop("compound"), str(step))
     errs = [i for i in r["issues"] if i["severity"] == "error"]
+    collisions = [i for i in errs if i["code"] == "COLLISION"]
+    misaligned = [i for i in errs if i["code"] == "MISALIGNED_HOLES"]
+    other_errs = [i for i in errs if i["code"] not in ("COLLISION", "MISALIGNED_HOLES")]
+    err_bits = []
+    if collisions:
+        err_bits.append(f"{len(collisions)} collision(s)")
+    if misaligned:
+        err_bits.append(f"{len(misaligned)} misaligned hole pair(s)")
+    if other_errs:
+        err_bits.append(f"{len(other_errs)} other error(s) ({', '.join(sorted({e['code'] for e in other_errs}))})")
     warns = [i for i in r["issues"] if i["severity"] == "warning"]
     touching = [i for i in r["issues"] if i["code"] == "ZERO_CLEARANCE"]
-    r["summary"] = (f"{len(shapes)} parts: " + ("fit together" if not errs else f"{len(errs)} collision(s)")
+    r["summary"] = (f"{len(shapes)} parts: " + ("fit together" if not errs else ", ".join(err_bits))
                     + (f", {len(warns)} warning(s) ({', '.join(sorted({w['code'] for w in warns}))})" if warns else "")
                     + (f", {len(touching)} pair(s) touching with zero clearance" if touching else "")
                     + f"; overall {' x '.join(f'{v:g}' for v in r['overall_mm'])} mm.")
@@ -1722,7 +1748,7 @@ def request_quotes(
                + ". STEP files, PDF drawings and an RFQ sheet are in the zip. Please include setup, shipping, "
                  "tax and lead time, and any manufacturability suggestions. Thank you.")
         makers.append(dict(name=n, url=m["url"], kind=m["kind"], city=m.get("city"),
-                           cross_border=d.get("cross_border", m.get("country") != c),
+                           cross_border=d.get("cross_border", _cross_border(m, c)),
                            capability_note=d.get("capability_note"), min_order_value=d.get("min_order_value"),
                            parts=[r["name"] for r in mine], how_to_order=m.get("notes", ""), message=msg))
     files = _publish({"rfq_zip": str(zpath), "rfq_sheet": str(out / "rfq.md")}, file_id)
