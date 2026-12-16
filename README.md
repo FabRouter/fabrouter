@@ -24,6 +24,18 @@ It's open source (Apache-2.0) and free, and it runs locally as an MCP server.
 
 > Status: alpha. Works on any part your agent designs, plus eight ready-made templates. Contributions welcome.
 
+## What to ask
+
+Once FabRouter is connected, ask your agent in plain words, for example:
+
+- "Design a mounting bracket for a NEMA 17 motor, check it and tell me what 10 cost delivered to Germany."
+- "Here's my STEP file. What's wrong with it for CNC, and what's the cheapest way to make 20?"
+- "Make a case with a lid for my Raspberry Pi 5 and find someone who can print 5 in the US."
+- "A 100 x 60 x 3 mm aluminium plate with four M4 holes in the corners and a 40 mm slot: drawing and price."
+- "I need these three parts for a robot arm. Plan them, keep the cost down and get a quote pack ready."
+
+Clients that show MCP prompts (Claude, VS Code and others) also list these as FabRouter's prompts: `make_a_part`, `check_my_step`, `case_for_a_board` and `get_quotes_ready`.
+
 ## Quick start
 
 ```bash
@@ -121,7 +133,7 @@ client.responses.create(
 )
 ```
 
-The hosted server makes new parts from the templates only; it does not run code. To add a hole, slot or rectangular pocket/cutout a template doesn't have, use `design_part`'s/`plan_project`'s `features` argument or call `edit_part` on a STEP -- no code runs either way. For anything `features` can't cover, run FabRouter locally (Quick start above) and build it from CadQuery/build123d code.
+The hosted server does not run code. It makes new parts from the templates, or from a no-code `custom_part` spec (a profile extruded or revolved, bosses on its faces, fillets and chamfers). To add a hole, slot or rectangular pocket/cutout a template doesn't have, use `design_part`'s/`plan_project`'s `features` argument or call `edit_part` on a STEP -- no code runs either way. For anything `features` can't cover, run FabRouter locally (Quick start above) and build it from CadQuery/build123d code.
 
 ## Tools
 
@@ -135,6 +147,7 @@ The hosted server makes new parts from the templates only; it does not run code.
 | `make_drawing` | Dimensioned PDF shop drawing for any STEP |
 | `list_templates` | Templates with their process, material and adjustable parameters |
 | `design_part` | Builds a part from a template, exports STEP, STL, a PDF drawing (plus a flat DXF for sheet metal), and runs the checker. Optional `features` adds no-code holes, slots and pockets |
+| `custom_part` | A part no template covers, without code: a rectangle, circle, slot or polygon profile extruded (or a radius/height outline revolved), bosses on its faces, fillets/chamfers, then holes, slots and pockets. Exports STEP/STL/PDF, checks and prices it. Works on the hosted server |
 | `edit_part` | No-code edits to a STEP part: add holes, slots and rectangular pockets/cutouts on one of its six bounding-box faces, then export STEP/STL/PDF and run the checker. Works on the hosted server -- it never runs code |
 | `find_makers` | Services offering that process that reach your country (shops in your `city` first, local before cross-border), filtered by their own stated material/thickness/bending/quantity limits, with links to upload and how each takes orders |
 | `check_assembly` | Parts in assembled position: collisions, tight clearances, floating parts, and the assembled STEP |
@@ -177,7 +190,7 @@ FabRouter is listed on [Glama](https://glama.ai/mcp/servers/FabRouter/fabrouter)
 
 Each `find_makers` call writes **one anonymous line** to `demand.jsonl` in the working directory: the process, material, bounding box, quantity and country. It never records files, names or contact details. Set `FABROUTER_DEMAND_LOG=off` to turn it off, or point it at another path.
 
-The hosted server also logs one anonymous line per tool call: the tool name, whether it worked, how long it took and the first word of the client's User-Agent (e.g. `Claude-User`). It does not log arguments, part geometry, file names or IP addresses in that line. A local install logs no tool calls.
+The hosted server also logs one anonymous line per tool call: the tool name, whether it worked, how long it took and the first word of the client's User-Agent (e.g. `Claude-User`). It does not log arguments, part geometry, file names or IP addresses in that line. Each request to the hosted server also logs its JSON-RPC method name only (`initialize`, `tools/list`, `tools/call` and so on) and the same User-Agent word, to count how many connections go on to use a tool. A local install logs no tool calls.
 
 ## Contributing
 

@@ -161,13 +161,16 @@ def _hints(title: str, *, read_only: bool, idempotent: bool) -> ToolAnnotations:
 
 
 HOSTED_INSTRUCTIONS = (
-    "Turn designs into parts a shop can make. This server does NOT run code: make new parts with design_part from "
-    "a template (call list_templates first and read each template's limitations), or send a STEP file the user "
-    "has (step_base64, max 3 MB). To add a hole, slot or rectangular cutout/pocket a template does not have "
+    "Turn designs into parts a shop can make. If the user hasn't said what they want, suggest a first ask, e.g. "
+    "'Design a mounting bracket for a NEMA 17 motor and price 10', 'Check my STEP file and tell me the cheapest "
+    "way to make it', or 'A case with a lid for my Raspberry Pi 5, priced for 5'. This server does NOT run code: make new parts with design_part from "
+    "a template (call list_templates first and read each template's limitations); for a part no template covers, "
+    "describe it with custom_part (a profile extruded or revolved, bosses, fillets, then features: plain numbers, "
+    "no code); or send a STEP file the user has (step_base64, max 3 MB). To add a hole, slot or rectangular cutout/pocket a template does not have "
     "(e.g. a slot in a plate), use design_part's/plan_project's `features` argument, or call edit_part on a "
     "STEP -- no code runs either way. Files come back as URLs; pass a returned STEP URL back as step_url. For "
     "several parts call plan_project once with all of them. Fix every issue with severity 'error' (each has "
-    "location_mm and a fix) before sending files to a maker. If no template or feature edit fits the request, "
+    "location_mm and a fix) before sending files to a maker. If no template, custom_part or feature edit fits, "
     "say so: the user can run FabRouter locally (pip install fabrouter) to build custom parts from "
     "CadQuery/build123d code. Checks are advisory; the user owns the design."
 )
@@ -197,8 +200,9 @@ def _cleanup_expired(files_dir: pathlib.Path) -> None:
 @server.tool(title='List part templates', annotations=_hints('List part templates', read_only=True, idempotent=True))
 def list_templates() -> list[dict]:
     """List part templates with their process, material, adjustable parameters (mm) and limitations. On the hosted
-    server, templates are the only way to make a NEW part (it does not run code); anything a template's
-    limitations rule out must be built locally (build_part, or any CAD tool) and sent as a STEP file."""
+    server it does not run code: make a NEW part from a template, or describe one no template covers with
+    custom_part; anything neither can express must be built locally (build_part, or any CAD tool) and sent as a
+    STEP file."""
     return [
         dict(
             name=n,
@@ -587,7 +591,7 @@ def _edit_features(shape: cq.Shape, raw: Any) -> tuple[cq.Shape, list[dict], lis
     return new_shape, applied, errs, extra, None
 
 
-NO_CODE_FIX = ("the hosted server does not run code: use a template (list_templates), add holes/slots/cutouts "
+NO_CODE_FIX = ("the hosted server does not run code: use a template (list_templates) or custom_part, add holes/slots/cutouts "
                "with the `features` argument (design_part, plan_project) or edit_part on a STEP, or build "
                "the part on your machine (pip install fabrouter, or any CAD tool), export STEP and send it "
                "as step_base64")
@@ -1215,7 +1219,7 @@ def build_part(
     callouts: Callouts = None,
     finish: Finish = None,
 ) -> dict:
-    """LOCAL SERVER ONLY (the hosted server refuses code: there, use a template or send a STEP file).
+    """LOCAL SERVER ONLY (the hosted server refuses code: there, use a template, custom_part, or send a STEP file).
     Build a custom part from your own CadQuery or build123d Python code. The script must assign the finished
     part to a variable named `result`. Runs in a separate process (120 s limit), then exports STEP, STL and a
     PDF drawing, runs the full manufacturability check with located issues, and estimates the price for `quantity`
@@ -1270,6 +1274,93 @@ def build_part(
             res["warning"] = "the part fails every process checked; fix the errors listed in check.issues"
     res = {"summary": _summary(n, process, report, est), **res}
     return res
+
+
+CustomSpec = Annotated[dict, Field(description=(
+    'The part, as plain numbers in mm (no code). {"base": {"type": "extrude", "plane": "XY"|"XZ"|"YZ", '
+    '"profile": PROFILE, "height_mm": 10} or {"type": "revolve", "points": [[r, z], ...]} (about Z, r >= 0), '
+    '"add": [{"face": "top", "x": 0, "y": 0, "profile": PROFILE, "height_mm": 5}] (bosses, ribs, tabs on a '
+    'face, same face/x/y convention as features), "edges": [{"type": "fillet"|"chamfer", "edges": '
+    '"vertical"|"top"|"bottom"|"all", "size_mm": 1}]}. PROFILE: {"shape": "rect", "w_mm", "h_mm", '
+    '"corner_radius_mm"?} | {"shape": "circle", "dia_mm"} | {"shape": "slot", "length_mm", "width_mm"} | '
+    '{"shape": "polygon", "points": [[x, y], ...]}. The base is centred on X/Y with its bottom at Z=0. '
+    'Example L-bracket: {"base": {"type": "extrude", "plane": "XZ", "profile": {"shape": "polygon", "points": '
+    '[[0,0],[60,0],[60,5],[5,5],[5,40],[0,40]]}, "height_mm": 30}}.'))]
+
+
+@server.tool(title='Make a custom part without code', annotations=_hints('Make a custom part without code', read_only=False, idempotent=True))
+def custom_part(
+    spec: CustomSpec,
+    features: Features = None,
+    name: PartName = "part",
+    process: ProcessAuto = "auto",
+    material: Material = None,
+    material_class: MaterialClass = None,
+    quantity: Quantity = 1,
+    country: Country = "US",
+    tolerance_mm: Tolerance = None,
+    thickness_mm: Thickness = None,
+    callouts: Callouts = None,
+    finish: Finish = None,
+    out_dir: OutDir = None,
+) -> dict:
+    """Make a part no template covers, without code, on the hosted server too: a base from a 2D profile (rect,
+    circle, slot or polygon) extruded on a plane, or a [radius, z] outline revolved about Z; bosses added on its
+    faces; fillets or chamfers on edge groups; then holes, slots and pockets with `features` (tapped holes add their
+    thread callout). Exports STEP, STL and a PDF drawing (and a flat DXF for a sheet part), runs the
+    manufacturability check and estimates the price. process="auto" picks the cheapest process the part passes. A
+    boss, edge or feature that cannot be built is skipped and reported in errors; the rest is still made."""
+    from fabrouter import custom
+
+    if process != "auto" and process not in checker.PROCESS_RULES:
+        return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
+    conflict = _material_conflict(material, process) if process != "auto" else None
+    if conflict:
+        return conflict
+    q, qerr = _quantity(quantity)
+    if qerr:
+        return qerr
+    from fabrouter.callouts import normalize
+
+    co, cerr = normalize(callouts)
+    if cerr:
+        return {"error": cerr}
+    shape, report, build_errors, fatal = custom.build(spec)
+    if fatal:
+        return {"error": fatal, "fix": "see the spec description: base.type extrude (plane, profile, height_mm) or "
+                                       "revolve (points [[r, z], ...])"}
+    shape, feat_applied, feat_errors, extra_callouts, ferr = _edit_features(shape, features)
+    if ferr:
+        return ferr
+    co = co + extra_callouts
+    n = _safe_name(name)
+    out, file_id = _out_dir(out_dir)
+    ranking, check = None, None
+    if process == "auto":
+        ranking = _rank_processes(shape, tolerance_mm, thickness_mm, material_class, q, country, material, co)
+        process = ranking["recommended"] or next(iter(ranking["table"]), "cnc_milling")
+        check = ranking["table"][process]["report"] if process in ranking["table"] else None
+    files, check = _finish(shape, n, process, out, material=material or "unspecified", quantity=q,
+                           tolerance_mm=tolerance_mm, thickness_mm=thickness_mm, finish=finish or "-",
+                           report=check, callouts=co)
+    res = dict(name=n, process=process, files=_publish(files, file_id), check=check, geometry=report,
+               features=dict(applied=feat_applied, errors=feat_errors))
+    if build_errors:
+        res["errors"] = build_errors
+    est = _price(shape, process, q, country, material, check, thickness_mm if process == "laser_cut_bend" else None,
+                 material_class=material_class)
+    if est:
+        res["estimate"] = est
+    if ranking:
+        res["process_ranking"] = {p: {k: v for k, v in r.items() if k != "report"} for p, r in ranking["table"].items()}
+        res["why"] = ranking["why"]
+        if ranking["recommended"] is None:
+            res["warning"] = "the part fails every process checked; fix the errors listed in check.issues"
+    summary = _summary(n, process, check, est)
+    skipped = len(build_errors) + len(feat_errors)
+    if skipped:
+        summary += f" {skipped} step(s) could not be applied; see errors and features.errors."
+    return {"summary": summary, **res}
 
 
 @server.tool(title='Compare manufacturing processes for a part', annotations=_hints('Compare manufacturing processes for a part', read_only=True, idempotent=True))
@@ -2370,6 +2461,8 @@ class _NoStandaloneSSE:
             await self.app(scope, receive, send)
             return
         status: dict[str, int] = {}
+        if scope["method"] == "POST":
+            receive = _rpc_logging_receive(receive, scope)
 
         async def send_logged(message: Any) -> None:
             if message["type"] == "http.response.start":
@@ -2381,6 +2474,45 @@ class _NoStandaloneSSE:
             await send(message)
 
         await self.app(scope, receive, send_logged)
+
+
+RPC_METHODS = {"initialize", "notifications/initialized", "tools/list", "tools/call", "prompts/list", "prompts/get",
+               "resources/list", "resources/templates/list", "ping"}
+
+
+def _rpc_methods(body: bytes) -> list[str]:
+    """The JSON-RPC method name(s) of a request, from a fixed list ("other" for anything else): never params."""
+    try:
+        msg = json.loads(body)
+    except ValueError:
+        return ["unparsed"]
+    items = msg if isinstance(msg, list) else [msg]
+    out = []
+    for m in items[:20]:
+        meth = m.get("method") if isinstance(m, dict) else None
+        out.append(meth if meth in RPC_METHODS else ("response" if meth is None else "other"))
+    return out
+
+
+def _rpc_logging_receive(receive: Any, scope: Any) -> Any:
+    """Wrap an ASGI receive so the hosted server logs one anonymous line per JSON-RPC request: the method
+    (initialize, tools/list, tools/call, ...) and the client's User-Agent product token. That measures the
+    funnel connect -> list tools -> call a tool without logging arguments, files or IP addresses."""
+    chunks: list[bytes] = []
+    ua = dict(scope.get("headers") or []).get(b"user-agent", b"").decode("latin-1").strip()
+    m = _UA_TOKEN.match(ua)
+    client = m.group(0) if m else None
+
+    async def wrapped() -> Any:
+        message = await receive()
+        if message["type"] == "http.request":
+            chunks.append(message.get("body", b""))
+            if not message.get("more_body") and sum(map(len, chunks)) <= 4_000_000:
+                for meth in _rpc_methods(b"".join(chunks)):
+                    print(json.dumps({"event": "rpc", "method": meth, "client": client}), flush=True)
+        return message
+
+    return wrapped
 
 
 def _error_reason(body: bytes) -> str:
@@ -2415,3 +2547,40 @@ def http_app(host: str = "127.0.0.1") -> Any:
 
 if __name__ == "__main__":
     main()
+
+
+# ---------------------------------------------------------------- first prompts (MCP prompts)
+# Clients that support MCP prompts (Claude, VS Code, ...) show these as ready-made starting points, so a person
+# who just added FabRouter knows what to ask instead of seeing only a list of tools.
+
+
+@server.prompt(name="make_a_part", title="Make a part and price it",
+               description="Describe a part in words; FabRouter designs it, checks it and prices it.")
+def make_a_part(description: str, quantity: str = "10", country: str = "US") -> str:
+    return (f"Use FabRouter to make this part: {description}. Use a template if one fits (list_templates), "
+            "otherwise describe it with custom_part. Check it for manufacturing and fix every error, then tell me "
+            f"the cheapest process, the price for {quantity} pieces delivered to {country}, and which makers can "
+            "make it. Give me the STEP and PDF drawing links.")
+
+
+@server.prompt(name="check_my_step", title="Check my STEP file",
+               description="Check an existing STEP file for manufacturability and find the cheapest way to make it.")
+def check_my_step(quantity: str = "10", country: str = "US") -> str:
+    return ("I'll attach a STEP file. Use FabRouter to compare processes for it, list every manufacturing issue "
+            f"with where it is and how to fix it, and tell me what {quantity} pieces cost delivered to {country}. "
+            "Make a dimensioned PDF drawing for the shop.")
+
+
+@server.prompt(name="case_for_a_board", title="Case for a board",
+               description="A printable or machinable case with a lid for a Raspberry Pi or another board.")
+def case_for_a_board(board: str = "Raspberry Pi 5", quantity: str = "5", country: str = "US") -> str:
+    return (f"Use FabRouter to design a case with a lid for a {board}, with openings for its ports. Check both "
+            f"parts, pick the cheapest process, price {quantity} sets delivered to {country}, and list makers.")
+
+
+@server.prompt(name="get_quotes_ready", title="Get a project ready for quotes",
+               description="Several parts at once: one plan, the cheapest process per part, and a quote pack.")
+def get_quotes_ready(parts: str, country: str = "US") -> str:
+    return (f"Use FabRouter's plan_project for these parts: {parts}. Fix any manufacturing errors, keep the total "
+            f"cost low, then build a quote pack (request_quotes) for makers that deliver to {country}, with a "
+            "drafted message for each. Don't send anything.")

@@ -9,13 +9,14 @@ description: >-
 license: Apache-2.0
 metadata:
   author: VBOT Technologies
-  version: "0.3.15"
+  version: "0.3.16"
 ---
 
 # Designing parts that pass FabRouter's checks
 
 `build_part` runs on a **local** FabRouter install only (`pip install fabrouter`). The hosted
-server refuses code: there, use a template (`design_part`), add a hole/slot/pocket to a
+server refuses code: there, use a template (`design_part`), describe the part with `custom_part`
+(profile extruded or revolved, bosses, fillets, chamfers: plain numbers), add a hole/slot/pocket to a
 template or a STEP with the no-code `features` argument or `edit_part`, or send a STEP file.
 
 ## The loop

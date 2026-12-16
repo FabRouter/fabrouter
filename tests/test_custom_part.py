@@ -1,0 +1,69 @@
+import pytest
+
+from fabrouter import custom, server
+
+L_BRACKET = {
+    "base": {"type": "extrude", "plane": "XZ", "height_mm": 30,
+             "profile": {"shape": "polygon", "points": [[0, 0], [60, 0], [60, 5], [5, 5], [5, 40], [0, 40]]}},
+    "edges": [{"type": "fillet", "edges": "vertical", "size_mm": 1}],
+}
+STANDOFF = {"base": {"type": "revolve", "points": [[0, 0], [5, 0], [5, 20], [3, 20], [3, 25], [0, 25]]}}
+
+
+def test_l_bracket_from_a_description(tmp_path):
+    r = server.custom_part(spec=L_BRACKET, name="l_bracket", quantity=10, country="IN", out_dir=str(tmp_path),
+                           features=[{"type": "hole", "face": "bottom", "x": 15, "y": 0, "dia_mm": 5.5,
+                                      "through": True}])
+    assert set(r["files"]) >= {"step", "stl", "drawing_pdf"}
+    assert r["geometry"]["bbox_mm"] == [60.0, 30.0, 40.0]
+    assert r["geometry"]["edges"][0]["type"] == "fillet" and r["features"]["applied"][0]["type"] == "hole"
+    assert "estimate" in r and "errors" not in r
+
+
+def test_standoff_by_revolve_is_turnable(tmp_path):
+    r = server.custom_part(spec=STANDOFF, name="standoff", process="cnc_turning", material="aluminium 6061",
+                           quantity=20, out_dir=str(tmp_path))
+    assert r["process"] == "cnc_turning"
+    assert not [i for i in r["check"]["issues"] if i["severity"] == "error"]
+    assert r["geometry"]["bbox_mm"] == [10.0, 10.0, 25.0]
+
+
+def test_plate_with_boss_and_chamfer_is_one_solid():
+    spec = {"base": {"type": "extrude", "height_mm": 4,
+                     "profile": {"shape": "rect", "w_mm": 80, "h_mm": 50, "corner_radius_mm": 5}},
+            "add": [{"face": "top", "x": 20, "y": 0, "height_mm": 8, "profile": {"shape": "circle", "dia_mm": 12}}],
+            "edges": [{"type": "chamfer", "edges": "top", "size_mm": 0.5}]}
+    shape, rep, errs, fatal = custom.build(spec)
+    assert fatal is None and errs == [] and len(shape.Solids()) == 1 and shape.isValid()
+    assert rep["bbox_mm"] == [80.0, 50.0, 12.0]
+
+
+@pytest.mark.parametrize("spec,msg", [
+    ("box", "spec must be an object"),
+    ({"base": {"type": "loft"}}, "extrude or revolve"),
+    ({"base": {"type": "extrude", "profile": {"shape": "rect", "w_mm": -1, "h_mm": 5}, "height_mm": 4}}, "w_mm"),
+    ({"base": {"type": "extrude", "profile": {"shape": "star"}, "height_mm": 4}}, "shape must be one of"),
+    ({"base": {"type": "revolve", "points": [[0, 0], [0, 5], [0, 9]]}}, "off the axis"),
+    ({"base": {"type": "revolve", "points": [[-1, 0], [5, 0], [5, 5]]}}, "between 0"),
+    ({"base": STANDOFF["base"], "code": "import os"}, "unknown spec keys"),
+])
+def test_bad_specs_are_refused_with_a_reason(spec, msg):
+    r = server.custom_part(spec=spec)
+    assert msg in r["error"] and "fix" in r
+
+
+def test_failed_boss_or_edge_is_skipped_not_fatal(tmp_path):
+    spec = {"base": {"type": "extrude", "height_mm": 4, "profile": {"shape": "rect", "w_mm": 20, "h_mm": 20}},
+            "add": [{"face": "top", "x": 30, "y": 0, "height_mm": 3, "profile": {"shape": "circle", "dia_mm": 5}}],
+            "edges": [{"type": "fillet", "edges": "vertical", "size_mm": 50}]}
+    r = server.custom_part(spec=spec, out_dir=str(tmp_path))
+    assert [e["where"] for e in r["errors"]] == ["add[0]", "edges[0]"]
+    assert "step" in r["files"] and "could not be applied" in r["summary"]
+
+
+def test_custom_part_works_when_hosted(tmp_path, monkeypatch):
+    monkeypatch.setitem(server.HOSTED, "on", True)
+    monkeypatch.setitem(server.HOSTED, "files_dir", tmp_path)
+    monkeypatch.setitem(server.HOSTED, "public_url", "https://example.test")
+    r = server.custom_part(spec=STANDOFF, name="standoff")
+    assert "error" not in r and r["files"]["step"].startswith("https://")
