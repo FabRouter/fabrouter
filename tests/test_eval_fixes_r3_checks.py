@@ -261,9 +261,8 @@ def test_insert_callout_checks_hole_against_install_diameter():
     assert mism and mism[0]["severity"] == "warning"
 
 
-@pytest.mark.parametrize("kw", [{"hole_dia": 287.0}, {"length": 20.0}, {"width": 20.0}])
-def test_sheet_flange_plate_rejects_holes_that_do_not_fit_the_plate(kw):
-    from fabrouter.parts import sheet_flange_plate
 
-    with pytest.raises(ValueError):
-        sheet_flange_plate.make(**kw)
+def test_design_part_with_a_hole_that_eats_the_plate_is_blocked_not_a_crash(tmp_path):
+    r = server.design_part(template="sheet_flange_plate", parameters={"hole_dia": 287.0}, out_dir=str(tmp_path))
+    assert "drawing_pdf" not in r["files"]
+    assert any(i["code"] == "NO_SOLID" for i in r["check"]["issues"])

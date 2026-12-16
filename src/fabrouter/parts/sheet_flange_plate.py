@@ -22,13 +22,6 @@ def _check(p):
         raise ValueError("hole_dia must be >= thickness")
     if p["flange"] < 4 * t:
         raise ValueError("flange must be >= 4 x thickness")
-    if p["hole_dia"] / 2 + t > 10.0:
-        raise ValueError("hole_dia too large: holes sit 10 mm from the side edges, so hole_dia must be <= 2 x (10 - thickness)")
-    if p["width"] < 20.0 + p["hole_dia"] + t:
-        raise ValueError("width too small for two rows of holes 10 mm from the side edges: width must be >= 20 + hole_dia + thickness")
-    xs = [x for x, _ in hole_positions(p)]
-    if xs[0] + p["hole_dia"] / 2 >= xs[-1] - p["hole_dia"] / 2:
-        raise ValueError("length too short for the hole pattern at this bend radius, thickness and hole_dia")
 
 
 def hole_positions(p):

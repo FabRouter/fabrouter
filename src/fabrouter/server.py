@@ -270,22 +270,23 @@ def design_part(
         else []
     )
     pdf = out / f"{template}.pdf"
-    make_pdf(
-        part.val(),
-        str(pdf),
-        DrawingInfo(
-            template,
-            material_label,
-            M["finish"],
-            qty,
-            M.get("tolerance_mm"),
-            M["process"],
-            key_dims=merged,
-            thickness_mm=merged.get("thickness") if M["process"] == "laser_cut_bend" else None,
-        ),
-        extra_notes=notes,
-    )
-    files["drawing_pdf"] = str(pdf)
+    if not any(i["code"] == "NO_SOLID" for i in report["issues"]):
+        make_pdf(
+            part.val(),
+            str(pdf),
+            DrawingInfo(
+                template,
+                material_label,
+                M["finish"],
+                qty,
+                M.get("tolerance_mm"),
+                M["process"],
+                key_dims=merged,
+                thickness_mm=merged.get("thickness") if M["process"] == "laser_cut_bend" else None,
+            ),
+            extra_notes=notes,
+        )
+        files["drawing_pdf"] = str(pdf)
 
     if HOSTED["on"]:
         files = _publish(files, file_id)
