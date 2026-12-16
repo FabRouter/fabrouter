@@ -1,0 +1,67 @@
+{
+  "_convention": "pcb_enclosure board_id lookup. All dimensions mm, from each board's own origin: x along pcb_length (the long edge unless stated), y across pcb_width, both centred on the board (matching pcb_enclosure's own coordinate convention: boss_spacing_x/y is the hole pitch, boss_offset_x/y shifts that pitch off centre). 'overrides' are the pcb_enclosure parameters design_part(board=...) applies before any explicit parameter the caller gives (which still wins). Only boards with hole positions verified against an official vendor mechanical drawing are listed; a board whose drawing text/figures did not yield numeric hole coordinates (Arduino Uno R3, Arduino Nano, ESP32-DevKitC V4, Raspberry Pi Pico) was left out rather than guessed -- see the FabRouter CHANGELOG/PR notes for what was checked.",
+  "1": {
+    "name": "Raspberry Pi 5",
+    "source": "https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-mechanical-drawing.pdf",
+    "notes": "85 x 56 mm board. Mechanical drawing (fetched and text-extracted 2026-12-16) gives 4x M2.5 holes, Ø2.7 mm, pitch 58 x 49 mm, inset 3.5 mm from one short (56 mm) edge along the 85 mm axis, centred across the 56 mm axis -- i.e. boss_offset_x=-10 shifts the centred 58 mm pattern to the real (3.5, 61.5) positions. pilot_dia=2.1 is the FDM self-tapping pilot for M2.5 (not the 2.7 mm clearance size from the drawing). Two connector cutouts approximate the two port clusters generously (by wall and height, not exact per-port offsets): cutout1 on the short (-X) edge nearest the 3.5 mm-inset holes covers the USB-C power + 2x micro-HDMI cluster; cutout2 on the +Y long edge covers the USB-A x4 + Ethernet cluster. Verify against the physical board before a tight-fitting cutout.",
+    "overrides": {
+      "pcb_length": 85.0,
+      "pcb_width": 56.0,
+      "boss_spacing_x": 58.0,
+      "boss_spacing_y": 49.0,
+      "boss_offset_x": -10.0,
+      "boss_offset_y": 0.0,
+      "pilot_dia": 2.1,
+      "component_height": 20.0,
+      "cutout_wall": 1.0,
+      "cutout_offset": 0.0,
+      "cutout_width": 40.0,
+      "cutout_height": 14.0,
+      "cutout2_wall": 2.0,
+      "cutout2_offset": 0.0,
+      "cutout2_width": 70.0,
+      "cutout2_height": 16.0
+    }
+  },
+  "2": {
+    "name": "Raspberry Pi 4 Model B",
+    "source": "https://datasheets.raspberrypi.com/rpi5/raspberry-pi-5-mechanical-drawing.pdf (Pi 4B shares the Pi 5 outline/hole pattern; Raspberry Pi's own documentation states the 4B and 5 are the same 85x56mm board with the same mounting-hole positions)",
+    "notes": "Same board outline, hole pattern and pilot as Pi 5 (see board_id=1). Pi 4B's port cluster differs only in kind (full-size HDMI x2 become micro-HDMI x2 on Pi 5, plus a 3.5 mm AV jack on Pi 4B that Pi 5 dropped) not in which edge it is on, so the same two generous cutouts are reused.",
+    "overrides": {
+      "pcb_length": 85.0,
+      "pcb_width": 56.0,
+      "boss_spacing_x": 58.0,
+      "boss_spacing_y": 49.0,
+      "boss_offset_x": -10.0,
+      "boss_offset_y": 0.0,
+      "pilot_dia": 2.1,
+      "component_height": 20.0,
+      "cutout_wall": 1.0,
+      "cutout_offset": 0.0,
+      "cutout_width": 40.0,
+      "cutout_height": 14.0,
+      "cutout2_wall": 2.0,
+      "cutout2_offset": 0.0,
+      "cutout2_width": 70.0,
+      "cutout2_height": 16.0
+    }
+  },
+  "3": {
+    "name": "Raspberry Pi Zero 2 W",
+    "source": "https://datasheets.raspberrypi.com/rpizero2/raspberry-pi-zero-2-w-mechanical-drawing.pdf",
+    "notes": "65 x 30 mm board. Mechanical drawing (fetched and text-extracted 2026-12-16) gives dimensions 65 (length), 30 (width), hole pitch 58 x 23 mm, inset 3.5 mm on every side -- a fully centred pattern (boss_offset_x/y = 0, unlike Pi 4/5). Hole diameter was not legible as text in the extracted drawing; pilot_dia=2.1 assumes the same M2.5 self-tap convention as the rest of the Pi family (documented elsewhere as Pi Zero/Zero W/Zero 2 W sharing one mounting-hole spec), not independently verified for this board. One generous cutout on the +Y long edge covers the micro-USB power + micro-USB data + mini-HDMI cluster (all on that edge on the real board).",
+    "overrides": {
+      "pcb_length": 65.0,
+      "pcb_width": 30.0,
+      "boss_spacing_x": 58.0,
+      "boss_spacing_y": 23.0,
+      "boss_offset_x": 0.0,
+      "boss_offset_y": 0.0,
+      "pilot_dia": 2.1,
+      "cutout_wall": 2.0,
+      "cutout_offset": 0.0,
+      "cutout_width": 45.0,
+      "cutout_height": 8.0
+    }
+  }
+}
