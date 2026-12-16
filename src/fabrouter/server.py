@@ -113,7 +113,12 @@ Features = Annotated[list[dict] | None, Field(description="No-code edits to add:
                                                           "centre in its own local axes (llms.txt has the "
                                                           "exact convention and a worked example). A tapped "
                                                           'hole\'s callout (e.g. "M4") adds the matching '
-                                                          "thread callout automatically. At most "
+                                                          "thread callout automatically. "
+                                                          '{"type": "mount", "part": "nema17", "face": "top", '
+                                                          '"x": 0, "y": 0, "through": true} places a standard '
+                                                          "part's screw holes and central opening (motors, "
+                                                          "fans, bearing seats, extrusion, Raspberry Pi; see "
+                                                          "list_standard_parts). At most "
                                                           f"{features.MAX_FEATURES}. e.g. {FEATURES_EG}")]
 OutDir = Annotated[str | None, Field(description="Folder to write the files to (local server only; a temp folder "
                                                  "if omitted). Ignored when hosted: files come back as URLs.")]
@@ -167,7 +172,8 @@ HOSTED_INSTRUCTIONS = (
     "a template (call list_templates first and read each template's limitations); for a part no template covers, "
     "describe it with custom_part (a profile extruded or revolved, bosses, fillets, then features: plain numbers, "
     "no code); or send a STEP file the user has (step_base64, max 3 MB). To add a hole, slot or rectangular cutout/pocket a template does not have "
-    "(e.g. a slot in a plate), use design_part's/plan_project's `features` argument, or call edit_part on a "
+    "(e.g. a slot in a plate), use design_part's/plan_project's `features` argument (a `mount` feature places the "
+    "real holes of a motor, fan, bearing, extrusion or Raspberry Pi: list_standard_parts), or call edit_part on a "
     "STEP -- no code runs either way. Files come back as URLs; pass a returned STEP URL back as step_url. For "
     "several parts call plan_project once with all of them. Fix every issue with severity 'error' (each has "
     "location_mm and a fix) before sending files to a maker. If no template, custom_part or feature edit fits, "
@@ -195,6 +201,21 @@ def _cleanup_expired(files_dir: pathlib.Path) -> None:
     for d in files_dir.iterdir():
         if d.is_dir() and _FILE_ID.match(d.name) and now - d.stat().st_mtime > ttl:
             shutil.rmtree(d, ignore_errors=True)
+
+
+@server.tool(title='List standard parts to mount',
+             annotations=_hints('List standard parts to mount', read_only=True, idempotent=True))
+def list_standard_parts() -> list[dict]:
+    """Off-the-shelf parts with known mounting patterns: NEMA stepper motors, fans, ball-bearing seats, aluminium
+    extrusion and boards (Raspberry Pi, Arduino Uno). Each gives its screw size, hole positions about the pattern
+    centre, central opening, outline and source. Use one in `features` as
+    {"type": "mount", "part": NAME, "face": ..., "x": ..., "y": ..., "through": true (or "depth_mm"),
+    "angle_deg"?, "center_hole"?} so the holes match the real part instead of guessed dimensions. Size the
+    plate or face from `outline_mm`; for boards x, y is the hole-pattern centre (outline_offset_mm gives the
+    board centre). Check the actual part's datasheet before ordering metal."""
+    from fabrouter import stdparts
+
+    return stdparts.catalogue()
 
 
 @server.tool(title='List part templates', annotations=_hints('List part templates', read_only=True, idempotent=True))
@@ -956,6 +977,15 @@ def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, mate
             report["facts"]["sheet"] = s["sheet"]
     except Exception as e:  # one bad part must not sink a whole plan; say so instead
         report["facts"]["drawing_error"] = f"{type(e).__name__}: {e}"
+    png = out / f"{name}_preview.png"
+    try:
+        from fabrouter.preview import write_png
+
+        if not png.exists():
+            write_png(shape, str(png))
+        files["preview_png"] = str(png)
+    except Exception as e:  # a preview is a convenience; never fail the part for it
+        report["facts"]["preview_error"] = f"{type(e).__name__}: {e}"
     if process == "laser_cut_bend":
         dxf = _flat_plate_dxf(shape, out / f"{name}_flat.dxf", t)
         if not dxf and t and not any(i["code"] in ("NOT_SHEET", "CLOSED_SECTION") for i in report["issues"]):
@@ -2558,7 +2588,8 @@ if __name__ == "__main__":
                description="Describe a part in words; FabRouter designs it, checks it and prices it.")
 def make_a_part(description: str, quantity: str = "10", country: str = "US") -> str:
     return (f"Use FabRouter to make this part: {description}. Use a template if one fits (list_templates), "
-            "otherwise describe it with custom_part. Check it for manufacturing and fix every error, then tell me "
+            "otherwise describe it with custom_part. If it mounts a motor, fan, bearing, extrusion or board, take the "
+            "holes from list_standard_parts (a `mount` feature), never guess them. Check it for manufacturing and fix every error, then tell me "
             f"the cheapest process, the price for {quantity} pieces delivered to {country}, and which makers can "
             "make it. Give me the STEP and PDF drawing links.")
 

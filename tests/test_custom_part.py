@@ -67,3 +67,63 @@ def test_custom_part_works_when_hosted(tmp_path, monkeypatch):
     monkeypatch.setitem(server.HOSTED, "public_url", "https://example.test")
     r = server.custom_part(spec=STANDOFF, name="standoff")
     assert "error" not in r and r["files"]["step"].startswith("https://")
+
+
+def test_mount_places_real_motor_holes_and_bearing_fit():
+    import cadquery as cq
+
+    from fabrouter import features as F
+
+    plate = cq.Workplane("XY").box(80, 80, 6).translate((0, 0, 3)).val()
+    s, applied, errs, co = F.edit(plate, [
+        {"type": "mount", "part": "nema17", "face": "top", "x": 0, "y": 0, "through": True},
+    ])
+    assert not errs and applied[0]["holes"] == 5 and applied[0]["screws"] == "M3"
+    # an M3 clearance hole (3.4 mm) at each corner of the 31 mm square
+    for hx, hy in [(15.5, 15.5), (-15.5, 15.5), (15.5, -15.5), (-15.5, -15.5)]:
+        assert not s.isInside(cq.Vector(hx, hy, 3)) and s.isInside(cq.Vector(hx + 2.5, hy, 3))
+    assert not s.isInside(cq.Vector(0, 0, 3))  # pilot opening
+    _, _, errs, co = F.edit(plate, [{"type": "mount", "part": "bearing_608", "face": "top", "x": 0, "y": 0,
+                                     "depth_mm": 4}])
+    assert not errs and co and co[0]["fit"] == "H7" and co[0]["hole_dia"] == 22.0
+
+
+def test_mount_rejects_bad_parts_and_patterns():
+    import cadquery as cq
+
+    from fabrouter import features as F
+
+    plate = cq.Workplane("XY").box(60, 60, 4).translate((0, 0, 2)).val()
+    _, applied, errs, _ = F.edit(plate, [
+        {"type": "mount", "part": "nema99", "face": "top", "x": 0, "y": 0, "through": True},
+        {"type": "mount", "part": "fan_120mm", "face": "top", "x": 0, "y": 0, "through": True},
+        {"type": "mount", "part": "nema17", "face": "top", "x": 0, "y": 0, "through": True,
+         "pattern": {"kind": "linear", "count": 2, "pitch_mm": 10}},
+    ])
+    assert not applied and [e["index"] for e in errs] == [0, 1, 2]
+    assert "list_standard_parts" in errs[0]["reason"] and "fit" in errs[1]["reason"]
+
+
+def test_list_standard_parts_matches_known_dimensions():
+    names = {p["name"]: p for p in server.list_standard_parts()}
+    assert names["nema17"]["holes_mm"][1][0] - names["nema17"]["holes_mm"][0][0] == 31.0
+    assert names["raspberry_pi_5"]["screws"] == "M2.5" and names["bearing_608"]["center_fit"] == "H7"
+    assert all(p["source"] for p in names.values())
+
+
+def test_every_part_gets_a_preview_png(tmp_path):
+    import zlib
+
+    r = server.custom_part(spec={"base": {"type": "extrude", "plane": "XY",
+                                          "profile": {"shape": "rect", "w_mm": 60, "h_mm": 40}, "height_mm": 5}},
+                           features=[{"type": "mount", "part": "fan_30mm", "face": "top", "x": 0, "y": 0,
+                                      "through": True}],
+                           name="fan_plate", out_dir=str(tmp_path))
+    png = r["files"]["preview_png"]
+    data = open(png, "rb").read()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    idat = data[data.index(b"IDAT") + 4:data.index(b"IEND") - 8]
+    raw = zlib.decompress(idat)
+    assert len(raw) == 480 * (1 + 640 * 3)
+    # the part is drawn: not every pixel is background
+    assert raw.count(bytes([247, 247, 245])) < 640 * 480 * 0.95

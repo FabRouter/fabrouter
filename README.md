@@ -8,6 +8,8 @@
 FabRouter gives AI agents (Claude Code, Cursor, Codex, ChatGPT and others) what they need to turn a prompt into a real part:
 
 - **Build from your agent's own code**: CadQuery or build123d scripts become STEP, STL and a PDF drawing in one call.
+- **See what was built**: every part also comes back with a shaded preview image (`preview_png`), so the agent and you can catch a wrong shape before paying for it.
+- **Real hole patterns for real parts**: a `mount` feature places the holes of a NEMA motor, fan, bearing seat, aluminium extrusion or Raspberry Pi from their standards, instead of guessed dimensions.
 - **Sheet metal that unfolds**: bent sheet parts come with a flat-pattern DXF (bend lines on their own layer) and bend checks: sharp bends, flanges too short to bend, holes too close to a bend.
 - **Threads, fits and critical features**: say `M3x0.5` or `H7` on a hole, or ±0.02 on one pocket; it goes on the drawing, is checked against the process, and is priced. Holes at tap-drill size get a nudge to say whether they are threaded.
 - **A real manufacturability check for any part**: thin walls, sheet parts of uneven thickness, sharp internal corners a mill can't cut, tiny radii, deep holes, holes too close to an edge, undercuts and the number of machining setups, sealed internal cavities, non-lathe geometry, FDM overhangs and the best print orientation, plus a mass estimate. Every issue says where it is (x, y, z) and how to fix it.
@@ -145,6 +147,7 @@ The hosted server does not run code. It makes new parts from the templates, or f
 | `check_part` | Full located check of any STEP file for `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf` or `fdm` |
 | `compare_processes` | Checks a STEP against every process, estimates each one it passes and recommends the cheapest for your quantity and country |
 | `make_drawing` | Dimensioned PDF shop drawing for any STEP |
+| `list_standard_parts` | Mounting patterns of motors, fans, bearings, extrusion and boards, placed with a `mount` feature |
 | `list_templates` | Templates with their process, material and adjustable parameters |
 | `design_part` | Builds a part from a template, exports STEP, STL, a PDF drawing (plus a flat DXF for sheet metal), and runs the checker. Optional `features` adds no-code holes, slots and pockets |
 | `custom_part` | A part no template covers, without code: a rectangle, circle, slot or polygon profile extruded (or a radius/height outline revolved), bosses on its faces, fillets/chamfers, then holes, slots and pockets. Exports STEP/STL/PDF, checks and prices it. Works on the hosted server |
