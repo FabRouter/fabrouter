@@ -177,6 +177,8 @@ FabRouter is listed on [Glama](https://glama.ai/mcp/servers/FabRouter/fabrouter)
 
 Each `find_makers` call writes **one anonymous line** to `demand.jsonl` in the working directory: the process, material, bounding box, quantity and country. It never records files, names or contact details. Set `FABROUTER_DEMAND_LOG=off` to turn it off, or point it at another path.
 
+The hosted server also logs one anonymous line per tool call: the tool name, whether it worked, how long it took and the first word of the client's User-Agent (e.g. `Claude-User`). It does not log arguments, part geometry, file names or IP addresses in that line. A local install logs no tool calls.
+
 ## Contributing
 
 New templates, checker rules and makers are the most useful contributions. See [CONTRIBUTING.md](CONTRIBUTING.md). Commits need a DCO sign-off (`git commit -s`).
