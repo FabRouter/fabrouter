@@ -45,6 +45,7 @@ from fabrouter.parts import (
     l_bracket,
     motor_plate,
     pcb_enclosure,
+    pcb_enclosure_lid,
     sheet_flange_plate,
     shelf_bracket,
     standoff,
@@ -60,6 +61,7 @@ TEMPLATES = {
         motor_plate,
         standoff,
         pcb_enclosure,
+        pcb_enclosure_lid,
         shelf_bracket,
         d_shaft_knob,
     )

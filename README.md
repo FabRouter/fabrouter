@@ -151,7 +151,8 @@ Checks are advice. FabRouter never changes your geometry, and the design stays y
 | `enclosure` | SLS/MJF nylon | Wall ≥ 1 mm, boss ≥ 2× hole size; built with an explicit cut, not `shell()` |
 | `motor_plate` | Laser cut, 3 mm aluminium | NEMA 17/23 pilot and screw pattern, or `frame=1` for no motor pattern; holes ≥ thickness × material ratio, edge distance |
 | `standoff` | CNC turning | Wall ≥ 0.8 mm, length ≤ 8× diameter, chamfer ≤ half the wall |
-| `pcb_enclosure` | FDM (PETG) | Sized around your PCB: wall ≥ 1.2 mm, M3 bosses (at an explicit `boss_spacing_x`/`boss_spacing_y` pitch if given), connector cutout on any one wall (`cutout_wall`) that must fit it |
+| `pcb_enclosure` | FDM (PETG) | Sized around your PCB, or around a known `board_id` (Raspberry Pi 5, Pi 4 B, Pi Zero 2 W: real mounting-hole pitch and connector cutouts, sourced in `src/fabrouter/boards.json`): wall ≥ 1.2 mm, M3 bosses, up to 4 connector cutouts (any wall each) that must fit, optional `lid=1` corner bosses for the matching `pcb_enclosure_lid` |
+| `pcb_enclosure_lid` | FDM (PETG) | Flat lid for `pcb_enclosure` (lid=1): same outer footprint, 4 clearance holes over its corner bosses |
 | `shelf_bracket` | CNC, 6061 aluminium by default (`material_id`: steel/stainless) | L bracket with a gusset for shelves and wall mounts: legs ≥ 3 mm aluminium / 2 mm steel/stainless, rounded joints, screw holes clear of edges and gusset |
 | `d_shaft_knob` | FDM (PETG) | Knob for a D-cut shaft: bore printed oversize, wall ≥ 1.6 mm round the bore, floor ≥ 1.2 mm, grip ribs |
 
