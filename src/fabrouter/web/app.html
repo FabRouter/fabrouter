@@ -42,7 +42,8 @@
   header.top { display:flex; justify-content:space-between; align-items:center; padding:20px 0; border-bottom:1px solid var(--line); }
   .brand { font:600 14px/1 var(--mono); letter-spacing:.08em; text-transform:uppercase; text-decoration:none; display:flex; gap:10px; align-items:center; }
   .brand i { width:10px; height:10px; background:var(--accent); display:inline-block; }
-  nav a { text-decoration:none; margin-left:22px; font-size:14px; }
+  nav a { text-decoration:none; margin-left:22px; font-size:14px; display:inline-block; padding:12px 0; }
+  .brand { padding:12px 0; }
 
   .hero { display:grid; grid-template-columns: minmax(0,1.05fr) minmax(0,1fr); grid-template-areas:"intro panel" "gets panel"; column-gap:clamp(28px,5vw,72px); row-gap:0; padding:clamp(36px,7vw,88px) 0 clamp(28px,5vw,56px); align-items:start; }
   .intro { grid-area:intro; } .panel { grid-area:panel; } .gets { grid-area:gets; }
