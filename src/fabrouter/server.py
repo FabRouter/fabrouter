@@ -1487,6 +1487,125 @@ def estimate_cost(
                 unit_price_by_quantity=breaks)
 
 
+QUOTE_INCLUDES = ("shipping", "finish", "tax", "hardware", "inspection")
+Quote = Annotated[dict, Field(description='The price a shop gave you: {"total": number, "currency": "INR"|"USD"|'
+                                         '"EUR", "quantity"?: int (defaults to `quantity`), "lead_time_days"?: '
+                                         'int, "includes"?: ["shipping", "finish", "tax", "hardware", '
+                                         '"inspection"]}. Nothing about the shop is needed or kept.')]
+
+
+@server.tool(title='Check whether a shop quote is fair',
+             annotations=_hints('Check whether a shop quote is fair', read_only=True, idempotent=True))
+def check_quote(
+    quote: Quote,
+    process: ProcessAuto = "auto",
+    step_path: StepPath = None,
+    step_base64: StepBase64 = None,
+    step_url: StepUrl = None,
+    material: Material = None,
+    quantity: Quantity = 1,
+    country: Country = "US",
+    tolerance_mm: Tolerance = None,
+    thickness_mm: Thickness = None,
+    callouts: Callouts = None,
+) -> dict:
+    """Is this quote fair? Compares a price a shop already gave the user with FabRouter's cost model for the same
+    part, process, material, quantity and country, and explains the gap: whether the price is low, in range, high
+    or far above, what the estimate excludes that the quote includes (shipping, finishing, tax), how much of the
+    price is set-up that a larger quantity would spread, the part's own cost drivers, and questions to ask the
+    shop. Advice from a model, not a verdict on the shop: real prices commonly differ by +-50%, and a shop may
+    know something the model does not (material stock, tolerances on the drawing, its own queue)."""
+    if not isinstance(quote, dict):
+        return {"error": "quote must be an object", "fix": 'e.g. {"total": 4500, "currency": "INR", "quantity": 10}'}
+    unknown = set(quote) - {"total", "currency", "quantity", "lead_time_days", "includes"}
+    if unknown:
+        return {"error": f"unknown quote keys {sorted(unknown)}",
+                "fix": "use total, currency, quantity, lead_time_days and includes"}
+    try:
+        total = float(quote.get("total"))
+    except (TypeError, ValueError):
+        return {"error": "quote.total must be a number", "fix": "the order total the shop quoted"}
+    if not 0 < total < 1e9:
+        return {"error": "quote.total must be above 0"}
+    q, qerr = _quantity(quote.get("quantity", quantity))
+    if qerr:
+        return qerr
+    includes = quote.get("includes") or []
+    if not isinstance(includes, list) or any(i not in QUOTE_INCLUDES for i in includes):
+        return {"error": f"quote.includes must be a list of {list(QUOTE_INCLUDES)}"}
+    lead = quote.get("lead_time_days")
+    if lead is not None and (not isinstance(lead, (int, float)) or not 0 < lead < 1000):
+        return {"error": "quote.lead_time_days must be a number of days"}
+    est = estimate_cost(process=process, step_path=step_path, step_base64=step_base64, step_url=step_url,
+                        material=material, quantity=q, country=country, tolerance_mm=tolerance_mm,
+                        thickness_mm=thickness_mm, callouts=callouts)
+    if "error" in est:
+        return est
+    cur = str(quote.get("currency") or est["currency"]).upper()
+    if cur != est["currency"]:
+        return {"error": f"the quote is in {cur} but prices for {country} are estimated in {est['currency']}",
+                "fix": f"convert the quote to {est['currency']}, or set `country` to where the shop ships"}
+    unit = total / q
+    lo, hi = est["unit_price"]
+    if unit < lo * 0.8:
+        verdict, word = "low", "below the estimated range"
+    elif unit <= hi:
+        verdict, word = "in_range", "inside the estimated range"
+    elif unit <= hi * 1.5:
+        verdict, word = "high", "above the estimated range"
+    else:
+        verdict, word = "far_above", "far above the estimated range"
+    reasons: list[str] = []
+    extra = [i for i in includes if i in ("shipping", "finish", "tax", "hardware")]
+    if extra:
+        reasons.append(f"the quote includes {', '.join(extra)}, which the estimate excludes: compare like for like")
+    bd = est.get("breakdown_mid", {})
+    setup = bd.get("setup_per_order") or 0
+    per_part = sum(bd.get(k) or 0 for k in ("material_per_part", "machine_per_part", "extras_per_part"))
+    if setup and q < 50:
+        share = setup / max(setup + q * per_part, 1e-9)
+        if share > 0.3:
+            reasons.append(f"set-up (programming, fixturing) is typically about {share:.0%} of an order this size, "
+                           "paid once per order: a larger quantity spreads it")
+    breaks = est.get("unit_price_by_quantity", {})
+    better = None
+    for n in ("10", "50", "100"):
+        if int(n) > q and n in breaks:
+            better = (int(n), breaks[n])
+            break
+    drivers = [d for d in est.get("cost_drivers", []) if d != "no unusual cost drivers found"]
+    questions: list[str] = []
+    if verdict in ("high", "far_above"):
+        questions += ["What tolerance did you price? If the drawing has no tolerances, ask them to quote general "
+                      "tolerances (ISO 2768-m).",
+                      "Which material grade and stock size did you assume?",
+                      "Does the price include finishing, inspection reports or shipping?"]
+        if drivers:
+            questions.append("Which features cost the most? The model flags: " + "; ".join(drivers))
+        if better:
+            questions.append(f"What would {better[0]} pieces cost? The model's unit price falls to about "
+                             f"{better[1][0]:g}-{better[1][1]:g} {cur}.")
+    elif verdict == "low":
+        questions += ["Confirm the material, quantity and tolerance match your drawing.",
+                      "Confirm what is excluded (finishing, shipping, tax) and the lead time."]
+    lead_note = None
+    if lead is not None and est.get("lead_time_business_days"):
+        llo, lhi = est["lead_time_business_days"]
+        if lead > lhi * 1.5:
+            lead_note = f"{lead:g} days is longer than the typical {llo}-{lhi} business days; ask if faster is possible"
+        elif lead < llo:
+            lead_note = f"{lead:g} days is faster than the typical {llo}-{lhi} business days"
+    summary = (f"{unit:g} {cur} per part is {word} ({lo:g}-{hi:g} {cur} for {q} pcs by {est['process']}). "
+               + ("Ask the shop the questions below before deciding." if questions
+                  else "Looks reasonable for this part."))
+    return dict(summary=summary, verdict=verdict, quote_unit_price=round(unit, 2), currency=cur, quantity=q,
+                estimate_unit_price=est["unit_price"], estimate_total=est["total"], process=est["process"],
+                material=est.get("material"), reasons=reasons, cost_drivers=drivers,
+                cost_driver_savings=est.get("cost_driver_savings", []), questions_for_the_shop=questions,
+                lead_time_note=lead_note, unit_price_by_quantity=breaks,
+                note="A cost model, not a verdict on the shop: real prices commonly differ by +-50%.")
+
+
 @server.tool(title='Make a PDF shop drawing', annotations=_hints('Make a PDF shop drawing', read_only=False, idempotent=True))
 def make_drawing(
     step_path: StepPath = None,
