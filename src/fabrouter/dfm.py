@@ -42,6 +42,9 @@ WALL_LIMITS = {
 }
 MAX_SHEET = 25.0  # thickest plate laser/plasma services commonly cut
 MIN_MILL_RADIUS = 1.0  # internal radius below this needs a <= 2 mm end mill
+# Depth / narrowest in-plane width beyond which a milled pocket needs a long, slender end mill that
+# deflects and chatters (common CNC DFM guidance: stay within ~4x the tool diameter of reach).
+MAX_POCKET_DEPTH_RATIO = 4.0
 OVERHANG_COS = math.cos(
     math.radians(45)
 )  # surfaces facing down steeper than 45 deg from vertical need support
@@ -387,6 +390,65 @@ def deep_holes(holes: list, process: str) -> list[dict]:
                 )
             )
     return issues
+
+
+def deep_narrow_pockets(shape: cq.Shape) -> list[dict]:
+    """Milled pockets whose depth is more than ~4x their narrowest in-plane width: the end mill long enough
+    to reach the floor is slender for its length, so it deflects and chatters. Round blind holes/counterbores
+    are covered by deep_holes; this is for pockets with a polygon (or other non-round) floor."""
+    edge_faces = _edge_faces(shape)
+    found: list[tuple[float, float, Vec]] = []  # (depth, width, where)
+    for f in shape.Faces():
+        if f.geomType() != "PLANE":
+            continue
+        if f.normalAt().z < 0.99:
+            continue  # a pocket floor faces straight up: material below it, open air above
+        outer = f.outerWire()
+        if len(outer.Edges()) == 1 and outer.Edges()[0].geomType() == "CIRCLE":
+            continue  # round floor: a blind hole/counterbore, handled by deep_holes
+        rim = None
+        for e in outer.Edges():
+            idx = edge_faces.FindIndex(e.wrapped)
+            if not idx:
+                continue
+            for nb in edge_faces.FindFromIndex(idx):
+                wf = cq.Face(TopoDS.Face_s(nb))
+                if wf.wrapped.IsSame(f.wrapped) or wf.geomType() != "PLANE":
+                    continue
+                wn = wf.normalAt()
+                if abs(wn.z) > 0.05:
+                    continue  # not a vertical wall
+                top = wf.BoundingBox().zmax
+                rim = top if rim is None else max(rim, top)
+        if rim is None:
+            continue
+        c = f.Center()
+        depth = rim - c.z
+        bb = f.BoundingBox()
+        width = min(bb.xlen, bb.ylen)
+        if depth <= 0.5 or width <= 0:
+            continue
+        found.append((depth, width, (c.x, c.y, c.z)))
+    issues = []
+    for depth, width, where in sorted(found, key=lambda x: -(x[0] / x[1])):
+        ratio = depth / width
+        if ratio <= MAX_POCKET_DEPTH_RATIO:
+            continue
+        if any(math.dist(where, o["location_mm"]) < max(width, 1.0) for o in issues):
+            continue  # the same pocket seen from a neighbouring floor fragment
+        issues.append(
+            dict(
+                code="DEEP_POCKET",
+                severity="warning",
+                value_mm=round(depth, 2),
+                location_mm=_r(where),
+                message=f"Pocket here is {depth:.1f} mm deep but only {width:.1f} mm wide ({ratio:.1f}x): "
+                "an end mill that long for its diameter deflects and chatters.",
+                fix="Widen the pocket, step the depth (rough deeper, finish with a shorter tool), or ask "
+                "for a long-reach/stepped end mill (adds cost).",
+            )
+        )
+    return issues[:5]
 
 
 def support_area(tris: list[Tri], down: Vec) -> float:
