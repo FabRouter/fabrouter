@@ -157,12 +157,12 @@ server = MCPServer(
 )
 
 
-def _hints(title: str, *, read_only: bool, idempotent: bool) -> ToolAnnotations:
-    """Every tool: never destructive (nothing is deleted or overwritten for the user) and closed-world (no tool reaches
-    another service; nothing is sent to makers). Tools that only return an answer are read-only; tools that write new
-    files the user downloads are not."""
+def _hints(title: str, *, read_only: bool, idempotent: bool, open_world: bool = False) -> ToolAnnotations:
+    """Every tool: never destructive (nothing is deleted or overwritten for the user). Closed-world except the two
+    order tools, which talk to the FabRouter order desk. Tools that only return an answer are read-only; tools
+    that write new files the user downloads are not."""
     return ToolAnnotations(title=title, read_only_hint=read_only, destructive_hint=False, idempotent_hint=idempotent,
-                           open_world_hint=False)
+                           open_world_hint=open_world)
 
 
 HOSTED_INSTRUCTIONS = (
@@ -1613,6 +1613,103 @@ def check_quote(
                 cost_driver_savings=est.get("cost_driver_savings", []), questions_for_the_shop=questions,
                 lead_time_note=lead_note, unit_price_by_quantity=breaks,
                 note="A cost model, not a verdict on the shop: real prices commonly differ by +-50%.")
+
+
+DESK_URL = os.environ.get("FABROUTER_DESK_URL", "https://cs3rintzos6vmv7cwgfinfvczq0wwobw.lambda-url.ap-southeast-2.on.aws")
+
+
+def _desk(method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(DESK_URL.rstrip("/") + path, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"content-type": "application/json", "user-agent": "fabrouter"})
+    try:
+        with urllib.request.urlopen(req, timeout=40) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except ValueError:
+            return e.code, {"error": f"order desk answered HTTP {e.code}"}
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        return 0, {"error": f"could not reach the order desk ({type(e).__name__})"}
+
+
+def _local_file(ref: str) -> pathlib.Path | None:
+    """The local path of a file this server just wrote, from its path or (hosted) its /files/ URL."""
+    if HOSTED["on"]:
+        m = re.search(r"/files/([0-9a-f]{32})/([^/]+)$", ref or "")
+        return HOSTED["files_dir"] / m.group(1) / m.group(2) if m else None
+    return pathlib.Path(ref)
+
+
+@server.tool(title='Order the parts through FabRouter',
+             annotations=_hints('Order the parts through FabRouter', read_only=False, idempotent=False,
+                                open_world=True))
+def request_order(
+    parts: Parts,
+    buyer_name: Annotated[str, Field(description="The person's name, for the quotes and the invoice.")],
+    buyer_email: Annotated[str, Field(description="Where the confirmation link and the quotes go. Must be the "
+                                                  "person's own address: nothing is sent to a shop until they "
+                                                  "click the link in it.")],
+    city: Annotated[str, Field(description="Delivery city in India.")],
+    pin: Annotated[str, Field(description="6-digit Indian delivery pin code.")],
+    consent: Annotated[bool, Field(description="True only when the person has agreed that FabRouter sends their "
+                                               "files to partner shops for quotes. Ask them; never assume it.")],
+    company: Annotated[str | None, Field(description="Company name for the invoice, if any.")] = None,
+    gstin: Annotated[str | None, Field(description="GSTIN for a GST invoice, if any.")] = None,
+    note: Annotated[str | None, Field(description="Anything the shops should know (finish, packing, "
+                                                  "deadline).")] = None,
+) -> dict:
+    """India only, for now. Use when the person wants FabRouter to get real quotes and handle the order for them,
+    instead of contacting shops themselves (that is request_quotes). Builds and checks the parts like
+    request_quotes, then sends the quote pack to the FabRouter order desk. The person gets an email with a
+    confirmation link; ONLY after they click it are the files sent to partner shops. Quotes come back to their
+    email, each with a link to accept and pay. Returns order_id and token: keep both for order_status.
+    Ask the person for consent and their own email first; never fill in an address they did not give."""
+    if consent is not True:
+        return {"error": "consent is required",
+                "fix": "Ask the person whether FabRouter may send their part files to partner shops for quotes; "
+                       "call again with consent=true only if they say yes."}
+    q = request_quotes(parts, "IN", city=city, note=note)
+    if not q.get("ready"):
+        return dict(q, sent=False, summary="Not sent: fix the blocking issues first (see blocking).")
+    zpath = _local_file(q["files"]["rfq_zip"])
+    sheet = _local_file(q["files"]["rfq_sheet"])
+    if not zpath or not zpath.is_file():
+        return {"error": "the quote pack could not be found; call request_order again"}
+    body = dict(consent=True, buyer=dict(name=buyer_name, email=buyer_email, company=company, gstin=gstin),
+                delivery=dict(city=city, pin=pin, country="IN"),
+                rfq=sheet.read_text(encoding="utf-8")[:20000] if sheet and sheet.is_file() else q["summary"],
+                note=note,
+                parts=[dict(name=r["name"], quantity=int(r.get("quantity") or 1), process=r.get("process") or "",
+                            material=r.get("material") or "") for r in q["parts"] if r.get("status") != "error"],
+                pack_zip_b64=base64.b64encode(zpath.read_bytes()).decode())
+    code, r = _desk("POST", "/orders", {k: v for k, v in body.items() if v is not None})
+    if code != 201:
+        return dict(error=r.get("error") or f"the order desk refused the order (HTTP {code})", sent=False,
+                    **({"order_id": r["order_id"]} if r.get("order_id") else {}))
+    return dict(sent=True, order_id=r["order_id"], token=r["token"], status=r["status"],
+                estimated_cost=q.get("estimated_cost"), files=q["files"],
+                summary=r.get("summary", "") + " Quotes arrive by email, usually within 2 working days.",
+                next_step="Tell the person to open the email from the FabRouter order desk and click the "
+                          "confirmation link. Check progress with order_status(order_id, token).")
+
+
+@server.tool(title='Check an order',
+             annotations=_hints('Check an order', read_only=True, idempotent=True, open_world=True))
+def order_status(
+    order_id: Annotated[str, Field(description="order_id from request_order.")],
+    token: Annotated[str, Field(description="token from request_order.")],
+) -> dict:
+    """Where an order placed with request_order stands: awaiting confirmation, sent to shops, quoted (with the
+    quotes), paid, or with the shop."""
+    if not re.fullmatch(r"[A-Za-z0-9]{4,16}", order_id or "") or not re.fullmatch(r"[A-Za-z0-9_\-]{8,64}", token or ""):
+        return {"error": "order_id or token is not in the form request_order returned"}
+    code, r = _desk("GET", f"/orders/{order_id.lower()}?token={token}")
+    return r if code == 200 else {"error": r.get("error") or f"order desk answered HTTP {code}"}
 
 
 @server.tool(title='Render views of a part',

@@ -153,6 +153,8 @@ The hosted server does not run code. It makes new parts from the templates, or f
 | `check_quote` | Is a shop's quote fair? Compares it with the cost model for the same part and explains the gap, with questions to ask the shop |
 | `suggest_tolerances` | Which features need a tight tolerance and which a general one covers: ISO 2768 class, thread and fit callouts per hole, and what a blanket tight tolerance adds to the price |
 | `split_assembly` | One STEP per distinct part from an assembly or multi-body export, identical copies merged into a quantity, ready for `plan_project` |
+| `request_order` | India only: send the quote pack to the FabRouter order desk. The buyer confirms by email before any shop sees it; quotes come back by email with a link to accept and pay |
+| `order_status` | Where a `request_order` order stands, with any quotes received |
 | `render_views` | Six views of a part in one image (iso, front, top, right, back, and a cross-section), so a vision-capable agent can see whether it matches the request |
 | `list_hardware` | The screws, inserts and bearings a part needs, with stock screw lengths, counted for your quantity |
 | `list_standard_parts` | Mounting patterns of motors, fans, bearings, extrusion and boards, placed with a `mount` feature |
