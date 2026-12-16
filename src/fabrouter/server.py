@@ -138,7 +138,7 @@ Finish = Annotated[str | None, Field(description='Surface finish for the drawing
 MAKERS = json.loads((ROOT / "makers.json").read_text())
 MAX_STEP_BYTES = 3 * 1024 * 1024
 _FILE_ID = re.compile(r"^[0-9a-f]{32}$")
-_FILE_NAME = re.compile(r"^[A-Za-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|\.py|\.zip|\.md)$")
+_FILE_NAME = re.compile(r"^[A-Za-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|_preview\.png|_views\.png|\.py|\.zip|\.md)$")
 
 # Set by main() when serving over HTTP.
 HOSTED: dict[str, Any] = {"on": False, "files_dir": None, "public_url": None, "bucket": None}
@@ -157,12 +157,12 @@ server = MCPServer(
 )
 
 
-def _hints(title: str, *, read_only: bool, idempotent: bool) -> ToolAnnotations:
-    """Every tool: never destructive (nothing is deleted or overwritten for the user) and closed-world (no tool reaches
-    another service; nothing is sent to makers). Tools that only return an answer are read-only; tools that write new
-    files the user downloads are not."""
+def _hints(title: str, *, read_only: bool, idempotent: bool, open_world: bool = False) -> ToolAnnotations:
+    """Every tool: never destructive (nothing is deleted or overwritten for the user). Closed-world except the two
+    order tools, which talk to the FabRouter order desk. Tools that only return an answer are read-only; tools
+    that write new files the user downloads are not."""
     return ToolAnnotations(title=title, read_only_hint=read_only, destructive_hint=False, idempotent_hint=idempotent,
-                           open_world_hint=False)
+                           open_world_hint=open_world)
 
 
 HOSTED_INSTRUCTIONS = (
@@ -552,6 +552,9 @@ def find_makers(
     )
 
 
+# Errors that say the part is the wrong kind for a process (not a fixable detail): a solid block is "not sheet".
+WRONG_PROCESS = {"NOT_SHEET", "NOT_TURNABLE", "SHEET_TOO_THICK", "SHEET_THICK", "CLOSED_SECTION", "NO_FLAT_PATTERN",
+                 "TOO_BIG", "SOLID_BLOCK"}
 PROCESS_PREFERENCE = ["laser_cut_bend", "fdm", "sls_mjf", "cnc_turning", "cnc_milling"]  # typical cost, 1-50 pcs
 MATERIAL_PROCESSES = {
     "metal": {"cnc_milling", "cnc_turning", "laser_cut_bend"},
@@ -943,7 +946,13 @@ def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: f
                    f"({', '.join(f'{p} is cheaper but warns {misfit(p)}' for p in cheaper)})")
         if not material and not material_class and best in ("fdm", "sls_mjf"):
             why += ". No material was given, so plastic printing won; give material (e.g. 'aluminium 6061') if it must be metal"
-    return dict(recommended=best, why=why, table=table)
+    closest = best or min(table, key=lambda p: (bool(set(table[p]["errors"]) & WRONG_PROCESS),
+                                                len(table[p]["errors"]), PROCESS_PREFERENCE.index(p)),
+                          default="cnc_milling")
+    if not best and table:
+        why = (f"no process passes yet; {closest} is the closest (fewest errors, and the part's shape suits it): "
+               "fix its errors, or see table for the others")
+    return dict(recommended=best, closest=closest, why=why, table=table)
 
 
 def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, material: str = "unspecified",
@@ -1285,7 +1294,7 @@ def build_part(
     if process == "auto":
         ranking = _rank_processes(shape, tolerance_mm, thickness_mm, material_class, quantity, country,
                                   material if material != "unspecified" else None, callouts)
-        process = ranking["recommended"] or next(iter(ranking["table"]), "cnc_milling")
+        process = ranking["recommended"] or ranking["closest"]
         report = ranking["table"][process]["report"] if process in ranking["table"] else None
     files, report = _finish(shape, n, process, out, material=material, quantity=quantity,
                             tolerance_mm=tolerance_mm, thickness_mm=thickness_mm,
@@ -1368,7 +1377,7 @@ def custom_part(
     ranking, check = None, None
     if process == "auto":
         ranking = _rank_processes(shape, tolerance_mm, thickness_mm, material_class, q, country, material, co)
-        process = ranking["recommended"] or next(iter(ranking["table"]), "cnc_milling")
+        process = ranking["recommended"] or ranking["closest"]
         check = ranking["table"][process]["report"] if process in ranking["table"] else None
     files, check = _finish(shape, n, process, out, material=material or "unspecified", quantity=q,
                            tolerance_mm=tolerance_mm, thickness_mm=thickness_mm, finish=finish or "-",
@@ -1606,6 +1615,310 @@ def check_quote(
                 note="A cost model, not a verdict on the shop: real prices commonly differ by +-50%.")
 
 
+DESK_URL = os.environ.get("FABROUTER_DESK_URL", "https://cs3rintzos6vmv7cwgfinfvczq0wwobw.lambda-url.ap-southeast-2.on.aws")
+
+
+def _desk(method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(DESK_URL.rstrip("/") + path, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"content-type": "application/json", "user-agent": "fabrouter"})
+    try:
+        with urllib.request.urlopen(req, timeout=40) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except ValueError:
+            return e.code, {"error": f"order desk answered HTTP {e.code}"}
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        return 0, {"error": f"could not reach the order desk ({type(e).__name__})"}
+
+
+def _local_file(ref: str) -> pathlib.Path | None:
+    """The local path of a file this server just wrote, from its path or (hosted) its /files/ URL."""
+    if HOSTED["on"]:
+        m = re.search(r"/files/([0-9a-f]{32})/([^/]+)$", ref or "")
+        return HOSTED["files_dir"] / m.group(1) / m.group(2) if m else None
+    return pathlib.Path(ref)
+
+
+@server.tool(title='Order the parts through FabRouter',
+             annotations=_hints('Order the parts through FabRouter', read_only=False, idempotent=False,
+                                open_world=True))
+def request_order(
+    parts: Parts,
+    buyer_name: Annotated[str, Field(description="The person's name, for the quotes and the invoice.")],
+    buyer_email: Annotated[str, Field(description="Where the confirmation link and the quotes go. Must be the "
+                                                  "person's own address: nothing is sent to a shop until they "
+                                                  "click the link in it.")],
+    city: Annotated[str, Field(description="Delivery city in India.")],
+    pin: Annotated[str, Field(description="6-digit Indian delivery pin code.")],
+    consent: Annotated[bool, Field(description="True only when the person has agreed that FabRouter sends their "
+                                               "files to partner shops for quotes. Ask them; never assume it.")],
+    company: Annotated[str | None, Field(description="Company name for the invoice, if any.")] = None,
+    gstin: Annotated[str | None, Field(description="GSTIN for a GST invoice, if any.")] = None,
+    note: Annotated[str | None, Field(description="Anything the shops should know (finish, packing, "
+                                                  "deadline).")] = None,
+) -> dict:
+    """India only, for now. Use when the person wants FabRouter to get real quotes and handle the order for them,
+    instead of contacting shops themselves (that is request_quotes). Builds and checks the parts like
+    request_quotes, then sends the quote pack to the FabRouter order desk. The person gets an email with a
+    confirmation link; ONLY after they click it are the files sent to partner shops. Quotes come back to their
+    email, each with a link to accept and pay. Returns order_id and token: keep both for order_status.
+    Ask the person for consent and their own email first; never fill in an address they did not give."""
+    if consent is not True:
+        return {"error": "consent is required",
+                "fix": "Ask the person whether FabRouter may send their part files to partner shops for quotes; "
+                       "call again with consent=true only if they say yes."}
+    q = request_quotes(parts, "IN", city=city, note=note)
+    if not q.get("ready"):
+        return dict(q, sent=False, summary="Not sent: fix the blocking issues first (see blocking).")
+    zpath = _local_file(q["files"]["rfq_zip"])
+    sheet = _local_file(q["files"]["rfq_sheet"])
+    if not zpath or not zpath.is_file():
+        return {"error": "the quote pack could not be found; call request_order again"}
+    body = dict(consent=True, buyer=dict(name=buyer_name, email=buyer_email, company=company, gstin=gstin),
+                delivery=dict(city=city, pin=pin, country="IN"),
+                rfq=sheet.read_text(encoding="utf-8")[:20000] if sheet and sheet.is_file() else q["summary"],
+                note=note,
+                parts=[dict(name=r["name"], quantity=int(r.get("quantity") or 1), process=r.get("process") or "",
+                            material=r.get("material") or "") for r in q["parts"] if r.get("status") != "error"],
+                pack_zip_b64=base64.b64encode(zpath.read_bytes()).decode())
+    code, r = _desk("POST", "/orders", {k: v for k, v in body.items() if v is not None})
+    if code != 201:
+        return dict(error=r.get("error") or f"the order desk refused the order (HTTP {code})", sent=False,
+                    **({"order_id": r["order_id"]} if r.get("order_id") else {}))
+    return dict(sent=True, order_id=r["order_id"], token=r["token"], status=r["status"],
+                estimated_cost=q.get("estimated_cost"), files=q["files"],
+                summary=r.get("summary", "") + " Quotes arrive by email, usually within 2 working days.",
+                next_step="Tell the person to open the email from the FabRouter order desk and click the "
+                          "confirmation link. Check progress with order_status(order_id, token).")
+
+
+@server.tool(title='Check an order',
+             annotations=_hints('Check an order', read_only=True, idempotent=True, open_world=True))
+def order_status(
+    order_id: Annotated[str, Field(description="order_id from request_order.")],
+    token: Annotated[str, Field(description="token from request_order.")],
+) -> dict:
+    """Where an order placed with request_order stands: awaiting confirmation, sent to shops, quoted (with the
+    quotes), paid, or with the shop."""
+    if not re.fullmatch(r"[A-Za-z0-9]{4,16}", order_id or "") or not re.fullmatch(r"[A-Za-z0-9_\-]{8,64}", token or ""):
+        return {"error": "order_id or token is not in the form request_order returned"}
+    code, r = _desk("GET", f"/orders/{order_id.lower()}?token={token}")
+    return r if code == 200 else {"error": r.get("error") or f"order desk answered HTTP {code}"}
+
+
+@server.tool(title='Render views of a part',
+             annotations=_hints('Render views of a part', read_only=False, idempotent=True))
+def render_views(
+    step_path: StepPath = None,
+    step_base64: StepBase64 = None,
+    step_url: StepUrl = None,
+    section_axis: Annotated[str, Field(description="Axis the cross-section is normal to: 'x', 'y' or 'z'.")] = "y",
+    section_at: Annotated[float, Field(description="Where to cut, as a fraction of the part's extent along "
+                                                   "section_axis (0 to 1).")] = 0.5,
+    name: Annotated[str, Field(description="File name stem.")] = "part",
+    out_dir: OutDir = None,
+) -> dict:
+    """Look at a part before trusting it: one PNG with six views in a 3 x 2 grid (`layout`: iso, front, top /
+    right, iso from the back, and a cross-section with the cut face in orange). If you can see images, open
+    `files.views_png` and compare it with what was asked (hole count and placement, openings, wall thickness,
+    which side features are on) before checking, pricing or ordering. A wrong shape is cheapest to catch here.
+    Front looks along +Y, top looks down -Z, right looks along -X."""
+    from fabrouter import preview
+
+    if section_axis not in ("x", "y", "z"):
+        return {"error": "section_axis must be 'x', 'y' or 'z'"}
+    if isinstance(section_at, bool) or not isinstance(section_at, (int, float)) or not 0 < section_at < 1:
+        return {"error": "section_at must be a number between 0 and 1 (not 0 or 1)"}
+    shape, err = _load_step(step_path, step_base64, step_url)
+    if err:
+        return err
+    stem = re.sub(r"[^A-Za-z0-9_]+", "_", name).strip("_")[:40] or "part"
+    out, file_id = _out_dir(out_dir)
+    path = out / f"{stem}_views.png"
+    try:
+        info = preview.write_views(shape, str(path), section_axis, float(section_at))
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"could not render this part ({type(e).__name__})"}
+    bb = shape.BoundingBox()
+    return dict(files=_publish({"views_png": str(path)}, file_id), **info,
+                bbox_mm=[round(bb.xlen, 2), round(bb.ylen, 2), round(bb.zlen, 2)],
+                summary=f"6 views of a {bb.xlen:.1f} x {bb.ylen:.1f} x {bb.zlen:.1f} mm part; section normal to "
+                        f"{section_axis} at {info.get('section_at_mm', '?')} mm.")
+
+
+@server.tool(title='List the hardware a part needs',
+             annotations=_hints('List the hardware a part needs', read_only=True, idempotent=True))
+def list_hardware(
+    process: ProcessAuto = "auto",
+    step_path: StepPath = None,
+    step_base64: StepBase64 = None,
+    step_url: StepUrl = None,
+    quantity: Quantity = 1,
+    callouts: Callouts = None,
+) -> dict:
+    """The bought hardware a part needs, read from its own holes: socket head cap screws for its clearance holes
+    (with the shortest stock length for going into a tapped part and with a nut), screws for its tapped holes
+    (length as a formula, since the mating part is unknown), heat-set inserts for insert callouts, and ball
+    bearings for its bearing seats. Counts are for `quantity` parts. Use it to finish a bill of materials
+    after designing or checking a part; screws for a printed part's tap-drill holes come with a note to use
+    inserts instead."""
+    from fabrouter import hardware
+    from fabrouter.callouts import normalize
+
+    shape, err = _load_step(step_path, step_base64, step_url)
+    if err:
+        return err
+    co, cerr = normalize(callouts)
+    if cerr:
+        return {"error": cerr}
+    q, qerr = _quantity(quantity)
+    if qerr:
+        return qerr
+    if process == "auto":
+        r = _rank_processes(shape, None, None, None, q, "US", None, co)
+        process = r["recommended"] or r["closest"]
+    elif process not in checker.PROCESS_RULES:
+        return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
+    b = hardware.bill(shape, process, co)
+    items = hardware.scale(b["items"], q)
+    n = sum(i["count"] for i in items)
+    summary = (f"{n} hardware item(s) of {len(items)} kind(s) for {q} part(s)." if items
+               else "No screws, inserts or bearings detected from this part's holes.")
+    return dict(summary=summary, process=process, quantity=q, items=items, notes=b["notes"])
+
+
+@server.tool(title='Suggest tolerances for a part',
+             annotations=_hints('Suggest tolerances for a part', read_only=True, idempotent=True))
+def suggest_tolerances(
+    process: ProcessAuto = "auto",
+    step_path: StepPath = None,
+    step_base64: StepBase64 = None,
+    step_url: StepUrl = None,
+    material: Material = None,
+    quantity: Quantity = 1,
+    country: Country = "US",
+    tolerance_mm: Tolerance = None,
+    callouts: Callouts = None,
+) -> dict:
+    """Which features of a part need a tight tolerance, and which a general one covers. Gives the general
+    tolerance for the title block (ISO 2768 class by process), classifies every hole size (tapped thread,
+    screw clearance, likely bearing seat, or a question when a shaft or dowel might go there), returns
+    `callouts_to_add` ready to pass as `callouts` to the drawing and price tools, and, when `tolerance_mm` is a
+    blanket value, says whether it is tighter than the part needs and what it adds to the estimated price.
+    Tight tolerances on everything are a common reason quotes come back expensive. Advice only: nothing is
+    changed, and unclear holes come back as `questions` rather than guesses."""
+    from fabrouter import tolerances
+    from fabrouter.callouts import normalize
+
+    shape, err = _load_step(step_path, step_base64, step_url)
+    if err:
+        return err
+    co, cerr = normalize(callouts)
+    if cerr:
+        return {"error": cerr}
+    q, qerr = _quantity(quantity)
+    if qerr:
+        return qerr
+    if process == "auto":
+        r = _rank_processes(shape, None, None, None, q, country, material, co)
+        process = r["recommended"] or r["closest"]
+    elif process not in checker.PROCESS_RULES:
+        return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
+    advice = tolerances.advise(shape, process, tolerance_mm, co)
+    if tolerance_mm is not None and advice["blanket_tolerance"]:
+        tight = _price(shape, process, q, country, material,
+                       checker.check(shape, process, tolerance_mm, callouts=co, material=material), None)
+        general = advice["general_tolerance"]["at_largest_size"]["plus_minus_mm"]
+        loose = _price(shape, process, q, country, material,
+                       checker.check(shape, process, general, callouts=co + advice["callouts_to_add"],
+                                     material=material), None)
+        if tight and loose:
+            t_mid = (tight["total"][0] + tight["total"][1]) / 2
+            l_mid = (loose["total"][0] + loose["total"][1]) / 2
+            if t_mid > 0:
+                advice["blanket_tolerance"]["price_effect"] = dict(
+                    with_blanket_total=tight["total"], with_suggested_total=loose["total"],
+                    currency=tight["currency"], saving_pct=round(100 * (t_mid - l_mid) / t_mid))
+    tight_n = advice["tight_features"]
+    summary = (f"{advice['general_tolerance']['standard']} for {process}; "
+               f"{len(advice['holes'])} hole size(s) checked, {len(advice['callouts_to_add'])} callout(s) to add"
+               + (f", {tight_n} needing a fit" if tight_n else "")
+               + (f", {len(advice['questions'])} question(s) for the designer" if advice["questions"] else "")
+               + ".")
+    eff = (advice.get("blanket_tolerance") or {}).get("price_effect")
+    if eff and eff["saving_pct"] > 0:
+        summary += f" Dropping the blanket tolerance saves about {eff['saving_pct']}% on this estimate."
+    return dict(summary=summary, process=process, **advice)
+
+
+@server.tool(title='Split an assembly into parts',
+             annotations=_hints('Split an assembly into parts', read_only=False, idempotent=True))
+def split_assembly(
+    step_path: StepPath = None,
+    step_base64: StepBase64 = None,
+    step_url: StepUrl = None,
+    out_dir: OutDir = None,
+) -> dict:
+    """Use when a STEP holds a whole design (an assembly or several bodies), which the single-part tools refuse
+    with SOLID_COUNT. Writes one STEP per distinct part, merges identical copies into a quantity (same volume,
+    area and faces, in any position), keeps the part names from the STEP's assembly labels, and returns
+    `plan_project_parts`: pass it straight to plan_project to check, draw and price every part in one call.
+    Standard hardware in the assembly (screws, bearings, motors) comes back as parts too: drop those before
+    planning, since they are bought, not made. Parts named like hardware (screw, nut, bearing, motor, PCB, ...)
+    are marked `bought` and listed in `bought_parts` instead; check that list, since names can mislead."""
+    from fabrouter import split
+
+    if step_url or (HOSTED["on"] and step_path and step_path.startswith(("http://", "https://"))):
+        shape, err = _load_step(step_path, step_base64, step_url)
+        if err:
+            return err
+        src_dir = tempfile.mkdtemp()
+        src = str(pathlib.Path(src_dir) / "assembly.step")
+        exporters.export(shape, src)
+    elif step_base64:
+        try:
+            data = base64.b64decode(step_base64, validate=True)
+        except (binascii.Error, ValueError):
+            return {"error": "step_base64 is not valid base64"}
+        if len(data) > MAX_STEP_BYTES:
+            return {"error": "STEP file too large (max 3 MB)"}
+        src_dir = tempfile.mkdtemp()
+        src = str(pathlib.Path(src_dir) / "assembly.step")
+        pathlib.Path(src).write_bytes(data)
+    elif step_path and not HOSTED["on"]:
+        if not pathlib.Path(step_path).is_file():
+            return {"error": f"no such file: {step_path}"}
+        src = step_path
+    else:
+        return _load_step(step_path, step_base64, step_url)[1] or {"error": "no STEP file given"}
+    out, file_id = _out_dir(out_dir)
+    try:
+        r = split.split(src, out)
+    except Exception as e:
+        return {"error": f"could not read this STEP ({type(e).__name__})",
+                "fix": "export it again from your CAD tool as STEP AP214 or AP242"}
+    if "error" in r:
+        return r
+    urls = _publish({p["name"]: p["step"] for p in r["parts"]}, file_id)
+    key = "step_url" if HOSTED["on"] else "step_path"
+    for p in r["parts"]:
+        p["step"] = urls[p["name"]]
+    plan = [{"name": p["name"], "quantity": p["quantity"], key: p["step"]} for p in r["parts"] if not p["bought"]]
+    bought = [dict(name=p["name"], quantity=p["quantity"]) for p in r["parts"] if p["bought"]]
+    summary = (f"{r['solids']} solid(s) -> {len(r['parts'])} distinct part(s)"
+               + (f", {len(bought)} of them bought hardware by name (left out of plan_project_parts)" if bought
+                  else "")
+               + ". Pass plan_project_parts to plan_project (multiply each quantity by the number of assemblies "
+               "you are building).")
+    return dict(summary=summary, parts=r["parts"], plan_project_parts=plan, bought_parts=bought)
+
+
 @server.tool(title='Make a PDF shop drawing', annotations=_hints('Make a PDF shop drawing', read_only=False, idempotent=True))
 def make_drawing(
     step_path: StepPath = None,
@@ -1791,6 +2104,7 @@ def plan_project(
 
     results, used = [], set()
     mfg_reqs: dict[str, list[dict]] = {}
+    hw_total: dict[tuple, dict] = {}
     part_ctx: dict[str, dict] = {}  # per-part shape + pricing inputs, kept only to re-price budget-loop suggestions
     for i, spec in enumerate(parts):
         raw_name = spec.get("name") if isinstance(spec, dict) else None
@@ -1866,7 +2180,7 @@ def plan_project(
         if proc == "auto":
             rk = _rank_processes(shape, tol, th, mclass, qty, c, material if material != "unspecified" else None,
                                  spec["callouts"])
-            proc = rk["recommended"] or next(iter(rk["table"]), "cnc_milling")
+            proc = rk["recommended"] or rk["closest"]
             report = rk["table"][proc]["report"]
             row["process_ranking"] = {p: dict(ok=t["ok"], errors=t["errors"]) for p, t in rk["table"].items()}
         elif proc not in checker.PROCESS_RULES:
@@ -1888,6 +2202,17 @@ def plan_project(
         ))
         row.update(status="ok" if report["ok"] else "blocked", process=proc, material=material,
                    finish=finish, files=_publish(files, file_id), check=report)
+        try:
+            from fabrouter import hardware
+
+            for it in hardware.scale(hardware.bill(shape, proc, spec["callouts"])["items"], qty):
+                k = (it["item"], it["size"], it.get("length_mm"))
+                agg = hw_total.setdefault(k, {kk: v for kk, v in it.items() if kk not in ("count", "per_part")}
+                                          | dict(count=0, used_by=[]))
+                agg["count"] += it["count"]
+                agg["used_by"].append(n)
+        except Exception:
+            pass
         est = _price(shape, proc, qty, c, material if material != "unspecified" else None, report,
                      th if proc == "laser_cut_bend" else None, material_class=mclass)
         if est:
@@ -2020,6 +2345,7 @@ def plan_project(
         makers_by_process=per_process,
         one_stop_makers=one_stop,
         makers_detail=makers_detail,
+        hardware=sorted(hw_total.values(), key=lambda x: (x["item"], x["size"])),
         summary=f"{sum(r.get('status') == 'ok' for r in results)}/{len(results)} parts ready; "
                 f"{len(blocking)} blocking issue(s); {len(one_stop)} maker(s) can make everything and ship to {c}.",
         note=MAKERS["note"] + " Upload each STEP (and PDF) on the maker's site to get quotes.",
@@ -2070,6 +2396,17 @@ async def get_file(request: Request) -> Response:
 @server.custom_route("/healthz", methods=["GET"])
 async def healthz(request: Request) -> Response:
     return JSONResponse({"ok": True, "version": __version__})
+
+
+_WEB_APP = pathlib.Path(__file__).with_name("web") / "app.html"
+
+
+@server.custom_route("/app", methods=["GET"])
+async def web_app(request: Request) -> Response:
+    """The free web app: a page that calls this server's own tools over /mcp, for people without an MCP client."""
+    return Response(_WEB_APP.read_text(encoding="utf-8"), media_type="text/html; charset=utf-8",
+                    headers={"Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff",
+                             "Referrer-Policy": "strict-origin-when-cross-origin"})
 
 
 REPO_URL = "https://github.com/FabRouter/fabrouter"
