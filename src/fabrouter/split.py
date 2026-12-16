@@ -12,6 +12,10 @@ from typing import Any
 
 import cadquery as cq
 
+BOUGHT = re.compile(
+    r"(^|[^a-z])(screw|bolt|nut|washer|bearing|motor|nema|stepper|servo|insert|spring|pin_?dowel|dowel|"
+    r"circlip|magnet|fan|pcb|raspberry|arduino|esp32|battery|switch|connector|din\d|iso\d|m\d+x\d+)",
+    re.IGNORECASE)
 MAX_SOLIDS = 500
 MAX_PARTS = 60
 _SAFE = re.compile(r"[^A-Za-z0-9_]+")
@@ -112,11 +116,13 @@ def split(path: str, out: pathlib.Path) -> dict[str, Any]:
         p = out / f"{name}.step"
         cq.exporters.export(g["solid"], str(p))
         bb = g["solid"].BoundingBox()
+        bought = any(BOUGHT.search(x) for x in [name, *g["labels"]])
         parts.append(
             dict(
                 name=name,
                 quantity=g["count"],
                 step=str(p),
+                bought=bought,
                 bbox_mm=[round(bb.xlen, 2), round(bb.ylen, 2), round(bb.zlen, 2)],
                 volume_cm3=round(g["solid"].Volume() / 1000, 3),
                 labels=sorted(g["labels"])[:5],

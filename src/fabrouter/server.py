@@ -1606,6 +1606,47 @@ def check_quote(
                 note="A cost model, not a verdict on the shop: real prices commonly differ by +-50%.")
 
 
+@server.tool(title='List the hardware a part needs',
+             annotations=_hints('List the hardware a part needs', read_only=True, idempotent=True))
+def list_hardware(
+    process: ProcessAuto = "auto",
+    step_path: StepPath = None,
+    step_base64: StepBase64 = None,
+    step_url: StepUrl = None,
+    quantity: Quantity = 1,
+    callouts: Callouts = None,
+) -> dict:
+    """The bought hardware a part needs, read from its own holes: socket head cap screws for its clearance holes
+    (with the shortest stock length for going into a tapped part and with a nut), screws for its tapped holes
+    (length as a formula, since the mating part is unknown), heat-set inserts for insert callouts, and ball
+    bearings for its bearing seats. Counts are for `quantity` parts. Use it to finish a bill of materials
+    after designing or checking a part; screws for a printed part's tap-drill holes come with a note to use
+    inserts instead."""
+    from fabrouter import hardware
+    from fabrouter.callouts import normalize
+
+    shape, err = _load_step(step_path, step_base64, step_url)
+    if err:
+        return err
+    co, cerr = normalize(callouts)
+    if cerr:
+        return {"error": cerr}
+    q, qerr = _quantity(quantity)
+    if qerr:
+        return qerr
+    if process == "auto":
+        r = _rank_processes(shape, None, None, None, q, "US", None, co)
+        process = r["recommended"] or "cnc_milling"
+    elif process not in checker.PROCESS_RULES:
+        return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
+    b = hardware.bill(shape, process, co)
+    items = hardware.scale(b["items"], q)
+    n = sum(i["count"] for i in items)
+    summary = (f"{n} hardware item(s) of {len(items)} kind(s) for {q} part(s)." if items
+               else "No screws, inserts or bearings detected from this part's holes.")
+    return dict(summary=summary, process=process, quantity=q, items=items, notes=b["notes"])
+
+
 @server.tool(title='Suggest tolerances for a part',
              annotations=_hints('Suggest tolerances for a part', read_only=True, idempotent=True))
 def suggest_tolerances(
@@ -1683,7 +1724,8 @@ def split_assembly(
     area and faces, in any position), keeps the part names from the STEP's assembly labels, and returns
     `plan_project_parts`: pass it straight to plan_project to check, draw and price every part in one call.
     Standard hardware in the assembly (screws, bearings, motors) comes back as parts too: drop those before
-    planning, since they are bought, not made."""
+    planning, since they are bought, not made. Parts named like hardware (screw, nut, bearing, motor, PCB, ...)
+    are marked `bought` and listed in `bought_parts` instead; check that list, since names can mislead."""
     from fabrouter import split
 
     if step_url or (HOSTED["on"] and step_path and step_path.startswith(("http://", "https://"))):
@@ -1721,10 +1763,14 @@ def split_assembly(
     key = "step_url" if HOSTED["on"] else "step_path"
     for p in r["parts"]:
         p["step"] = urls[p["name"]]
-    plan = [{"name": p["name"], "quantity": p["quantity"], key: p["step"]} for p in r["parts"]]
-    summary = (f"{r['solids']} solid(s) -> {len(r['parts'])} distinct part(s). Pass plan_project_parts to "
-               "plan_project (multiply each quantity by the number of assemblies you are building).")
-    return dict(summary=summary, parts=r["parts"], plan_project_parts=plan)
+    plan = [{"name": p["name"], "quantity": p["quantity"], key: p["step"]} for p in r["parts"] if not p["bought"]]
+    bought = [dict(name=p["name"], quantity=p["quantity"]) for p in r["parts"] if p["bought"]]
+    summary = (f"{r['solids']} solid(s) -> {len(r['parts'])} distinct part(s)"
+               + (f", {len(bought)} of them bought hardware by name (left out of plan_project_parts)" if bought
+                  else "")
+               + ". Pass plan_project_parts to plan_project (multiply each quantity by the number of assemblies "
+               "you are building).")
+    return dict(summary=summary, parts=r["parts"], plan_project_parts=plan, bought_parts=bought)
 
 
 @server.tool(title='Make a PDF shop drawing', annotations=_hints('Make a PDF shop drawing', read_only=False, idempotent=True))

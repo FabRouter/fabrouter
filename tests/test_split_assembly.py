@@ -54,3 +54,14 @@ def test_solid_count_points_to_split_assembly(arm):
     r = server.check_part(step_path=arm, process="cnc_milling")
     sc = next(i for i in r["issues"] if i["code"] == "SOLID_COUNT")
     assert "split_assembly" in sc["fix"]
+
+
+def test_hardware_named_parts_are_left_out_of_the_plan(tmp_path):
+    p = tmp_path / "with_screws.step"
+    (cq.Assembly(name="bracket_asm")
+     .add(cq.Workplane().box(50, 30, 5), name="bracket")
+     .add(cq.Workplane().cylinder(12, 1.5), name="M3x12_screw", loc=cq.Location((10, 0, 0)))
+     .add(cq.Workplane().cylinder(7, 11), name="bearing_608", loc=cq.Location((-30, 40, 0)))).export(str(p))
+    r = server.split_assembly(step_path=str(p), out_dir=str(tmp_path / "o"))
+    assert [x["name"] for x in r["plan_project_parts"]] == ["bracket"]
+    assert {b["name"] for b in r["bought_parts"]} == {"M3x12_screw", "bearing_608"}
