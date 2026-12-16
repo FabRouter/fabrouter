@@ -37,7 +37,7 @@ from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 
-from fabrouter import __version__, checker
+from fabrouter import __version__, checker, features
 from fabrouter.drawing import DrawingInfo, make_pdf
 from fabrouter.parts import (
     d_shaft_knob,
@@ -45,6 +45,7 @@ from fabrouter.parts import (
     l_bracket,
     motor_plate,
     pcb_enclosure,
+    pcb_enclosure_lid,
     sheet_flange_plate,
     shelf_bracket,
     standoff,
@@ -60,6 +61,7 @@ TEMPLATES = {
         motor_plate,
         standoff,
         pcb_enclosure,
+        pcb_enclosure_lid,
         shelf_bracket,
         d_shaft_knob,
     )
@@ -99,6 +101,17 @@ ExpectsHollow = Annotated[bool, Field(description="True if the part is meant to 
 Callouts = Annotated[list[dict] | None, Field(description="Threads, fits and single-feature tolerances, e.g. "
                                                           f"{CALLOUTS_EG}. Model tapped holes at tap-drill "
                                                           "size.")]
+FEATURES_EG = ('[{"type": "hole", "face": "top", "x": 44, "y": 24, "dia_mm": 4.5, "through": true}, '
+               '{"type": "slot", "face": "top", "x": 0, "y": 0, "length_mm": 30, "width_mm": 8, "through": true}]')
+Features = Annotated[list[dict] | None, Field(description="No-code edits to add: holes, slots and rectangular "
+                                                          "pockets/cutouts on one of the part's six "
+                                                          "bounding-box faces (top/bottom/front/back/left/"
+                                                          "right), positioned (x, y) in mm from that face's "
+                                                          "centre in its own local axes (llms.txt has the "
+                                                          "exact convention and a worked example). A tapped "
+                                                          'hole\'s callout (e.g. "M4") adds the matching '
+                                                          "thread callout automatically. At most "
+                                                          f"{features.MAX_FEATURES}. e.g. {FEATURES_EG}")]
 OutDir = Annotated[str | None, Field(description="Folder to write the files to (local server only; a temp folder "
                                                  "if omitted). Ignored when hosted: files come back as URLs.")]
 PartName = Annotated[str, Field(description="Part name used for file names and the drawing title block "
@@ -127,7 +140,9 @@ server = MCPServer(
     version=__version__,
     instructions=(
         "Turn designs into parts a shop can make. For one-off custom parts, write CadQuery/build123d code "
-        "and call build_part (or check_part on a STEP). For anything with several parts, call plan_project "
+        "and call build_part (or check_part on a STEP). To add a hole, slot or rectangular cutout/pocket to "
+        "a template or STEP part WITHOUT code, use the `features` argument (design_part, plan_project) or "
+        "call edit_part on a STEP. For anything with several parts, call plan_project "
         "once with all of them. Fix every issue with severity 'error' (each has location_mm and a fix) "
         "and re-run before sending files to a maker. Checks are advisory; the user owns the design."
     ),
@@ -145,11 +160,13 @@ def _hints(title: str, *, read_only: bool, idempotent: bool) -> ToolAnnotations:
 HOSTED_INSTRUCTIONS = (
     "Turn designs into parts a shop can make. This server does NOT run code: make new parts with design_part from "
     "a template (call list_templates first and read each template's limitations), or send a STEP file the user "
-    "has (step_base64, max 3 MB). Files come back as URLs; pass a returned STEP URL back as step_url. For several "
-    "parts call plan_project once with all of them. Fix every issue with severity 'error' (each has location_mm "
-    "and a fix) before sending files to a maker. If no template fits the request, say so: the user can run "
-    "FabRouter locally (pip install fabrouter) to build custom parts from CadQuery/build123d code. Checks are "
-    "advisory; the user owns the design."
+    "has (step_base64, max 3 MB). To add a hole, slot or rectangular cutout/pocket a template does not have "
+    "(e.g. a slot in a plate), use design_part's/plan_project's `features` argument, or call edit_part on a "
+    "STEP -- no code runs either way. Files come back as URLs; pass a returned STEP URL back as step_url. For "
+    "several parts call plan_project once with all of them. Fix every issue with severity 'error' (each has "
+    "location_mm and a fix) before sending files to a maker. If no template or feature edit fits the request, "
+    "say so: the user can run FabRouter locally (pip install fabrouter) to build custom parts from "
+    "CadQuery/build123d code. Checks are advisory; the user owns the design."
 )
 
 
@@ -203,6 +220,7 @@ def design_part(
                                                       "estimate.")] = None,
     country: Annotated[str | None, Field(description="Buyer's country as an ISO code (US, IN, DE). Give this "
                                                      "and/or quantity to get a price estimate.")] = None,
+    features: Features = None,
 ) -> dict:
     """Build a part from a template with optional parameter overrides (mm). Exports STEP, STL, a dimensioned
     PDF shop drawing (plus a flat DXF for sheet metal) and runs the manufacturability check. Give quantity and/or
@@ -221,6 +239,9 @@ def design_part(
     shape, err = _make_template(mod, params)
     if err:
         return {"error": err, "fix": "adjust the parameter to meet the process rule"}
+    shape, feat_applied, feat_errors, extra_callouts, ferr = _edit_features(shape, features)
+    if ferr:
+        return ferr
     part = cq.Workplane().add(shape)
 
     file_id = None
@@ -242,12 +263,21 @@ def design_part(
         exporters.export(part, str(p))
         files[ext] = str(p)
     extra: dict[str, Any] = {}
-    if hasattr(mod, "flat_pattern"):
+    if hasattr(mod, "flat_pattern") and not feat_applied:
         blank, info = mod.flat_pattern(**params)
         p = out / f"{template}_flat.dxf"
         exporters.export(blank.section(), str(p))
         files["flat_dxf"] = str(p)
         extra = info
+    elif hasattr(mod, "flat_pattern"):
+        t_flat = {**mod.DEFAULTS, **params}.get("thickness")
+        p = out / f"{template}_flat.dxf"
+        dxf = _flat_plate_dxf(shape, p, t_flat) if t_flat else None
+        if not dxf and t_flat:
+            dxf, info = _unfolded_dxf(shape, p, t_flat)
+            extra = {k: v for k, v in (info or {}).items() if k == "flat_length"}
+        if dxf:
+            files["flat_dxf"] = dxf
     merged = {**mod.DEFAULTS, **params}
     M = dict(mod.META)  # copy: material_id below may override material/finish, and must not mutate the template
     mat_name, mat_finish = _template_material_override(mod, merged)
@@ -263,6 +293,7 @@ def design_part(
         expects_hollow=bool(M.get("hollow")),
         thickness=merged.get("thickness"),
         material=M["material"],
+        callouts=extra_callouts or None,
     )
     notes = (
         [f"FLAT LENGTH {extra['flat_length']} MM (K=0.44); FLAT PATTERN IN DXF."]
@@ -282,6 +313,7 @@ def design_part(
                 M.get("tolerance_mm"),
                 M["process"],
                 key_dims=merged,
+                callouts=extra_callouts,
                 thickness_mm=merged.get("thickness") if M["process"] == "laser_cut_bend" else None,
             ),
             extra_notes=notes,
@@ -295,14 +327,81 @@ def design_part(
     res = dict(process=M["process"], material=material_label, quantity=qty, files=files,
                meta={**M, "qty": qty, "material": material_label}, parameters=merged, check=report,
                limitations=list(getattr(mod, "LIMITATIONS", [])), **extra)
+    if features is not None:
+        res["features"] = dict(applied=feat_applied, errors=feat_errors)
     est = None
     if quantity is not None or country is not None:
         est = _price(part.val(), M["process"], qty, country, material_label, report, merged.get("thickness"))
         if est:
             res["estimate"] = est
-    return {"summary": _summary(template, M["process"], report, est)
-            + f" Template material: {material_label}. Passing the check means the part can be made, not that it "
-            "does what you asked: compare the request with `limitations`.", **res}
+    summary = (_summary(template, M["process"], report, est)
+              + f" Template material: {material_label}. Passing the check means the part can be made, not that it "
+              "does what you asked: compare the request with `limitations`.")
+    if feat_errors:
+        summary += f" {len(feat_errors)} feature(s) could not be applied; see features.errors."
+    return {"summary": summary, **res}
+
+
+@server.tool(title='Edit a part: add holes, slots or cutouts (no code)',
+            annotations=_hints('Edit a part: add holes, slots or cutouts (no code)', read_only=False, idempotent=True))
+def edit_part(
+    features: Features,
+    step_path: StepPath = None,
+    step_base64: StepBase64 = None,
+    step_url: StepUrl = None,
+    process: Process = "cnc_milling",
+    material: Material = None,
+    quantity: Quantity = 1,
+    country: Country = "US",
+    tolerance_mm: Tolerance = None,
+    thickness_mm: Thickness = None,
+    expects_hollow: ExpectsHollow = False,
+    callouts: Callouts = None,
+    finish: Finish = None,
+    name: PartName = "part",
+    out_dir: OutDir = None,
+) -> dict:
+    """No-code edits to an existing STEP part: add holes, slots and rectangular pockets/cutouts (see `features`
+    for the schema and the face/position convention). Works on the hosted server: nothing here runs code, every
+    feature is an enumerated name and a number, never a string of code. Give the part as step_path, step_base64
+    or step_url. Exports STEP/STL, a PDF drawing and runs the manufacturability check on the edited part. A
+    feature that fails validation or that the CAD kernel rejects is skipped and reported in features.errors
+    (index + reason); every other feature is still applied and the part is still checked, never a crash. A
+    tapped hole's callout (e.g. "M4") adds the matching thread callout automatically. Give quantity and/or
+    country for a price estimate."""
+    if process not in checker.PROCESS_RULES:
+        return {"error": f"process must be one of {sorted(checker.PROCESS_RULES)}"}
+    conflict = _material_conflict(material, process)
+    if conflict:
+        return conflict
+    q, qerr = _quantity(quantity)
+    if qerr:
+        return qerr
+    from fabrouter.callouts import normalize
+
+    co, cerr = normalize(callouts)
+    if cerr:
+        return {"error": cerr}
+    shape, err = _load_step(step_path, step_base64, step_url)
+    if err:
+        return err
+    shape, feat_applied, feat_errors, extra_callouts, ferr = _edit_features(shape, features)
+    if ferr:
+        return ferr
+    n = _safe_name(name)
+    out, file_id = _out_dir(out_dir)
+    files, report = _finish(shape, n, process, out, material=material or "unspecified", quantity=q,
+                            tolerance_mm=tolerance_mm, thickness_mm=thickness_mm, expects_hollow=expects_hollow,
+                            finish=finish or "-", callouts=co + extra_callouts)
+    res = dict(name=n, process=process, files=_publish(files, file_id), check=report,
+               features=dict(applied=feat_applied, errors=feat_errors))
+    est = _price(shape, process, q, country, material, report, thickness_mm if process == "laser_cut_bend" else None)
+    if est:
+        res["estimate"] = est
+    summary = _summary(n, process, report, est)
+    if feat_errors:
+        summary += f" {len(feat_errors)} feature(s) could not be applied; see features.errors."
+    return {"summary": summary, **res}
 
 
 @server.tool(title='Check a part for manufacturability', annotations=_hints('Check a part for manufacturability', read_only=True, idempotent=True))
@@ -441,8 +540,23 @@ def _make_template(mod, params: dict) -> tuple[cq.Shape | None, str | None]:
     return shape, None
 
 
-NO_CODE_FIX = ("the hosted server does not run code: use a template (list_templates), or build the part on your "
-               "machine (pip install fabrouter, or any CAD tool), export STEP and send it as step_base64")
+def _edit_features(shape: cq.Shape, raw: Any) -> tuple[cq.Shape, list[dict], list[dict], list[dict], dict | None]:
+    """Apply a `features` argument to `shape`: validates shape/count here (per-feature validation is
+    features.edit's job). Returns (shape, applied, errors, extra_callouts, {error}-or-None)."""
+    if raw is None:
+        return shape, [], [], [], None
+    if not isinstance(raw, list):
+        return shape, [], [], [], {"error": "features must be a list"}
+    if len(raw) > features.MAX_FEATURES:
+        return shape, [], [], [], {"error": f"at most {features.MAX_FEATURES} features per call"}
+    new_shape, applied, errs, extra = features.edit(shape, raw)
+    return new_shape, applied, errs, extra, None
+
+
+NO_CODE_FIX = ("the hosted server does not run code: use a template (list_templates), add holes/slots/cutouts "
+               "with the `features` argument (design_part, plan_project) or edit_part on a STEP, or build "
+               "the part on your machine (pip install fabrouter, or any CAD tool), export STEP and send it "
+               "as step_base64")
 
 
 def _load_step(step_path: str | None, step_base64: str | None,
@@ -531,6 +645,13 @@ def _check_spec(spec: Any) -> tuple[dict, str | None]:
     if out["process"] != "auto" and out["process"] not in checker.PROCESS_RULES:
         return {}, f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"
     out["parameters"] = spec.get("parameters")
+    feats = spec.get("features")
+    if feats is not None:
+        if not isinstance(feats, list):
+            return {}, "features must be a list"
+        if len(feats) > features.MAX_FEATURES:
+            return {}, f"features: at most {features.MAX_FEATURES} per part"
+    out["features"] = feats
     sources = [k for k in ("template", "step_path", "step_base64", "step_url", "code") if out[k]]
     if len(sources) != 1:
         return {}, "give exactly one of template, step_path, step_base64, step_url or code"
@@ -1460,6 +1581,13 @@ def plan_project(
             row.update(status="error", error=str(e))
             results.append(row)
             continue
+        feat_applied, feat_errors = [], []
+        if spec.get("features"):
+            shape, feat_applied, feat_errors, extra_callouts = features.edit(shape, spec["features"])
+            if extra_callouts:
+                spec["callouts"] = spec["callouts"] + extra_callouts
+        if feat_applied or feat_errors:
+            row["features"] = dict(applied=feat_applied, errors=feat_errors)
         report = None
         if proc == "auto":
             rk = _rank_processes(shape, tol, th, mclass, qty, c, material if material != "unspecified" else None,

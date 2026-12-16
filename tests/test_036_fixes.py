@@ -171,7 +171,7 @@ def test_every_tool_has_a_title_and_explicit_hints():
     import asyncio
 
     tools = asyncio.run(server.server.list_tools())
-    assert len(tools) == 11
+    assert len(tools) == 12
     for t in tools:
         a = t.annotations
         assert t.title and a and a.title == t.title, t.name

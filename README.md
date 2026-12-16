@@ -121,7 +121,7 @@ client.responses.create(
 )
 ```
 
-The hosted server makes new parts from the templates only; it does not run code. For parts built from CadQuery/build123d code, run FabRouter locally (Quick start above).
+The hosted server makes new parts from the templates only; it does not run code. To add a hole, slot or rectangular pocket/cutout a template doesn't have, use `design_part`'s/`plan_project`'s `features` argument or call `edit_part` on a STEP -- no code runs either way. For anything `features` can't cover, run FabRouter locally (Quick start above) and build it from CadQuery/build123d code.
 
 ## Tools
 
@@ -134,7 +134,8 @@ The hosted server makes new parts from the templates only; it does not run code.
 | `compare_processes` | Checks a STEP against every process, estimates each one it passes and recommends the cheapest for your quantity and country |
 | `make_drawing` | Dimensioned PDF shop drawing for any STEP |
 | `list_templates` | Templates with their process, material and adjustable parameters |
-| `design_part` | Builds a part from a template, exports STEP, STL, a PDF drawing (plus a flat DXF for sheet metal), and runs the checker |
+| `design_part` | Builds a part from a template, exports STEP, STL, a PDF drawing (plus a flat DXF for sheet metal), and runs the checker. Optional `features` adds no-code holes, slots and pockets |
+| `edit_part` | No-code edits to a STEP part: add holes, slots and rectangular pockets/cutouts on one of its six bounding-box faces, then export STEP/STL/PDF and run the checker. Works on the hosted server -- it never runs code |
 | `find_makers` | Services offering that process that reach your country (shops in your `city` first, local before cross-border), filtered by their own stated material/thickness/bending/quantity limits, with links to upload and how each takes orders |
 | `check_assembly` | Parts in assembled position: collisions, tight clearances, floating parts, and the assembled STEP |
 | `request_quotes` | Quote pack (zip of STEPs, drawings, RFQ sheet), a routing plan (which maker gets which parts and why -- local/domestic specialists split across processes, plus any one-stop service) and a drafted message per maker. Optional `needed_by`/`deadline_days` flags makers likely to miss the date and drops cross-border makers when it is too short for international shipping. Never sends anything |
@@ -150,7 +151,8 @@ Checks are advice. FabRouter never changes your geometry, and the design stays y
 | `enclosure` | SLS/MJF nylon | Wall ≥ 1 mm, boss ≥ 2× hole size; built with an explicit cut, not `shell()` |
 | `motor_plate` | Laser cut, 3 mm aluminium | NEMA 17/23 pilot and screw pattern, or `frame=1` for no motor pattern; holes ≥ thickness × material ratio, edge distance |
 | `standoff` | CNC turning | Wall ≥ 0.8 mm, length ≤ 8× diameter, chamfer ≤ half the wall |
-| `pcb_enclosure` | FDM (PETG) | Sized around your PCB: wall ≥ 1.2 mm, M3 bosses (at an explicit `boss_spacing_x`/`boss_spacing_y` pitch if given), connector cutout on any one wall (`cutout_wall`) that must fit it |
+| `pcb_enclosure` | FDM (PETG) | Sized around your PCB, or around a known `board_id` (Raspberry Pi 5, Pi 4 B, Pi Zero 2 W: real mounting-hole pitch and connector cutouts, sourced in `src/fabrouter/boards.json`): wall ≥ 1.2 mm, M3 bosses, up to 4 connector cutouts (any wall each) that must fit, optional `lid=1` corner bosses for the matching `pcb_enclosure_lid` |
+| `pcb_enclosure_lid` | FDM (PETG) | Flat lid for `pcb_enclosure` (lid=1): same outer footprint, 4 clearance holes over its corner bosses |
 | `shelf_bracket` | CNC, 6061 aluminium by default (`material_id`: steel/stainless) | L bracket with a gusset for shelves and wall mounts: legs ≥ 3 mm aluminium / 2 mm steel/stainless, rounded joints, screw holes clear of edges and gusset |
 | `d_shaft_knob` | FDM (PETG) | Knob for a D-cut shaft: bore printed oversize, wall ≥ 1.6 mm round the bore, floor ≥ 1.2 mm, grip ribs |
 
