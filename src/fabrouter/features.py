@@ -1,5 +1,6 @@
 """No-code part edits: holes, slots and rectangular pockets/cutouts, placed on one of the part's six
-bounding-box faces, with optional linear/grid/bolt-circle patterns for holes. For agents that cannot run
+bounding-box faces, with optional linear/grid/bolt-circle patterns for holes, and `mount`: the screw holes and
+central opening of a standard part (stepper motor, fan, bearing seat, extrusion, Raspberry Pi, ...; stdparts.py). For agents that cannot run
 code (the hosted server) or don't want to: everything here is enumerated names and plain numbers (mm,
 degrees) -- never a string of code, never evaluated. Geometry is built directly with OCCT primitives
 (cylinder, cone, an oriented 2D sketch) and boolean-cut from the part; nothing here edits the part's own
@@ -39,7 +40,7 @@ START_MARGIN_MM = (
     1.0  # how far the cutting tool starts proud of the face, for a clean boolean cut
 )
 
-FEATURE_TYPES = ("hole", "slot", "pocket")
+FEATURE_TYPES = ("hole", "slot", "pocket", "mount")
 FACE_NAMES = ("top", "bottom", "front", "back", "left", "right")
 
 # face -> (bbox axis index, outward sign, local-x axis index, local-x sign, local-y axis index, local-y sign)
@@ -350,6 +351,40 @@ def _build(
     raise ValueError(f"type must be one of {FEATURE_TYPES}")
 
 
+def _expand_mount(f: dict) -> tuple[list[dict], dict, dict | None]:
+    """A `mount` feature as plain hole features: clearance holes for a standard part's screws plus its central
+    opening, rotated by angle_deg about the pattern centre (x, y). Returns (holes, summary, fit callout)."""
+    from fabrouter import stdparts
+
+    part = stdparts.get(f.get("part"))
+    name = f["part"].strip().lower()
+    x = _num(_require(f, "x"), -MAX_SIZE_MM, MAX_SIZE_MM, "x")
+    y = _num(_require(f, "y"), -MAX_SIZE_MM, MAX_SIZE_MM, "y")
+    angle = math.radians(_num(f.get("angle_deg", 0), -3600, 3600, "angle_deg"))
+    center = f.get("center_hole", True)
+    if not isinstance(center, bool):
+        raise ValueError("center_hole must be true or false")
+    depth = {"through": True} if f.get("through") else {"depth_mm": f.get("depth_mm")}
+    c, s = math.cos(angle), math.sin(angle)
+    holes = []
+    for hx, hy in part["holes"]:
+        holes.append(dict(type="hole", face=f.get("face"), x=x + hx * c - hy * s, y=y + hx * s + hy * c,
+                          callout=part["screws"], kind="clearance", **depth))
+    fit = None
+    if center and part.get("center_dia_mm"):
+        holes.append(dict(type="hole", face=f.get("face"), x=x, y=y, dia_mm=part["center_dia_mm"], **depth))
+        if part.get("center_fit"):
+            from fabrouter.callouts import normalize as normalize_callouts
+
+            norm, err = normalize_callouts([dict(hole_dia=part["center_dia_mm"], fit=part["center_fit"])])
+            fit = None if err else norm[0]
+    if not holes:
+        raise ValueError(f"{name} has no holes to place")
+    summary = dict(part=name, screws=part.get("screws"), holes=len(holes),
+                   center_dia_mm=part.get("center_dia_mm") if center else None)
+    return holes, summary, fit
+
+
 def edit(
     shape: cq.Shape, features: list[dict] | None
 ) -> tuple[cq.Shape, list[dict], list[dict], list[dict]]:
@@ -374,14 +409,22 @@ def edit(
                 raise ValueError(f"type must be one of {FEATURE_TYPES}")
             face, x, y = _common(f)
             frame = frames.setdefault(face, _Frame(bbox, face))
-            pattern = f.get("pattern")
-            points = _pattern_points(pattern, x, y) if pattern is not None else [(x, y)]
             tools: list[cq.Shape] = []
             summary: dict = {}
             callout = None
-            for px, py in points:
-                pt_tools, summary, callout = _build(frame, f, px, py)
-                tools.extend(pt_tools)
+            if f["type"] == "mount":
+                if f.get("pattern") is not None:
+                    raise ValueError("a mount has its own hole pattern; place several mounts instead")
+                subs, summary, callout = _expand_mount(f)
+                points = [(h["x"], h["y"]) for h in subs]
+                for h in subs:
+                    tools.extend(_build(frame, h, h["x"], h["y"])[0])
+            else:
+                pattern = f.get("pattern")
+                points = _pattern_points(pattern, x, y) if pattern is not None else [(x, y)]
+                for px, py in points:
+                    pt_tools, summary, callout = _build(frame, f, px, py)
+                    tools.extend(pt_tools)
             tool = tools[0]
             for t in tools[1:]:
                 tool = tool.fuse(t)

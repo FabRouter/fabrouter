@@ -9,7 +9,8 @@ FabRouter needs no account, no API key and no sign-in.
 ## 1. Decide hosted or local
 
 - **Hosted (default):** `https://fabrouter.vbottechnologies.com/mcp`, streamable HTTP. Every tool
-  works except `build_part`: it does not run code, so new parts come from templates or STEP files.
+  works except `build_part`: it does not run code, so new parts come from templates, a no-code `custom_part` spec,
+  or STEP files.
   A template or STEP missing a hole, slot or rectangular pocket/cutout does not need code either:
   `design_part`'s/`plan_project`'s `features` argument, or `edit_part` on a STEP, work hosted too.
   Up to 60 requests a minute.

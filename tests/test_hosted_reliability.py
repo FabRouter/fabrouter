@@ -118,3 +118,32 @@ def test_http_error_reason_is_logged_without_client_input(client: TestClient, ca
     lines = [json.loads(x) for x in out.splitlines() if x.startswith('{"event": "http_error"')]
     assert [(x["status"], x["reason"]) for x in lines] == [(400, "Parse error"), (400, "Validation error")]
     assert "secret" not in out
+
+
+def test_rpc_method_is_logged_without_params(capsys, monkeypatch, client):
+    monkeypatch.setitem(server.HOSTED, "on", True)
+    c = client
+    h = {"accept": "application/json, text/event-stream", "content-type": "application/json",
+         "user-agent": "Claude-User/1.0 (secret stuff)"}
+    c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=h)
+    c.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "weird/secret-method", "params": {"x": "SECRET"}},
+           headers=h)
+    lines = [json.loads(x) for x in capsys.readouterr().out.splitlines() if '"event": "rpc"' in x]
+    assert {"event": "rpc", "method": "tools/list", "client": "Claude-User"} in lines
+    assert {"event": "rpc", "method": "other", "client": "Claude-User"} in lines
+    assert "SECRET" not in json.dumps(lines) and "secret" not in json.dumps(lines)
+
+
+def test_rpc_methods_parser_handles_batches_and_junk():
+    assert server._rpc_methods(b'[{"method":"initialize"},{"id":1,"result":{}}]') == ["initialize", "response"]
+    assert server._rpc_methods(b"not json") == ["unparsed"]
+
+
+def test_first_prompts_are_listed_and_render():
+    import asyncio
+
+    names = {p.name for p in asyncio.run(server.server.list_prompts())}
+    assert names >= {"make_a_part", "check_my_step", "case_for_a_board", "get_quotes_ready"}
+    text = server.make_a_part("a NEMA 17 bracket", "10", "DE")
+    assert "NEMA 17" in text and "custom_part" in text and "DE" in text
+    assert "suggest a first ask" in server.HOSTED_INSTRUCTIONS
