@@ -121,7 +121,7 @@ client.responses.create(
 )
 ```
 
-The hosted server makes new parts from the templates only; it does not run code. For parts built from CadQuery/build123d code, run FabRouter locally (Quick start above).
+The hosted server makes new parts from the templates only; it does not run code. To add a hole, slot or rectangular pocket/cutout a template doesn't have, use `design_part`'s/`plan_project`'s `features` argument or call `edit_part` on a STEP -- no code runs either way. For anything `features` can't cover, run FabRouter locally (Quick start above) and build it from CadQuery/build123d code.
 
 ## Tools
 
@@ -134,7 +134,8 @@ The hosted server makes new parts from the templates only; it does not run code.
 | `compare_processes` | Checks a STEP against every process, estimates each one it passes and recommends the cheapest for your quantity and country |
 | `make_drawing` | Dimensioned PDF shop drawing for any STEP |
 | `list_templates` | Templates with their process, material and adjustable parameters |
-| `design_part` | Builds a part from a template, exports STEP, STL, a PDF drawing (plus a flat DXF for sheet metal), and runs the checker |
+| `design_part` | Builds a part from a template, exports STEP, STL, a PDF drawing (plus a flat DXF for sheet metal), and runs the checker. Optional `features` adds no-code holes, slots and pockets |
+| `edit_part` | No-code edits to a STEP part: add holes, slots and rectangular pockets/cutouts on one of its six bounding-box faces, then export STEP/STL/PDF and run the checker. Works on the hosted server -- it never runs code |
 | `find_makers` | Services offering that process that reach your country (shops in your `city` first, local before cross-border), filtered by their own stated material/thickness/bending/quantity limits, with links to upload and how each takes orders |
 | `check_assembly` | Parts in assembled position: collisions, tight clearances, floating parts, and the assembled STEP |
 | `request_quotes` | Quote pack (zip of STEPs, drawings, RFQ sheet), a routing plan (which maker gets which parts and why -- local/domestic specialists split across processes, plus any one-stop service) and a drafted message per maker. Optional `needed_by`/`deadline_days` flags makers likely to miss the date and drops cross-border makers when it is too short for international shipping. Never sends anything |

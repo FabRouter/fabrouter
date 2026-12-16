@@ -10,6 +10,8 @@ FabRouter needs no account, no API key and no sign-in.
 
 - **Hosted (default):** `https://fabrouter.vbottechnologies.com/mcp`, streamable HTTP. Every tool
   works except `build_part`: it does not run code, so new parts come from templates or STEP files.
+  A template or STEP missing a hole, slot or rectangular pocket/cutout does not need code either:
+  `design_part`'s/`plan_project`'s `features` argument, or `edit_part` on a STEP, work hosted too.
   Up to 60 requests a minute.
 - **Local:** needs Python 3.10+ and `pip install fabrouter`. Adds `build_part`, which turns
   CadQuery/build123d code into a checked part. Choose it if the person wants custom geometry
@@ -71,5 +73,6 @@ One line, for example:
 
 Load the `fabrouter` skill if you have it, or read https://fabrouter.github.io/fabrouter/llms.txt.
 In short: `list_templates` → `design_part`, or `check_part` for a STEP; `compare_processes` /
-`estimate_cost`; `plan_project` for several parts; `request_quotes` for a quote pack. Fix every
-issue with severity `error`. Prices are estimates. FabRouter never sends anything to a maker.
+`estimate_cost`; `plan_project` for several parts; `edit_part` (or `features` on `design_part`/
+`plan_project`) to add a hole, slot or pocket without code; `request_quotes` for a quote pack. Fix
+every issue with severity `error`. Prices are estimates. FabRouter never sends anything to a maker.

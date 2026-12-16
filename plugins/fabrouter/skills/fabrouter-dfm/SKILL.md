@@ -15,7 +15,8 @@ metadata:
 # Designing parts that pass FabRouter's checks
 
 `build_part` runs on a **local** FabRouter install only (`pip install fabrouter`). The hosted
-server refuses code: there, use a template (`design_part`) or send a STEP file.
+server refuses code: there, use a template (`design_part`), add a hole/slot/pocket to a
+template or a STEP with the no-code `features` argument or `edit_part`, or send a STEP file.
 
 ## The loop
 

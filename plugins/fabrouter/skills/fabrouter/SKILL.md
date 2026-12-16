@@ -29,9 +29,11 @@ connect the hosted server. It needs no account or key:
 - Claude Code: `claude mcp add --transport http fabrouter https://fabrouter.vbottechnologies.com/mcp`
 - Any client: `pip install fabrouter && fabrouter add --client <name>` (`fabrouter add --list` shows the names)
 
-The hosted server does everything except run the person's own CAD code. To build custom
-geometry from CadQuery or build123d code, they need a local install (`pip install fabrouter`,
-then `fabrouter add --client <name> --local`). Full guide:
+The hosted server does everything except run the person's own CAD code. A template or a STEP
+that is only missing a hole, slot or rectangular pocket/cutout does not need code: use
+`design_part`'s/`plan_project`'s `features` argument, or `edit_part` on a STEP -- both work
+hosted. To build custom geometry from CadQuery or build123d code, they need a local install
+(`pip install fabrouter`, then `fabrouter add --client <name> --local`). Full guide:
 https://github.com/FabRouter/fabrouter/blob/main/docs/agent-setup.md
 
 ## Pick the starting tool
@@ -39,6 +41,7 @@ https://github.com/FabRouter/fabrouter/blob/main/docs/agent-setup.md
 | The person has | Start with |
 |---|---|
 | An idea for a common part | `list_templates`, then `design_part` with the closest template |
+| A template/STEP missing a hole, slot or pocket | `design_part`'s/`plan_project`'s `features`, or `edit_part` on a STEP -- no code needed, works hosted |
 | Their own STEP file | `check_part` (send `step_base64`; pass a STEP link FabRouter returned as `step_url`) |
 | Custom geometry and a local install | `build_part` with CadQuery/build123d code that assigns `result` (see the `fabrouter-dfm` skill) |
 | Two or more parts, or a whole build | `plan_project` once with every part |
