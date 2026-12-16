@@ -1207,6 +1207,100 @@ def make_drawing(
     return res
 
 
+def _mid(pair: list | tuple) -> float:
+    return (pair[0] + pair[1]) / 2
+
+
+def _process_switch_suggestion(ctx: dict, cur_process: str, cur_mid: float, country: str) -> dict | None:
+    """The cheapest OTHER process this part's own check passes, re-priced at its own quantity (the same
+    compare_processes-style ranking used elsewhere) -- never a process whose check it fails."""
+    table = _rank_processes(ctx["shape"], ctx["tolerance_mm"], ctx["thickness_mm"], ctx["material_class"],
+                            ctx["quantity"], country, ctx["material"], ctx["callouts"])["table"]
+    best = None
+    for p, t in table.items():
+        if p == cur_process or not t["ok"] or not t["estimate"]:
+            continue
+        save = cur_mid - _mid(t["estimate"]["total"])
+        if save > 0 and (best is None or save > best["est_savings_if_changed"]):
+            best = dict(driver=f"switch process from {cur_process} to {p} (passes {p}'s check at this quantity)",
+                        est_savings_if_changed=round(save, 2))
+    return best
+
+
+def _material_switch_suggestion(ctx: dict, cur_process: str, cur_material: str | None, cur_mid: float,
+                                country: str) -> dict | None:
+    """The cheapest OTHER material of the same class (metal/plastic) this part's own check still passes with,
+    re-priced -- never a material the process can't use, and never a different class."""
+    from fabrouter.pricing import MATERIALS, material_for, processes_for
+
+    cur_mat, _guessed = material_for(cur_material, cur_process, ctx["material_class"])
+    th_arg = ctx["thickness_mm"] if cur_process == "laser_cut_bend" else None
+    candidates = sorted(
+        (m for m in MATERIALS.values() if m.kind == cur_mat.kind and m.name != cur_mat.name
+         and (processes_for(m.name) is None or cur_process in processes_for(m.name))
+         and sum(m.usd_per_kg) < sum(cur_mat.usd_per_kg)),
+        key=lambda m: sum(m.usd_per_kg),
+    )[:4]  # cheapest few only -- each needs a fresh check + price
+    for m in candidates:
+        rep = checker.check(ctx["shape"], cur_process, ctx["tolerance_mm"], ctx["expects_hollow"], th_arg,
+                            callouts=ctx["callouts"], material=m.name)
+        if not rep["ok"]:
+            continue
+        est = _price(ctx["shape"], cur_process, ctx["quantity"], country, m.name, rep, th_arg,
+                     material_class=ctx["material_class"])
+        if not est:
+            continue
+        save = cur_mid - _mid(est["total"])
+        if save > 0:  # candidates sorted cheapest-first: the first passing, saving one is the best found
+            return dict(driver=f"switch material from {cur_mat.name} to {m.name} (same class, passes the "
+                               f"{cur_process} check)", est_savings_if_changed=round(save, 2))
+    return None
+
+
+def _dominant_parts(priced: list[dict], mid_total: float) -> list[dict]:
+    """The part(s) that make up the order: the smallest prefix of parts, highest cost first, whose combined
+    share reaches half the order -- so "which part is actually driving this price" is explicit instead of
+    left for the caller to add up `parts[*].estimate.total` themselves."""
+    if mid_total <= 0:
+        return []
+    rows = sorted(((r["name"], _mid(r["estimate"]["total"])) for r in priced), key=lambda t: -t[1])
+    out, cum = [], 0.0
+    for name, m in rows:
+        out.append(dict(part=name, mid_total=round(m, 2), share_pct=round(100 * m / mid_total, 1)))
+        cum += m / mid_total
+        if cum >= 0.5:
+            break
+    return out[:3]
+
+
+def _budget_change_candidates(priced: list[dict], part_ctx: dict[str, dict], country: str
+                              ) -> tuple[list[dict], dict[str, float]]:
+    """Every concrete change found for each priced part (its own flagged cost drivers, a cheaper process it
+    still passes, a cheaper same-class material it still passes), each tagged with the part and its own
+    estimated saving -- plus, per part, the single BEST of those (changes to the SAME part are not reliably
+    additive, so only one per part counts towards a summed, non-conflicting total)."""
+    candidates: list[dict] = []
+    best_per_part: dict[str, float] = {}
+    for r in priced:
+        est = r["estimate"]
+        cur_mid = _mid(est["total"])
+        part_cands = [dict(part=r["name"], driver=s["driver"], est_savings_if_changed=s["est_savings_if_changed"])
+                     for s in est.get("cost_driver_savings", [])]
+        ctx = part_ctx.get(r["name"])
+        if ctx:
+            ps = _process_switch_suggestion(ctx, r["process"], cur_mid, country)
+            if ps:
+                part_cands.append(dict(part=r["name"], **ps))
+            ms = _material_switch_suggestion(ctx, r["process"], ctx["material"], cur_mid, country)
+            if ms:
+                part_cands.append(dict(part=r["name"], **ms))
+        if part_cands:
+            best_per_part[r["name"]] = max(d["est_savings_if_changed"] for d in part_cands)
+        candidates.extend(part_cands)
+    candidates.sort(key=lambda d: -d["est_savings_if_changed"])
+    return candidates, best_per_part
+
+
 @server.tool(title='Plan a multi-part build', annotations=_hints('Plan a multi-part build', read_only=False, idempotent=True))
 def plan_project(
     parts: Parts,
@@ -1232,8 +1326,11 @@ def plan_project(
     process (makers_by_process), already dropped when their own notes rule them out (wrong material, sheet too
     thick, no bending, quantity below their minimum). makers_detail has, per maker name, cross_border,
     capability_note (why it is kept despite some uncertainty) and min_order_value.
-    Pass `budget` to also get an over/under check and a ranked list of the changes most likely to bring it down,
-    drawn from each part's own cost drivers. Records one anonymous demand line per part."""
+    Pass `budget` to also get an over/under check: `dominant_parts` (what is actually driving the price),
+    `top_cost_drivers_to_change` (each change's own re-priced saving -- a flagged design driver, a cheaper
+    process the part still passes, or a cheaper same-class material it still passes), and, if over budget,
+    whether those changes (summed one per part) can close the gap or the best achievable total if not.
+    Records one anonymous demand line per part."""
     if not isinstance(parts, list) or not parts:
         return {"error": "parts must be a non-empty list of part objects"}
     if budget is not None and (not isinstance(budget, dict) or not isinstance(budget.get("amount"), (int, float))
@@ -1252,6 +1349,7 @@ def plan_project(
 
     results, used = [], set()
     mfg_reqs: dict[str, list[dict]] = {}
+    part_ctx: dict[str, dict] = {}  # per-part shape + pricing inputs, kept only to re-price budget-loop suggestions
     for i, spec in enumerate(parts):
         raw_name = spec.get("name") if isinstance(spec, dict) else None
         n = _safe_name(raw_name if isinstance(raw_name, str) else f"part_{i + 1}")
@@ -1355,6 +1453,10 @@ def plan_project(
                 if e:
                     breaks[str(bq)] = e["unit_price"]
             est["unit_price_by_quantity"] = breaks
+            if budget is not None:
+                part_ctx[n] = dict(shape=shape, process=proc, material=mat_arg, material_class=mclass,
+                                   tolerance_mm=tol, thickness_mm=th, expects_hollow=hollow,
+                                   callouts=spec["callouts"], quantity=qty)
         results.append(row)
 
     for r in results:  # same keys on every row, so agent code never hits a missing key
@@ -1410,9 +1512,6 @@ def plan_project(
                                      f"{cost['currency']}; pass budget in {cost['currency']} to check it")
         else:
             mid_total = (cost["total"][0] + cost["total"][1]) / 2
-            savings = sorted((dict(part=r["name"], **s) for r in priced
-                              for s in r["estimate"].get("cost_driver_savings", [])),
-                             key=lambda d: -d["est_savings_if_changed"])[:5]
             over = mid_total - amt
             # A blocked part (ready:false -- NO_FLAT_PATTERN, etc.) is not actually buildable at this price:
             # "within budget" on a part that cannot be made as drawn is actively misleading (the eval caught
@@ -1420,6 +1519,23 @@ def plan_project(
             status = "over budget" if over > 0 else "within budget"
             if blocking:
                 status = "not valid: blocked part(s) must be fixed first"
+            candidates, best_per_part = _budget_change_candidates(priced, part_ctx, c)
+            achievable_savings = round(sum(best_per_part.values()), 2)
+            best_achievable_mid_total = round(mid_total - achievable_savings, 2)
+            reachable = over <= 0 or best_achievable_mid_total <= amt + 1e-6
+            sym = SYMBOL.get(bcur, bcur + " ")
+            if status.startswith("not valid"):
+                verdict = "fix the blocking part(s) first -- this price assumes those errors away."
+            elif over <= 0:
+                verdict = "within budget; no changes needed."
+            elif reachable:
+                verdict = (f"reachable: the listed changes (one per part, summed) could save about "
+                          f"{sym}{achievable_savings:,.0f}, bringing the mid total to about "
+                          f"{sym}{best_achievable_mid_total:,.0f}, within the {sym}{amt:,.0f} budget.")
+            else:
+                verdict = (f"unreachable with these changes -- the minimum is about "
+                          f"{sym}{best_achievable_mid_total:,.0f} even after every listed change (one per "
+                          f"part), still {sym}{(best_achievable_mid_total - amt):,.0f} over budget.")
             budget_check = dict(
                 currency=bcur,
                 budget=amt,
@@ -1427,14 +1543,24 @@ def plan_project(
                 status=status,
                 over_by=round(over, 2) if over > 0 else 0,
                 under_by=round(-over, 2) if over < 0 else 0,
-                top_cost_drivers_to_change=savings or [
-                    "no flagged cost drivers; the bulk of the price is ordinary material/machine time"],
+                dominant_parts=_dominant_parts(priced, mid_total),
+                top_cost_drivers_to_change=candidates[:6] or [
+                    dict(part=None, est_savings_if_changed=0,
+                        driver="no flagged cost driver, cheaper process or cheaper same-class material found; "
+                               "the price is ordinary material/machine time")],
+                reachable_with_these_changes=reachable if status == "over budget" else None,
+                best_achievable_mid_total=best_achievable_mid_total if status == "over budget" else None,
+                savings_if_all_listed_changes_applied=achievable_savings if status == "over budget" else None,
+                verdict=verdict,
                 note=("This price is NOT valid until the blocking part(s) listed in `blocking` are fixed -- a "
                       "blocked part's estimate assumes the error away, so the real cost once it is fixed may "
                       "differ. " if blocking else "")
                    + "Checked against the MID of the estimate's range, which is itself a rough model, not a "
-                     "quote; savings are each driver's OWN estimated effect alone, not necessarily additive if "
-                     "several are fixed together.",
+                     "quote; each listed change's saving is that ONE change alone (process/material switches "
+                     "are fully re-priced, so stack across DIFFERENT parts; design-change savings from the "
+                     "same part's own cost_driver_savings are approximate and may not add up if several are "
+                     "applied to that one part together). `best_achievable_mid_total` takes at most one change "
+                     "per part.",
             )
     return dict(
         ready=not blocking,

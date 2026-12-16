@@ -128,7 +128,7 @@ The hosted server makes new parts from the templates only; it does not run code.
 | Tool | What it does |
 |---|---|
 | `build_part` | Runs your CadQuery/build123d code (it imports `cadquery as cq` and sets `result`), exports STEP, STL and a PDF drawing, picks the process (`auto`) and runs the full check. Local server only |
-| `plan_project` | Every part of a build in one call (templates, STEP or code): per-part process, files and located issues; what blocks the order; makers that can make everything and ship to your country. Optional `budget` checks the order total against it and ranks the top cost drivers to change |
+| `plan_project` | Every part of a build in one call (templates, STEP or code): per-part process, files and located issues; what blocks the order; makers that can make everything and ship to your country. Optional `budget` checks the order total against it, names the dominant part(s), ranks concrete changes (cheaper process or material, design-change drivers) by their own re-priced saving, and says plainly whether those changes (summed one per part) can close the gap, or the best achievable total if not |
 | `estimate_cost` | Instant rough price range for any STEP part (per part and order, USD/EUR/INR by country) with the cost breakdown, cost drivers and lead time. A cost model, not a quote |
 | `check_part` | Full located check of any STEP file for `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf` or `fdm` |
 | `compare_processes` | Checks a STEP against every process, estimates each one it passes and recommends the cheapest for your quantity and country |
