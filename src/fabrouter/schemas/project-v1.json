@@ -43,7 +43,7 @@
         "step_base64": {"type": "string", "description": "A STEP file's bytes, base64 (at most 3 MB)."},
         "step_url": {"type": "string", "description": "A STEP URL returned by the hosted server (expires)."},
         "code": {"type": "string", "description": "CadQuery/build123d code setting `result` (local server)."},
-        "process": {"enum": ["auto", "cnc_milling", "cnc_turning", "laser_cut_bend", "sls_mjf", "fdm"], "default": "auto"},
+        "process": {"enum": ["auto", "cnc_milling", "cnc_turning", "laser_cut_bend", "sls_mjf", "fdm", "injection_moulding"], "default": "auto"},
         "material": {"type": "string", "description": "e.g. \"aluminium 6061\", \"PETG\"."},
         "material_class": {"enum": ["metal", "plastic"]},
         "tolerance_mm": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000},

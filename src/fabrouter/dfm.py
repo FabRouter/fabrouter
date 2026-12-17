@@ -40,7 +40,13 @@ WALL_LIMITS = {
     "cnc_turning": dict(warn=0.8, error=0.5),
     "sls_mjf": dict(warn=1.0, error=0.6),
     "fdm": dict(warn=1.2, error=0.8),
+    "injection_moulding": dict(warn=0.8, error=0.5),
 }
+# Injection moulding (common DFM guidance, Protolabs/Xometry/Fictiv): walls about 1-4 mm, kept even; at least
+# 1 deg of draft on faces along the pull; undercuts need side actions or lifters (extra tooling).
+MOULD_MAX_WALL = 4.0  # thicker sections sink, void and cool slowly
+MOULD_WALL_RATIO = 2.0  # thickest / thinnest typical wall before warping and sink become likely
+MOULD_DRAFT_DEG = 0.5  # faces within this of the pull direction count as having no draft
 MAX_SHEET = 25.0  # thickest plate laser/plasma services commonly cut
 MIN_MILL_RADIUS = 1.0  # internal radius below this needs a <= 2 mm end mill
 # Depth / narrowest in-plane width beyond which a milled pocket needs a long, slender end mill that
@@ -1086,3 +1092,134 @@ def _slab(origin: cq.Vector, normal: cq.Vector) -> cq.Solid:
     elif abs(normal.y) > 0.5:
         box = box.rotate(cq.Vector(), cq.Vector(1, 0, 0), 90)
     return box.translate(origin)
+
+
+def _reach_along(inter: IntCurvesFace_ShapeIntersector, t: Tri, d: Vec, eps: float = 1e-3) -> bool:
+    """Whether a mould half moving along d can release the surface at t: t faces d (or is parallel to it) and
+    no material lies between t and the outside along d."""
+    if _dot(t.n, d) < -1e-3:
+        return False
+    o = (t.c[0] + t.n[0] * eps, t.c[1] + t.n[1] * eps, t.c[2] + t.n[2] * eps)
+    return not any(_dot(hn, d) < -0.05 for _, hn in _hits(inter, o, d))
+
+
+def _draft_free_faces(shape: cq.Shape, axis: Vec) -> list[tuple[float, Vec]]:
+    """Faces with no draft along the pull axis: planes parallel to it, cylinders whose axis is along it.
+    (area mm2, a point on the face)."""
+    tol = math.sin(math.radians(MOULD_DRAFT_DEG))
+    out = []
+    for f in shape.Faces():
+        kind = f.geomType()
+        if kind == "PLANE":
+            n = f.normalAt()
+            if abs(n.x * axis[0] + n.y * axis[1] + n.z * axis[2]) < tol:
+                out.append((f.Area(), tuple(f.Center())))
+        elif kind == "CYLINDER":
+            ad = BRepAdaptor_Surface(f.wrapped).Cylinder().Axis().Direction()
+            if abs(ad.X() * axis[0] + ad.Y() * axis[1] + ad.Z() * axis[2]) > math.cos(tol):
+                out.append((f.Area(), tuple(f.Center())))
+    return out
+
+
+def _section(inter: IntCurvesFace_ShapeIntersector, t: Tri, th: float) -> float:
+    """The local section at a wall sample: through the midpoint of its normal ray, the shortest chord along X, Y
+    or Z (or the normal ray itself). A ray from a rim or edge runs along the wall's length; this measures across."""
+    m = (t.c[0] - t.n[0] * th / 2, t.c[1] - t.n[1] * th / 2, t.c[2] - t.n[2] * th / 2)
+    best = th
+    for d in ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)):
+        fwd = [w for w, _ in _hits(inter, m, d)]
+        back = [w for w, _ in _hits(inter, m, (-d[0], -d[1], -d[2]))]
+        if fwd and back:
+            best = min(best, min(fwd) + min(back))
+    return best
+
+
+def moulding(shape: cq.Shape, tris: list[Tri], samples: list[tuple[float, Tri]],
+             n: int = 600) -> tuple[list[dict], dict]:
+    """Injection moulding: the pull direction that leaves the least undercut, how many side actions the
+    remaining undercuts need, faces without draft, and thick or uneven walls."""
+    if not tris:
+        return [], {}
+    picks = sample_points(tris, n, seed=2)
+    inter = IntCurvesFace_ShapeIntersector()
+    inter.Load(shape.wrapped, 1e-6)
+    area_per = sum(t.area for t in tris) / len(picks)
+    axes = {"Z": (0.0, 0.0, 1.0), "Y": (0.0, 1.0, 0.0), "X": (1.0, 0.0, 0.0)}
+    best = None
+    for name, ax in axes.items():  # Z first: ties keep the usual "open along Z"
+        neg = (-ax[0], -ax[1], -ax[2])
+        trapped = [t for t in picks if not _reach_along(inter, t, ax) and not _reach_along(inter, t, neg)]
+        if best is None or len(trapped) < len(best[2]):
+            best = (name, ax, trapped)
+        if not trapped:
+            break
+    pull, ax, trapped = best
+    # side actions: lateral directions (perpendicular to the pull) that release what the two halves cannot
+    lateral = {k: d for k, d in ORIENTATIONS.items() if abs(_dot(d, ax)) < 0.5}
+    left, sides = list(trapped), []
+    while left:
+        k = max(lateral, key=lambda k: sum(_reach_along(inter, t, lateral[k]) for t in left))
+        freed = [t for t in left if _reach_along(inter, t, lateral[k])]
+        if len(freed) * area_per < 2.0:  # under 2 mm2: edge noise, not a feature
+            break
+        sides.append(k)
+        left = [t for t in left if t not in freed]
+    undercut_mm2 = len(trapped) * area_per
+    issues: list[dict] = []
+    facts: dict = dict(pull_direction=pull, side_actions=len(sides), undercut_area_mm2=round(undercut_mm2, 1))
+    if sides:
+        worst = max(trapped, key=lambda t: t.area)
+        issues.append(dict(
+            code="UNDERCUT", severity="warning", count=len(sides), location_mm=_r(worst.c),
+            value_mm2=round(undercut_mm2, 1),
+            message=f"Undercut: about {undercut_mm2:.0f} mm2 can't be released by a mould opening along "
+                    f"{pull}. It needs {len(sides)} side action(s) or lifter(s) (from {', '.join(sides)}), "
+                    "which add to the mould cost.",
+            fix="Open the feature towards the pull direction, turn a side hole into a slot through the part, or "
+                "accept the side action cost.",
+        ))
+    if len(left) * area_per >= 2.0:
+        t = max(left, key=lambda t: t.area)
+        issues.append(dict(
+            code="NOT_MOULDABLE", severity="error", location_mm=_r(t.c),
+            value_mm2=round(len(left) * area_per, 1),
+            message="Part of the surface can't be released by the mould halves or any side action (an "
+                    "enclosed cavity, a hole that turns a corner, or walls that lean the wrong way).",
+            fix="Split the part into pieces that each open to one side, or mould it in halves and join them.",
+        ))
+    free = _draft_free_faces(shape, ax)
+    if free:
+        total = sum(a for a, _ in free)
+        facts["no_draft_area_mm2"] = round(total, 1)
+        biggest = max(free)
+        issues.append(dict(
+            code="NO_DRAFT", severity="warning", count=len(free), location_mm=_r(biggest[1]),
+            value_mm2=round(total, 1),
+            message=f"{len(free)} face(s) ({total:.0f} mm2) run straight along the pull direction ({pull}) with "
+                    "no draft, so the part drags or sticks when it is ejected.",
+            fix="Add at least 1 deg of draft to faces along the pull (1.5-2 deg is safer; add about 1 deg per "
+                "0.025 mm of texture depth).",
+        ))
+    if samples:
+        samples = [(_section(inter, t, s) if s > MOULD_MAX_WALL else s, t) for s, t in samples]
+        th = sorted(s for s, _ in samples)
+        p10, p90 = th[len(th) // 10], th[(len(th) * 9) // 10]
+        facts.update(typical_wall_mm=round(th[len(th) // 2], 2), thickest_wall_mm=round(p90, 2))
+        if p90 > MOULD_MAX_WALL:
+            t = max(samples, key=lambda s: s[0])[1]
+            issues.append(dict(
+                code="THICK_SECTION", severity="warning", value_mm=round(p90, 2), location_mm=_r(t.c),
+                message=f"Sections about {p90:.1f} mm thick: over {MOULD_MAX_WALL:g} mm, moulded plastic sinks, "
+                        "traps voids and cools slowly, which lengthens every cycle.",
+                fix="Core out thick areas to an even wall (1.5-3 mm for most resins) and add ribs (about 60% of "
+                    "the wall) for stiffness.",
+            ))
+        elif p10 > 0 and p90 / p10 > MOULD_WALL_RATIO:
+            issues.append(dict(
+                code="UNEVEN_WALLS", severity="warning", value_mm=round(p90, 2), location_mm=None,
+                message=f"Walls range from about {p10:.1f} to {p90:.1f} mm; uneven walls cool unevenly, which "
+                        "warps the part and leaves sink marks.",
+                fix="Keep walls within about 2x of each other, with gradual transitions between thick and thin.",
+            ))
+    return issues, facts
+
