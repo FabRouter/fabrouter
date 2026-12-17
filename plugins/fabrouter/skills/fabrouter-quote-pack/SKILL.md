@@ -9,7 +9,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: VBOT Technologies
-  version: "0.3.21"
+  version: "0.3.22"
 ---
 
 # From parts to a quote pack
