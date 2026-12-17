@@ -2409,6 +2409,48 @@ async def web_app(request: Request) -> Response:
                              "Referrer-Policy": "strict-origin-when-cross-origin"})
 
 
+_HIT_KINDS = {"view", "build", "share", "order"}
+_HIT_SOURCES = {"file", "sample", "make"}
+_HIT_WORD = re.compile(r"[a-z0-9_]{1,24}")
+_HIT_REF = re.compile(r"[A-Za-z0-9_.-]{1,40}")
+_HIT_HOST = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
+
+
+def _hit_line(data: Any) -> dict[str, Any] | None:
+    """The one anonymous line a web-app event may log: what happened, never who. Unknown or malformed values
+    are dropped, so nothing a visitor typed (names, emails, part sizes) can reach the log."""
+    if not isinstance(data, dict) or data.get("kind") not in _HIT_KINDS:
+        return None
+    line: dict[str, Any] = {"event": "web", "kind": data["kind"]}
+    if data.get("src") in _HIT_SOURCES:
+        line["src"] = data["src"]
+    for key, pattern in (("part", _HIT_WORD), ("ref", _HIT_REF)):
+        value = data.get(key)
+        if isinstance(value, str) and pattern.fullmatch(value):
+            line[key] = value
+    host = data.get("from")
+    if isinstance(host, str) and len(host) <= 80 and _HIT_HOST.fullmatch(host.lower()):
+        line["from"] = host.lower().removeprefix("www.")
+    if isinstance(data.get("ok"), bool):
+        line["ok"] = data["ok"]
+    return line
+
+
+@server.custom_route("/hit", methods=["POST"])
+async def web_hit(request: Request) -> Response:
+    """Anonymous web-app counts (page views, builds, shared links, orders) for the hosted server's log. The line
+    it writes carries no IP address, cookie, ID or form content."""
+    body = await request.body()
+    if HOSTED["on"] and len(body) <= 2000:
+        try:
+            line = _hit_line(json.loads(body))
+        except ValueError:
+            line = None
+        if line:
+            print(json.dumps(line), flush=True)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
 REPO_URL = "https://github.com/FabRouter/fabrouter"
 _CRAWLER_FILES: dict[str, tuple[str, str]] = {
     # Glama checks this file on the server itself to link the connector to its maintainers.

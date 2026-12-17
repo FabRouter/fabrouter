@@ -11,7 +11,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: VBOT Technologies
-  version: "0.3.18"
+  version: "0.3.19"
 ---
 
 # FabRouter

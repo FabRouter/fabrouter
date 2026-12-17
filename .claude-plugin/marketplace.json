@@ -1,7 +1,7 @@
 {
   "name": "fabrouter",
   "description": "Turn an AI-designed part into one a shop can make: manufacturability checks for CNC, laser, SLS/MJF and FDM, STEP files and PDF drawings, price estimates, assembly fit, and makers who can build it. Bundles the hosted FabRouter MCP server (no sign-in).",
-  "version": "0.3.18",
+  "version": "0.3.19",
   "owner": {
     "name": "VBOT Technologies",
     "email": "support@fabrouter.vbottechnologies.com"
