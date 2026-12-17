@@ -106,3 +106,46 @@ def build_step(code: str, out_step: pathlib.Path, timeout_s: int = 120) -> dict:
             "fix the script and call build_part again; it must assign the final part to `result`",
         ),
     )
+
+
+def openscad_binary() -> str | None:
+    """The OpenSCAD command: $FABROUTER_OPENSCAD, then PATH, then the usual app locations."""
+    import shutil
+
+    env = os.environ.get("FABROUTER_OPENSCAD")
+    if env:
+        return env if pathlib.Path(env).exists() else None
+    found = shutil.which("openscad")
+    if found:
+        return found
+    for p in ("/Applications/OpenSCAD.app/Contents/MacOS/OpenSCAD",
+              r"C:\Program Files\OpenSCAD\openscad.exe"):
+        if pathlib.Path(p).exists():
+            return p
+    return None
+
+
+def build_scad(code: str, out_stl: pathlib.Path, timeout_s: int = 120) -> dict:
+    """Render OpenSCAD `code` to a binary STL at `out_stl`. Returns {} on success or {error, fix, detail}."""
+    exe = openscad_binary()
+    if not exe:
+        return dict(error="OpenSCAD is not installed",
+                    fix="install OpenSCAD (https://openscad.org/downloads.html) or set FABROUTER_OPENSCAD to its "
+                        "command, then call build_part again")
+    with tempfile.TemporaryDirectory(prefix="fabrouter_scad_") as td:
+        src = pathlib.Path(td) / "part.scad"
+        src.write_text(code)
+        try:
+            r = subprocess.run([exe, "--export-format", "binstl", "-o", str(out_stl), str(src)],
+                               cwd=td, capture_output=True, text=True, timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            return dict(error=f"OpenSCAD took longer than {timeout_s} s",
+                        fix="lower $fn, or simplify minkowski() and hull() calls")
+    if r.returncode == 0 and out_stl.exists() and out_stl.stat().st_size > 84:
+        return {}
+    detail = "\n".join(ln for ln in r.stderr.splitlines() if ln.strip())[-1500:]
+    empty = "empty" in detail.lower() or (r.returncode == 0 and out_stl.exists())
+    return dict(error="the OpenSCAD model is empty" if empty else "OpenSCAD could not render the model",
+                detail=detail,
+                fix="make sure the file draws a top-level 3D object (not only modules or 2D shapes)" if empty
+                else "fix the OpenSCAD code and call build_part again")
