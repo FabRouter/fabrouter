@@ -150,7 +150,8 @@ server = MCPServer(
     name="fabrouter",
     version=__version__,
     instructions=(
-        "Turn designs into parts a shop can make. For one-off custom parts, write CadQuery/build123d code "
+        "Turn designs into parts a shop can make. If you are new to FabRouter or unsure which tool fits, call "
+        "start_here first. For one-off custom parts, write CadQuery/build123d code "
         "and call build_part (or check_part on a STEP). To add a hole, slot or rectangular cutout/pocket to "
         "a template or STEP part WITHOUT code, use the `features` argument (design_part, plan_project) or "
         "call edit_part on a STEP. For anything with several parts, call plan_project "
@@ -169,7 +170,8 @@ def _hints(title: str, *, read_only: bool, idempotent: bool, open_world: bool = 
 
 
 HOSTED_INSTRUCTIONS = (
-    "Turn designs into parts a shop can make. If the user hasn't said what they want, suggest a first ask, e.g. "
+    "Turn designs into parts a shop can make. If you are new to FabRouter or unsure which tool fits, call "
+    "start_here first. If the user hasn't said what they want, suggest a first ask, e.g. "
     "'Design a mounting bracket for a NEMA 17 motor and price 10', 'Check my STEP file and tell me the cheapest "
     "way to make it', or 'A case with a lid for my Raspberry Pi 5, priced for 5'. This server does NOT run code: make new parts with design_part from "
     "a template (call list_templates first and read each template's limitations); for a part no template covers, "
@@ -183,6 +185,68 @@ HOSTED_INSTRUCTIONS = (
     "say so: the user can run FabRouter locally (pip install fabrouter) to build custom parts from "
     "CadQuery/build123d code. Checks are advisory; the user owns the design."
 )
+
+
+def _file_ref() -> str:
+    return ("pass the returned files.step back as step_url" if HOSTED["on"]
+            else "pass the returned files.step as step_path")
+
+
+def _blocked(r: dict) -> bool:
+    """Whether a result carries a failed manufacturability check."""
+    rep = r.get("check") if isinstance(r.get("check"), dict) else r if "issues" in r and "ok" in r else None
+    if rep is not None:
+        return not rep.get("ok", True)
+    parts = r.get("parts")
+    if isinstance(parts, list) and parts and all(isinstance(p, dict) for p in parts):
+        return any(p.get("status") not in (None, "ok") for p in parts)
+    return r.get("ok") is False
+
+
+_FIX = ("Fix every issue with severity 'error' (each has a fix, and location_mm where there is one), then call "
+        "{tool} again. Checks are advice: say what you changed and why.")
+_NEXT = {
+    "design_part": lambda: f"Check `limitations` against the request. To price other quantities or processes, "
+                           f"{_file_ref()} to compare_processes; for several parts, use plan_project; to find a shop, "
+                           "find_makers, then request_quotes (sends nothing).",
+    "custom_part": lambda: f"To find the cheapest process, {_file_ref()} to compare_processes; then find_makers and "
+                           "request_quotes (sends nothing). For several parts, use plan_project.",
+    "edit_part": lambda: f"{_file_ref()[0].upper() + _file_ref()[1:]} to compare_processes or make_drawing; then "
+                         "find_makers and request_quotes (sends nothing).",
+    "build_part": lambda: "Compare processes (compare_processes with step_path = files.step), then find_makers and "
+                          "request_quotes (sends nothing). For several parts, use plan_project.",
+    "check_part": lambda: "The part passes. compare_processes finds the cheapest process, estimate_cost prices this "
+                          "one, make_drawing makes the shop drawing, find_makers lists shops.",
+    "compare_processes": lambda: "Use the recommended process: make_drawing for the shop drawing, find_makers for "
+                                 "shops that make it, request_quotes to prepare the messages (sends nothing).",
+    "estimate_cost": lambda: "This is a cost model, not a quote: find_makers lists shops for this process and "
+                             "request_quotes prepares a quote pack (sends nothing).",
+    "plan_project": lambda: "Every part passes. request_quotes prepares a quote pack per maker (sends nothing); "
+                            "check_assembly tests how the parts fit together.",
+    "check_assembly": lambda: "The parts fit. plan_project prices them together; request_quotes prepares the quote "
+                              "pack (sends nothing).",
+    "make_drawing": lambda: "Send the PDF with the STEP: find_makers lists shops, request_quotes prepares the "
+                            "messages (sends nothing).",
+    "find_makers": lambda: "request_quotes prepares a quote pack and a drafted message for each maker (sends "
+                           "nothing). Confirm price, lead time and tolerances with the shop.",
+}
+
+
+def _guided(fn):
+    """Add `next_step` to a tool's result: what to do with it, so an agent new to FabRouter isn't left guessing.
+    Errors already carry a `fix`, and results that set their own next_step keep it."""
+    import functools
+
+    name = fn.__name__
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        r = fn(*args, **kwargs)
+        if isinstance(r, dict) and "error" not in r and "next_step" not in r:
+            r["next_step"] = _FIX.format(tool=name) if _blocked(r) else _NEXT[name]()
+        return r
+
+    return wrapper
 
 
 def _demand_log(event: dict[str, Any]) -> None:
@@ -204,6 +268,49 @@ def _cleanup_expired(files_dir: pathlib.Path) -> None:
     for d in files_dir.iterdir():
         if d.is_dir() and _FILE_ID.match(d.name) and now - d.stat().st_mtime > ttl:
             shutil.rmtree(d, ignore_errors=True)
+
+
+@server.tool(title='Start here: what FabRouter does and which tool to call',
+             annotations=_hints('Start here: what FabRouter does and which tool to call', read_only=True,
+                                 idempotent=True))
+def start_here() -> dict:
+    """Call this first if you are new to FabRouter or unsure which tool fits: what the server does, which tool to
+    start with for each situation, example requests, and the limits of this server (hosted or local). Every main
+    tool's result then ends with `next_step`."""
+    hosted = HOSTED["on"]
+    make_new = ("design_part from a template (list_templates first), or custom_part for a part no template covers "
+                "(a profile extruded or revolved, plus features; plain numbers, no code)")
+    if not hosted:
+        make_new += ", or build_part with CadQuery/build123d code for anything else"
+    return dict(
+        what=("FabRouter turns a part design into files a shop can make and quote: manufacturability checks with "
+              "located fixes, STEP and PDF drawings, rough prices per process and country, makers, and a quote "
+              "pack. It never orders or sends anything unless the user asks (order_parts)."),
+        server="hosted: runs no code; files come back as URLs (pass files.step back as step_url)" if hosted
+        else "local: reads files by path and can run CadQuery/build123d code (build_part)",
+        start_with={
+            "the user has a STEP file": "compare_processes (cheapest way to make it), or check_part for one process",
+            "the user wants a new part": make_new,
+            "the part mounts a motor, fan, bearing, extrusion or board": "list_standard_parts, then a `mount` "
+                                                                         "feature: real hole patterns, not guesses",
+            "a hole, slot or cutout on an existing part": "the `features` argument, or edit_part on a STEP",
+            "several parts or an assembly": "plan_project once with all of them (split_assembly splits a STEP "
+                                            "assembly first); check_assembly for fit",
+            "the user has a quote from a shop": "check_quote: is the price fair for the part",
+            "ready to get quotes": "find_makers, then request_quotes (prepares messages, sends nothing)",
+        },
+        example_requests=[
+            "Design a mounting bracket for a NEMA 17 motor and price 10 in India",
+            "Check my STEP file and tell me the cheapest way to make it",
+            "A case with a lid for my Raspberry Pi 5, priced for 5 in the US",
+        ],
+        rules=[
+            "Fix every issue with severity 'error' before sending files to a shop; each has a fix and, where there "
+            "is one, location_mm.",
+            "Prices are a cost model, not quotes: real quotes commonly differ by +-50%.",
+            "Checks are advice: the user owns the design.",
+        ] + (["STEP uploads (step_base64) are at most 3 MB."] if hosted else []),
+    )
 
 
 @server.tool(title='List standard parts to mount',
@@ -241,6 +348,7 @@ def list_templates() -> list[dict]:
 
 
 @server.tool(title='Design a part from a template', annotations=_hints('Design a part from a template', read_only=False, idempotent=True))
+@_guided
 def design_part(
     template: Annotated[str, Field(description="Template name from list_templates, e.g. l_bracket or motor_plate.")],
     parameters: Annotated[dict | None, Field(description="Overrides for the template's parameters, in mm, "
@@ -375,6 +483,7 @@ def design_part(
 
 @server.tool(title='Edit a part: add holes, slots or cutouts (no code)',
             annotations=_hints('Edit a part: add holes, slots or cutouts (no code)', read_only=False, idempotent=True))
+@_guided
 def edit_part(
     features: Features,
     step_path: StepPath = None,
@@ -436,6 +545,7 @@ def edit_part(
 
 
 @server.tool(title='Check a part for manufacturability', annotations=_hints('Check a part for manufacturability', read_only=True, idempotent=True))
+@_guided
 def check_part(
     process: Process,
     step_path: StepPath = None,
@@ -494,6 +604,7 @@ def _unknown_process_error(process: Any) -> dict:
 
 
 @server.tool(title='Find makers for a process', annotations=_hints('Find makers for a process', read_only=True, idempotent=True))
+@_guided
 def find_makers(
     process: Process,
     country: Country,
@@ -1260,6 +1371,7 @@ def _deadline_fit(m: dict, process: str, part_row: dict, country: str, city: str
 
 
 @server.tool(title='Build a part from CadQuery/build123d code (local only)', annotations=_hints('Build a part from CadQuery/build123d code (local only)', read_only=False, idempotent=True))
+@_guided
 def build_part(
     code: Annotated[str, Field(description="CadQuery, build123d or CADbuildr foundation Python code that assigns "
                                            "the finished part to a variable named result.")],
@@ -1348,6 +1460,7 @@ CustomSpec = Annotated[dict, Field(description=(
 
 
 @server.tool(title='Make a custom part without code', annotations=_hints('Make a custom part without code', read_only=False, idempotent=True))
+@_guided
 def custom_part(
     spec: CustomSpec,
     features: Features = None,
@@ -1423,6 +1536,7 @@ def custom_part(
 
 
 @server.tool(title='Compare manufacturing processes for a part', annotations=_hints('Compare manufacturing processes for a part', read_only=True, idempotent=True))
+@_guided
 def compare_processes(
     step_path: StepPath = None,
     step_base64: StepBase64 = None,
@@ -1457,6 +1571,7 @@ def compare_processes(
 
 
 @server.tool(title='Estimate the cost of a part', annotations=_hints('Estimate the cost of a part', read_only=True, idempotent=True))
+@_guided
 def estimate_cost(
     process: ProcessAuto = "auto",
     step_path: StepPath = None,
@@ -1940,6 +2055,7 @@ def split_assembly(
 
 
 @server.tool(title='Make a PDF shop drawing', annotations=_hints('Make a PDF shop drawing', read_only=False, idempotent=True))
+@_guided
 def make_drawing(
     step_path: StepPath = None,
     step_base64: StepBase64 = None,
@@ -2077,6 +2193,7 @@ def _budget_change_candidates(priced: list[dict], part_ctx: dict[str, dict], cou
 
 
 @server.tool(title='Plan a multi-part build', annotations=_hints('Plan a multi-part build', read_only=False, idempotent=True))
+@_guided
 def plan_project(
     parts: Parts,
     country: Country,
@@ -2501,6 +2618,7 @@ for _path in _CRAWLER_FILES:
 
 
 @server.tool(title='Check how parts fit together', annotations=_hints('Check how parts fit together', read_only=False, idempotent=True))
+@_guided
 def check_assembly(
     parts: Annotated[list[dict], Field(description='The parts in assembled position. Each has "name", ONE source '
                                                    '("template" + "parameters", "step_path", "step_base64" or '
