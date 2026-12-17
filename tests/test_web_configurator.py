@@ -64,3 +64,10 @@ def test_every_configuration_builds(tmp_path, monkeypatch):
             msg = next((b["message"] for b in r.get("blocking", []) if b["code"] == "BUILD_FAILED"), "?")
             failures.append(f"{c['key']} {c['parameters']}: {msg[:160]}")
     assert not failures, "\n".join(failures)
+
+
+def test_the_configurator_never_reads_fields_as_form_properties() -> None:
+    # A field named "length" (the spacer) is shadowed by form.elements.length, so fields are looked up with
+    # namedItem(); this broke the spacer in 0.3.18.
+    html = HTML.read_text(encoding="utf-8")
+    assert ".elements[" not in html

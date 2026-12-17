@@ -333,6 +333,26 @@
   const money = (v, c) => (CUR[c] || (c + " ")) + Number(v).toLocaleString("en", {maximumFractionDigits: v < 10 ? 2 : 0});
   const range = (r, c) => r ? `${money(r[0], c)}–${money(r[1], c)}` : "–";
 
+  // ---- anonymous counts: what happened on the page, never who. No cookies, no IDs, nothing typed is sent.
+  // Add ?internal=1 to the address once to stop counting your own visits in this browser.
+  const SRC = (() => {
+    const q = new URLSearchParams(location.search);
+    let from = "";
+    try { const h = new URL(document.referrer).hostname; if (h !== location.hostname) from = h; } catch { /* no referrer */ }
+    return {ref: (q.get("ref") || q.get("utm_source") || "").slice(0, 40), from};
+  })();
+  const internal = (() => {
+    try {
+      if (new URLSearchParams(location.search).get("internal") === "1") localStorage.setItem("fabrouter_internal", "1");
+      return localStorage.getItem("fabrouter_internal") === "1";
+    } catch { return false; }
+  })();
+  function hit(kind, extra) {
+    if (internal || navigator.webdriver || !navigator.sendBeacon) return;
+    try { navigator.sendBeacon("/hit", new Blob([JSON.stringify({kind, ...SRC, ...extra})], {type: "text/plain"})); }
+    catch { /* counting must never break the page */ }
+  }
+
   async function rpc(name, args) {
     const res = await fetch("/mcp", {
       method: "POST",
@@ -387,7 +407,7 @@
     e.preventDefault();
     if (!stepB64 || busy) return;
     const o = opts();
-    run([{name: safeName(fileName), quantity: o.quantity, step_base64: stepB64, ...(o.material && {material: o.material})}], o, true);
+    run([{name: safeName(fileName), quantity: o.quantity, step_base64: stepB64, ...(o.material && {material: o.material})}], o, true, {src: "file"});
   });
 
   const SAMPLES = {
@@ -398,7 +418,7 @@
   document.querySelectorAll("[data-sample]").forEach((b) => b.addEventListener("click", () => {
     if (busy) return;
     const o = opts();
-    run([{...SAMPLES[b.dataset.sample], quantity: o.quantity, ...(o.material && {material: o.material})}], o, false);
+    run([{...SAMPLES[b.dataset.sample], quantity: o.quantity, ...(o.material && {material: o.material})}], o, false, {src: "sample", part: b.dataset.sample});
   }));
 
   // ---- make a part: curated templates with labelled, bounded sizes. State lives in the URL hash, so a link
@@ -467,7 +487,7 @@
   function cfgValues() {
     const m = MAKE[cfgKey], out = {};
     for (const [name, f] of Object.entries(m.fields)) {
-      const el = $("#cfg").elements[name];
+      const el = $("#cfg").elements.namedItem(name);
       let v = Number(el.value);
       if (!f.choices) { if (!Number.isFinite(v)) v = f.def; v = Math.min(f.max, Math.max(f.min, v)); el.value = v; }
       out[name] = v;
@@ -482,6 +502,7 @@
   $("#cfg-share").addEventListener("click", async () => {
     const link = cfgLink(cfgKey, cfgValues());
     history.replaceState(null, "", link);
+    hit("share", {part: cfgKey});
     try { await navigator.clipboard.writeText(link); $("#cfg-share").textContent = "Link copied"; }
     catch { $("#cfg-share").textContent = "Link is in the address bar"; }
     setTimeout(() => { $("#cfg-share").textContent = "Copy link"; }, 2200);
@@ -491,10 +512,10 @@
     if (busy || !cfgKey) return;
     const m = MAKE[cfgKey], o = opts();
     const vals = m.derive ? m.derive(cfgValues()) : cfgValues();
-    for (const name of Object.keys(m.fields)) $("#cfg").elements[name].value = vals[name];  // show what is built
+    for (const name of Object.keys(m.fields)) $("#cfg").elements.namedItem(name).value = vals[name];  // show what is built
     const shown = Object.fromEntries(Object.keys(m.fields).map((k) => [k, vals[k]]));
     history.replaceState(null, "", cfgLink(cfgKey, shown));
-    run([{name: safeName(m.title.toLowerCase()), template: m.template, parameters: {...m.fixed, ...vals}, quantity: o.quantity, ...(o.material && {material: o.material})}], o, false);
+    run([{name: safeName(m.title.toLowerCase()), template: m.template, parameters: {...m.fixed, ...vals}, quantity: o.quantity, ...(o.material && {material: o.material})}], o, false, {src: "make", part: cfgKey});
   });
   function fromHash() {
     const mt = location.hash.match(/^#make\/([a-z_]+)(?:\?(.*))?$/);
@@ -505,6 +526,7 @@
     $("#make").scrollIntoView();
   }
   fromHash();
+  hit("view", {part: (location.hash.match(/^#make\/([a-z_]+)/) || [])[1] || ""});
 
   // ---- run
   function working(text) {
@@ -514,7 +536,7 @@
     return {set: (t) => { const w = $("#wtext"); if (w) w.textContent = t; }, done: () => { clearInterval(iv); $("#status").innerHTML = ""; }};
   }
 
-  async function run(parts, o, mayBeAssembly) {
+  async function run(parts, o, mayBeAssembly, how) {
     busy = true; go.disabled = true;
     $("#results").innerHTML = "";
     const w = working("Checking every process, drawing and pricing…");
@@ -544,8 +566,10 @@
       }));
       w.done();
       render(plan, extras, split, o);
+      hit("build", {...how, ok: (plan.parts || []).some((p) => p.status === "ok")});
     } catch (err) {
       w.done();
+      hit("build", {...how, ok: false});
       $("#status").innerHTML = `<div class="err"><strong>Could not check this part.</strong> ${esc(err.message)}</div>`;
     } finally {
       busy = false; go.disabled = !stepB64;
@@ -621,6 +645,7 @@
           consent: true, ...(f.company.trim() && {company: f.company.trim()}), ...(f.gstin.trim() && {gstin: f.gstin.trim()}),
           ...(f.note.trim() && {note: f.note.trim()})});
         if (!r.sent) throw new Error(r.error || r.summary || "The order desk did not accept the order.");
+        hit("order");
         of.innerHTML = `<div class="label">Order ${esc(String(r.order_id).toUpperCase())}</div><h2>Check your email</h2>
           <p>We sent a confirmation link to <strong>${esc(f.email)}</strong>. Click it and we'll ask shops for quotes. Quotes usually arrive within 2 working days, each with a link to accept and pay. If the email doesn't arrive in a few minutes, check spam.</p>`;
       } catch (err) {
