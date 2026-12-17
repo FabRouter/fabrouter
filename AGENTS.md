@@ -24,6 +24,7 @@ src/fabrouter/
   drawing.py       A3 PDF shop drawings
   assembly.py      collisions and clearances
   callouts.py      threads, fits, single-feature tolerances
+  circles.py       full circles, whole or split into arcs (holes from other CAD kernels)
   parts/           templates: DEFAULTS, META, make(), rule checks
   makers.json      makers directory (public, sourced info only)
 tests/             pytest; tests/test_docs.py keeps README/llms.txt/server.json in step with the code
