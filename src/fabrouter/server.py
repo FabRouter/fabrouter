@@ -1242,8 +1242,8 @@ def _deadline_fit(m: dict, process: str, part_row: dict, country: str, city: str
 
 @server.tool(title='Build a part from CadQuery/build123d code (local only)', annotations=_hints('Build a part from CadQuery/build123d code (local only)', read_only=False, idempotent=True))
 def build_part(
-    code: Annotated[str, Field(description="CadQuery or build123d Python code that assigns the finished part to a "
-                                           "variable named result.")],
+    code: Annotated[str, Field(description="CadQuery, build123d or CADbuildr foundation Python code that assigns "
+                                           "the finished part to a variable named result.")],
     name: PartName = "part",
     process: ProcessAuto = "auto",
     material: Annotated[str, Field(description='Material, e.g. "aluminium 6061", "PA12 nylon", "PETG"; '
@@ -1260,7 +1260,8 @@ def build_part(
 ) -> dict:
     """LOCAL SERVER ONLY (the hosted server refuses code: there, use a template, custom_part, or send a STEP file).
     Build a custom part from your own CadQuery or build123d Python code. The script must assign the finished
-    part to a variable named `result`. Runs in a separate process (120 s limit), then exports STEP, STL and a
+    part to a variable named `result`. A CADbuildr foundation Part also works when castiron is installed
+    (pip install "fabrouter[cadbuildr]"); it compiles the part offline. Runs in a separate process (120 s limit), then exports STEP, STL and a
     PDF drawing, runs the full manufacturability check with located issues, and estimates the price for `quantity`
     shipped to `country`. Threads, fits and single-feature tolerances go in callouts, e.g.
     [{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}] (model tapped holes at tap-drill size).

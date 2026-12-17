@@ -1,12 +1,16 @@
-"""Build a part from agent-written CadQuery or build123d code, in a separate process with a time limit.
+"""Build a part from agent-written CadQuery, build123d or CADbuildr foundation code, in a separate process
+with a time limit.
 
-The script must leave the part in a variable named `result` (a CadQuery Workplane or Shape, or a build123d
-Part/Solid/Compound). Local use only: running arbitrary code on a shared server is unsafe, so the hosted
+The script must leave the part in a variable named `result` (a CadQuery Workplane or Shape, a build123d
+Part/Solid/Compound, or a CADbuildr foundation Part). Foundation parts are compiled offline by castiron
+(`pip install "fabrouter[cadbuildr]"`), which writes the STEP file; nothing is sent over the network.
+Local use only: running arbitrary code on a shared server is unsafe, so the hosted
 server refuses it.
 """
 
 from __future__ import annotations
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -26,6 +30,23 @@ obj = ns.get("result")
 if obj is None:
     print("NO_RESULT", file=sys.stderr)
     sys.exit(3)
+if any(c.__module__.startswith("cadbuildr.") for c in type(obj).__mro__):
+    # a CADbuildr foundation part (usually a subclass of foundation's Part): castiron writes the STEP
+    try:
+        from castiron import session
+    except ImportError:
+        print("NO_CASTIRON", file=sys.stderr)
+        sys.exit(5)
+    try:
+        step = session.step(obj)
+    except Exception:
+        tb = traceback.format_exc().splitlines()
+        print("CASTIRON_ERROR\n" + "\n".join(tb[-8:]), file=sys.stderr)
+        sys.exit(2)
+    with open(out, "wb") as f:
+        f.write(step.encode() if isinstance(step, str) else step)
+    print("OK")
+    sys.exit(0)
 if isinstance(obj, cq.Workplane):
     shapes = [o for o in obj.vals() if isinstance(o, cq.Shape)]
     shape = shapes[0] if len(shapes) == 1 else cq.Compound.makeCompound(shapes)
@@ -43,8 +64,10 @@ print("OK")
 ERRORS = {
     2: "your script raised an error",
     3: "the script did not set `result`",
-    4: "`result` is not a CadQuery or build123d shape",
+    4: "`result` is not a CadQuery, build123d or CADbuildr foundation shape",
+    5: "`result` is a CADbuildr foundation part, but castiron is not installed",
 }
+FIXES = {5: 'pip install "fabrouter[cadbuildr]" (castiron compiles foundation parts offline), then call build_part again'}
 
 
 def build_step(code: str, out_step: pathlib.Path, timeout_s: int = 120) -> dict:
@@ -61,6 +84,7 @@ def build_step(code: str, out_step: pathlib.Path, timeout_s: int = 120) -> dict:
                 capture_output=True,
                 text=True,
                 timeout=timeout_s,
+                env={**os.environ, "CADBUILDR_SHOW": "off"},  # foundation's show() would open a viewer
             )
         except subprocess.TimeoutExpired:
             return dict(
@@ -77,5 +101,8 @@ def build_step(code: str, out_step: pathlib.Path, timeout_s: int = 120) -> dict:
     return dict(
         error=ERRORS.get(r.returncode, "build failed"),
         detail=detail,
-        fix="fix the script and call build_part again; it must assign the final part to `result`",
+        fix=FIXES.get(
+            r.returncode,
+            "fix the script and call build_part again; it must assign the final part to `result`",
+        ),
     )
