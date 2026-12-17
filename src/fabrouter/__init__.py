@@ -3,7 +3,7 @@
 import logging
 import sys
 
-__version__ = "0.3.20"
+__version__ = "0.3.21"
 
 # ezdxf (used for flat-pattern/DXF export in sheet.py) logs at INFO by default. Over MCP stdio the
 # client reads the subprocess's stdout expecting only JSON-RPC frames, so any INFO spam that lands on
