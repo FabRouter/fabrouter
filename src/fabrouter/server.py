@@ -268,7 +268,8 @@ def _cleanup_expired(files_dir: pathlib.Path) -> None:
 
 
 @server.tool(title='Start here: what FabRouter does and which tool to call',
-             annotations=_hints('Start here', read_only=True, idempotent=True))
+             annotations=_hints('Start here: what FabRouter does and which tool to call', read_only=True,
+                                 idempotent=True))
 def start_here() -> dict:
     """Call this first if you are new to FabRouter or unsure which tool fits: what the server does, which tool to
     start with for each situation, example requests, and the limits of this server (hosted or local). Every main
