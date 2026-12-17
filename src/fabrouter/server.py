@@ -1374,7 +1374,8 @@ def _deadline_fit(m: dict, process: str, part_row: dict, country: str, city: str
 @_guided
 def build_part(
     code: Annotated[str, Field(description="CadQuery, build123d or CADbuildr foundation Python code that assigns "
-                                           "the finished part to a variable named result.")],
+                                           "the finished part to a variable named result; or OpenSCAD code "
+                                           "with language=\"openscad\".")],
     name: PartName = "part",
     process: ProcessAuto = "auto",
     material: Annotated[str, Field(description='Material, e.g. "aluminium 6061", "PA12 nylon", "PETG"; '
@@ -1388,6 +1389,9 @@ def build_part(
     out_dir: OutDir = None,
     callouts: Callouts = None,
     finish: Finish = None,
+    language: Annotated[str, Field(description='"python" (CadQuery, build123d, CADbuildr) or "openscad". OpenSCAD '
+                                               'makes a mesh, so it is checked and priced for fdm and sls_mjf only, '
+                                               'and returns an STL (no STEP or PDF drawing).')] = "python",
 ) -> dict:
     """LOCAL SERVER ONLY (the hosted server refuses code: there, use a template, custom_part, or send a STEP file).
     Build a custom part from your own CadQuery or build123d Python code. The script must assign the finished
@@ -1397,7 +1401,8 @@ def build_part(
     shipped to `country`. Threads, fits and single-feature tolerances go in callouts, e.g.
     [{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}] (model tapped holes at tap-drill size).
     process="auto" picks the cheapest process the part passes (limit with material, or
-    material_class "metal" / "plastic")."""
+    material_class "metal" / "plastic"). language="openscad" renders OpenSCAD code with the installed OpenSCAD
+    and checks the mesh for 3D printing (fdm, sls_mjf)."""
     if HOSTED["on"]:
         return {"error": "the hosted server does not run code", "fix": NO_CODE_FIX.split(": ", 1)[1]}
     if process != "auto" and process not in checker.PROCESS_RULES:
@@ -1413,6 +1418,11 @@ def build_part(
     callouts, cerr = normalize(callouts)
     if cerr:
         return {"error": cerr}
+    if language not in ("python", "openscad"):
+        return {"error": f"unknown language {language!r}", "fix": 'use "python" or "openscad"'}
+    if language == "openscad":
+        return _build_scad_part(code, name, process, material, material_class, quantity, expects_hollow,
+                                country, out_dir)
     from fabrouter.codebuild import build_step
 
     n = _safe_name(name)
@@ -1445,6 +1455,67 @@ def build_part(
             res["warning"] = "the part fails every process checked; fix the errors listed in check.issues"
     res = {"summary": _summary(n, process, report, est), **res}
     return res
+
+
+def _build_scad_part(code: str, name: str, process: str, material: str, material_class: str | None, quantity: int,
+                     expects_hollow: bool, country: str, out_dir: str | None) -> dict:
+    """build_part for OpenSCAD: render to STL, read it as a mesh, check and price it for 3D printing."""
+    from fabrouter import mesh
+    from fabrouter.codebuild import build_scad
+
+    if process != "auto" and process not in mesh.PRINT_PROCESSES:
+        return {"error": f"OpenSCAD makes a mesh, which {process} shops can't use",
+                "fix": "use process fdm, sls_mjf or auto, or model the part in CadQuery/build123d for a STEP file"}
+    if material_class == "metal":
+        return {"error": "OpenSCAD meshes are checked for plastic 3D printing only",
+                "fix": "model the part in CadQuery/build123d for metal processes, or drop material_class"}
+    n = _safe_name(name)
+    out, file_id = _out_dir(out_dir)
+    stl = out / f"{n}.stl"
+    err = build_scad(code, stl)
+    if err:
+        return err
+    (out / f"{n}.scad").write_text(code)
+    shape, err = mesh.load(str(stl))
+    if err:
+        return err
+    mat = material if material != "unspecified" else None
+    if process == "auto":
+        rows = {}
+        for p in mesh.PRINT_PROCESSES:
+            if _material_conflict(material, p):
+                continue
+            rep = checker.check(shape, p, None, expects_hollow, material=material)
+            rows[p] = (rep, _price(shape, p, quantity, country, mat, rep, None))
+        if not rows:
+            return {"error": f"{material} is not 3D printed", "fix": "choose a printing material, or leave it out"}
+        mid = lambda e: sum(e["unit_price"]) / 2 if e else float("inf")  # noqa: E731
+        passing = [p for p, (rep, _) in rows.items() if rep["ok"]]
+        process = min(passing or rows, key=lambda p: mid(rows[p][1]))
+        report, est = rows[process]
+        why = (f"{process} is the cheapest printing process the part passes" if passing
+               else "no printing process passes; showing the closest")
+    else:
+        report = checker.check(shape, process, None, expects_hollow, material=material)
+        est, why = _price(shape, process, quantity, country, mat, report, None), None
+    files = {"stl": str(stl), "source_scad": str(out / f"{n}.scad")}
+    try:
+        from fabrouter.preview import write_png
+
+        write_png(shape, str(out / f"{n}_preview.png"))
+        files["preview_png"] = str(out / f"{n}_preview.png")
+    except Exception as e:  # a preview is a convenience; never fail the part for it
+        report["facts"]["preview_error"] = f"{type(e).__name__}: {e}"
+    res = dict(name=n, process=process, files=_publish(files, file_id), check=report,
+               note="OpenSCAD makes a mesh: printing shops take the STL; there is no STEP or PDF drawing.")
+    if est:
+        res["estimate"] = est
+    if why:
+        res["why"] = why
+    if report["ok"]:  # a failed check gets the usual fix-and-rerun next_step
+        res["next_step"] = (f"Send the STL to a {process} service: find_makers lists them, request_quotes prepares "
+                            "the messages (sends nothing). For other quantities, call estimate_cost with the STL.")
+    return {"summary": _summary(n, process, report, est), **res}
 
 
 CustomSpec = Annotated[dict, Field(description=(
