@@ -84,9 +84,10 @@ StepUrl = Annotated[str | None, Field(description="A STEP file URL that this ser
                                                   "from design_part, build_part or plan_project). Hosted server "
                                                   "only; saves re-sending the file.")]
 Process = Annotated[str, Field(description="Manufacturing process: cnc_milling, cnc_turning, laser_cut_bend, "
-                                           "sls_mjf or fdm.")]
+                                           "sls_mjf, fdm or injection_moulding.")]
 ProcessAuto = Annotated[str, Field(description='Manufacturing process: cnc_milling, cnc_turning, laser_cut_bend, '
-                                               'sls_mjf, fdm, or "auto" for the cheapest process the part passes.')]
+                                               'sls_mjf, fdm, injection_moulding, or "auto" for the cheapest process the '
+                                               'part passes.')]
 Material = Annotated[str | None, Field(description='Material, e.g. "aluminium 6061", "stainless steel 304", '
                                                    '"mild steel", "PA12 nylon", "PETG". Omit to use the '
                                                    "process's usual material.")]
@@ -576,7 +577,7 @@ def check_part(
     return checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm, callouts=co)
 
 
-PROCESS_NAMES = ("cnc_milling", "cnc_turning", "laser_cut_bend", "sls_mjf", "fdm")
+PROCESS_NAMES = ("cnc_milling", "cnc_turning", "laser_cut_bend", "sls_mjf", "fdm", "injection_moulding")
 PROCESS_ALIASES = {
     **{a: "laser_cut_bend" for a in ("laser", "laser_cut", "laser_cutting", "laser_cut_and_bend", "sheet_laser",
                                      "sheet_metal", "sheetmetal", "sheet", "bending", "press_brake", "laser_bend")},
@@ -584,6 +585,8 @@ PROCESS_ALIASES = {
     **{a: "cnc_turning" for a in ("turning", "lathe", "cnc_lathe", "cnc_turn", "turned")},
     **{a: "sls_mjf" for a in ("sls", "mjf", "sls_or_mjf", "powder_bed", "multi_jet_fusion", "nylon_printing")},
     **{a: "fdm" for a in ("fff", "fdm_printing", "filament", "filament_printing")},
+    **{a: "injection_moulding" for a in ("injection_molding", "moulding", "molding", "injection", "im",
+                                         "plastic_injection", "injection_moulded", "injection_molded")},
 }
 
 
@@ -670,10 +673,10 @@ def find_makers(
 # Errors that say the part is the wrong kind for a process (not a fixable detail): a solid block is "not sheet".
 WRONG_PROCESS = {"NOT_SHEET", "NOT_TURNABLE", "SHEET_TOO_THICK", "SHEET_THICK", "CLOSED_SECTION", "NO_FLAT_PATTERN",
                  "TOO_BIG", "SOLID_BLOCK"}
-PROCESS_PREFERENCE = ["laser_cut_bend", "fdm", "sls_mjf", "cnc_turning", "cnc_milling"]  # typical cost, 1-50 pcs
+PROCESS_PREFERENCE = ["laser_cut_bend", "fdm", "sls_mjf", "cnc_turning", "cnc_milling", "injection_moulding"]  # typical cost, 1-50 pcs
 MATERIAL_PROCESSES = {
     "metal": {"cnc_milling", "cnc_turning", "laser_cut_bend"},
-    "plastic": {"cnc_milling", "cnc_turning", "fdm", "sls_mjf"},
+    "plastic": {"cnc_milling", "cnc_turning", "fdm", "sls_mjf", "injection_moulding"},
 }
 MAX_PROJECT_PARTS = 50
 MAX_DIM_MM = 10_000.0

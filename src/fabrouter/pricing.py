@@ -45,6 +45,9 @@ class Region:
         float, float, float
     ]  # order minimum, local currency: (machining, sheet, print)
     lead_days: dict
+    # injection mould (tooling) price factor vs US. Vendor claims only: China 20-80% below US (no neutral source),
+    # India 20-35% above China (Zetwerk, Dec 2026)
+    mould_factor: float = 1.0
 
 
 US_LEAD = dict(
@@ -53,6 +56,7 @@ US_LEAD = dict(
     laser_cut_bend=(3, 8),
     sls_mjf=(4, 8),
     fdm=(2, 6),
+    injection_moulding=(10, 20),  # aluminium tool to first parts: Fictiv T1 10-21 days, Xometry ~3 weeks typical
 )
 IN_LEAD = dict(
     cnc_milling=(3, 8),
@@ -60,6 +64,7 @@ IN_LEAD = dict(
     laser_cut_bend=(3, 7),
     sls_mjf=(4, 8),
     fdm=(2, 5),
+    injection_moulding=(15, 30),  # no sourced India figure: assumed like China
 )
 CN_LEAD = dict(
     cnc_milling=(7, 15),
@@ -67,6 +72,7 @@ CN_LEAD = dict(
     laser_cut_bend=(6, 12),
     sls_mjf=(5, 10),
     fdm=(5, 10),
+    injection_moulding=(15, 30),  # PCBWay "moulds in 15 days", ICOMold 15-30 days
 )
 REGIONS = {
     "US": Region(
@@ -94,6 +100,7 @@ REGIONS = {
         setup_factor=0.95,
         minimum=(30, 15, 15),
         lead_days=US_LEAD,
+        mould_factor=0.95,
     ),
     "CN": Region(
         name="China",
@@ -107,6 +114,7 @@ REGIONS = {
         setup_factor=0.35,
         minimum=(15, 5, 2),
         lead_days=CN_LEAD,
+        mould_factor=0.6,
     ),
     "IN": Region(
         name="India",
@@ -126,6 +134,7 @@ REGIONS = {
         setup_factor=0.3,
         minimum=(800, 300, 50),
         lead_days=IN_LEAD,
+        mould_factor=0.75,
     ),
 }
 EU = {
@@ -203,6 +212,18 @@ MATERIALS = {  # density g/cm3, USD/kg small-qty stock, roughing cm3/min, finish
     "pla": Material("PLA", 1.24, (18, 30), 20, 30, 0, "plastic"),
     "abs": Material("ABS", 1.04, (20, 35), 35, 40, 0, "plastic"),
     "peek": Material("PEEK", 1.30, (150, 300), 15, 22, 0, "plastic"),
+    "pp": Material("polypropylene (PP)", 0.90, (8, 16), 40, 40, 0, "plastic"),
+    "pc": Material("polycarbonate (PC)", 1.20, (25, 45), 30, 35, 0, "plastic"),
+}
+# Moulding resin, USD/kg of pellets. Low end: Xometry injection-moulding cost page, citing Rex Plastics data "as of
+# 2020" (ABS $1.30/lb, PP $0.90, PE $1.20, PC $2.30, POM $2.20); high end allows for 2026 increases and small
+# lots. Anything not listed is priced at (3, 6).
+MOULD_RESIN_USD_KG = {
+    "ABS": (2.9, 4.0),
+    "polypropylene (PP)": (2.0, 3.0),
+    "polycarbonate (PC)": (5.0, 6.5),
+    "POM (acetal)": (4.8, 6.0),
+    "PEEK": (80, 120),
 }
 KEYWORDS = [
     ("7075", "aluminium_7075"),
@@ -228,6 +249,10 @@ KEYWORDS = [
     ("asa", "abs"),
     ("tpu", "petg"),
     ("peek", "peek"),
+    ("polyprop", "pp"),
+    ("pp ", "pp"),
+    ("polycarb", "pc"),
+    ("pc ", "pc"),
 ]
 # Which processes can actually use a material. Matched like KEYWORDS (first hit wins); unknown = any process.
 MATERIAL_PROCESSES = [
@@ -236,22 +261,27 @@ MATERIAL_PROCESSES = [
         {"sls_mjf", "cnc_milling", "cnc_turning"},
     ),  # PA12 is a powder-bed material, not an FDM filament
     ("pa11", {"sls_mjf", "cnc_milling", "cnc_turning"}),
-    ("tpu", {"sls_mjf", "fdm"}),
-    ("nylon", {"sls_mjf", "fdm", "cnc_milling", "cnc_turning"}),
+    ("tpu", {"sls_mjf", "fdm", "injection_moulding"}),
+    ("nylon", {"sls_mjf", "fdm", "cnc_milling", "cnc_turning", "injection_moulding"}),
     ("petg", {"fdm"}),
     ("pla", {"fdm"}),
     ("asa", {"fdm"}),
-    ("abs", {"fdm", "cnc_milling", "cnc_turning"}),
-    ("pom", {"cnc_milling", "cnc_turning"}),
-    ("delrin", {"cnc_milling", "cnc_turning"}),
-    ("acetal", {"cnc_milling", "cnc_turning"}),
-    ("peek", {"cnc_milling", "cnc_turning", "fdm"}),
+    ("abs", {"fdm", "cnc_milling", "cnc_turning", "injection_moulding"}),
+    ("pom", {"cnc_milling", "cnc_turning", "injection_moulding"}),
+    ("delrin", {"cnc_milling", "cnc_turning", "injection_moulding"}),
+    ("acetal", {"cnc_milling", "cnc_turning", "injection_moulding"}),
+    ("peek", {"cnc_milling", "cnc_turning", "fdm", "injection_moulding"}),
     ("titan", {"cnc_milling", "cnc_turning"}),
     ("7075", {"cnc_milling", "cnc_turning"}),  # too crack-prone to bend
     ("alumin", {"cnc_milling", "cnc_turning", "laser_cut_bend"}),
     ("steel", {"cnc_milling", "cnc_turning", "laser_cut_bend"}),
     ("brass", {"cnc_milling", "cnc_turning", "laser_cut_bend"}),
     ("copper", {"cnc_milling", "cnc_turning", "laser_cut_bend"}),
+    # after copper: "pp" is a substring of "copper"
+    ("polyprop", {"injection_moulding", "cnc_milling", "cnc_turning"}),
+    ("polycarb", {"injection_moulding", "cnc_milling", "cnc_turning"}),
+    ("pp", {"injection_moulding", "cnc_milling", "cnc_turning"}),
+    ("pc", {"injection_moulding", "cnc_milling", "cnc_turning"}),
 ]
 
 
@@ -269,6 +299,7 @@ DEFAULT_MATERIAL = dict(
     laser_cut_bend="steel",
     sls_mjf="nylon",
     fdm="petg",
+    injection_moulding="abs",
 )
 # When material_class="plastic" is given but no material string, CNC needs a plastic default too (it does
 # legitimately machine plastic stock): without this, "auto" + material_class "plastic" silently switched to
@@ -318,6 +349,10 @@ CAVEATS = {
 PROCESS_CAVEATS = {
     "fdm": [
         "FDM parts are weakest between layers: orient so the main load runs along the layers, not across them."
+    ],
+    "injection_moulding": [
+        "Most of the cost is the mould, paid once: an aluminium mould typically lasts about 5,000-10,000 shots, a "
+        "steel one 100,000+. Below a few hundred to a few thousand parts, 3D printing or CNC is usually cheaper.",
     ],
 }
 
@@ -636,9 +671,51 @@ def estimate(
         machine = tuple(hours * h * reg.fdm_factor / usd for h in (2, 5))
         setup = tuple(x * reg.fdm_factor / usd for x in (5, 25))
         assumptions.append(f"about {grams:.0f} g of filament, {hours:.1f} h print")
+    elif process == "injection_moulding":
+        facts = (report or {}).get("facts", {})
+        wall = facts.get("typical_wall_mm") or 2.5
+        sides = facts.get("side_actions") or 0
+        # Single-cavity aluminium prototype mould: Protolabs "starts at $1,495"; Formlabs and Hubs put typical
+        # aluminium moulds at $2,000-5,000 (2026 pages). Side actions add 15-30% each (Hubs guide). The growth
+        # with part size is an assumption: no source gives a size formula.
+        size = max(1.0, dims[2] / 100) ** 0.8
+        tooling = tuple(
+            b * size * (1 + k * sides) * reg.mould_factor / usd
+            for b, k in ((1500, 0.15), (5000, 0.30))
+        )
+        # Press rate: no public figure found (surveys are paywalled), so assumed at 0.6x the region's CNC rate.
+        press = tuple(0.6 * r for r in reg.cnc)
+        setup = tuple(
+            t + h * r for t, h, r in zip(tooling, (1, 3), press)
+        )  # mould + press set-up for the run
+        resin = MOULD_RESIN_USD_KG.get(mat.name, (3.0, 6.0))
+        kg = vol * mat.density * 1.05 / 1000  # + runner and start-up scrap
+        material_cost = tuple(kg * p * reg.material / usd for p in resin)
+        # Cooling time grows with wall thickness squared (Fictiv cycle-time article, Jul 2026); a 3 mm ABS
+        # wall takes about 18-22 s there.
+        cycle_s = (8 + 2 * wall**2, 15 + 3 * wall**2)
+        machine = tuple(c / 3600 * r for c, r in zip(cycle_s, press))
+        assumptions.append(
+            f"single-cavity aluminium mould about {_round(tooling[0])}-{_round(tooling[1])} {reg.currency} "
+            f"(included in the per-order setup), {sides} side action(s), {wall:.1f} mm walls, "
+            f"{cycle_s[0]:.0f}-{cycle_s[1]:.0f} s cycle, {kg * 1000:.0f} g of resin per part"
+        )
+        if q < 1000:
+            warnings.append(
+                f"At {q} part(s) the mould is most of the price. Injection moulding usually pays off only from "
+                "a few hundred to a few thousand parts; compare 3D printing or CNC for this quantity."
+            )
     else:
         raise ValueError(f"unknown process {process}")
-    dlo, dhi, why, driver_factors = _difficulty(report)
+    # the machining multipliers do not apply to moulding: its undercuts are priced as side actions in the mould
+    dlo, dhi, why, driver_factors = _difficulty(
+        None if process == "injection_moulding" else report
+    )
+    if process == "injection_moulding":
+        if sides:
+            why.append(f"{sides} side action(s) or lifter(s) in the mould for undercuts")
+        if any(i["code"] == "NO_DRAFT" for i in (report or {}).get("issues", [])):
+            why.append("faces without draft (the toolmaker adds draft or the part sticks)")
     ops = (report or {}).get("facts", {}).get("callout_ops", {})
     if ops.get("taps"):
         why.append(f"{ops['taps']} tapped hole(s)")
@@ -682,7 +759,7 @@ def estimate(
             )
     cost_driver_savings.sort(key=lambda d: -d["est_savings_if_changed"])
     minimum = reg.minimum[
-        {"cnc_milling": 0, "cnc_turning": 0, "laser_cut_bend": 1}.get(process, 2)
+        {"cnc_milling": 0, "cnc_turning": 0, "laser_cut_bend": 1, "injection_moulding": 0}.get(process, 2)
     ]
     if total[0] < minimum:  # online services have an order minimum
         total = (minimum, max(total[1], minimum))

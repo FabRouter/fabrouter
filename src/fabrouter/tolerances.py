@@ -49,6 +49,11 @@ GENERAL = {
         "c",
         "typical FDM accuracy; holes print slightly small",
     ),
+    "injection_moulding": (
+        "+-0.1 mm up to 25 mm, then +-0.1% (whichever is larger); tighter costs tool rework",
+        "m",
+        "typical moulding accuracy; shrinkage varies by resin, so hold critical fits with the toolmaker",
+    ),
 }
 BEARING_SEATS = {16.0: "625/688", 22.0: "608", 28.0: "6001", 35.0: "6202"}
 PRINTED = ("fdm", "sls_mjf")

@@ -16,6 +16,8 @@ PROCESS_RULES = {
     "cnc_turning": dict(min_hole=1.0, min_tol=0.025, envelope=(500, 300, 300)),
     "sls_mjf": dict(min_hole=1.5, min_tol=0.2, envelope=(380, 284, 380)),
     "fdm": dict(min_hole=2.0, min_tol=0.2, envelope=(256, 256, 256)),
+    # rapid-tooling services (Protolabs and similar) mould parts up to about 750 x 480 x 200 mm
+    "injection_moulding": dict(min_hole=1.0, min_tol=0.1, envelope=(750, 480, 200)),
 }
 
 # For laser_cut_bend, min round-feature size scales off the sheet thickness, but by how much depends on the
@@ -367,6 +369,8 @@ def _geometry(
         run("d_bores", lambda: _d_bore_checks(shape, facts))
     if process == "fdm":
         run("support", lambda: dfm.fdm_orientation(tris))
+    if process == "injection_moulding":
+        run("moulding", lambda: dfm.moulding(shape, tris, samples))
     if process == "laser_cut_bend":
         t_web = thickness or facts.get("sheet_thickness_mm")
         # Warn below one sheet thickness (the conservative "hole/feature to edge" rule most laser-cut-and-bend
