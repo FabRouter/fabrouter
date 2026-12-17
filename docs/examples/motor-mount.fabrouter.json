@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/FabRouter/fabrouter/main/src/fabrouter/schemas/project-v1.json",
+  "fabrouter": 1,
+  "name": "Motor mount",
+  "country": "IN",
+  "city": "Hyderabad",
+  "parts": [
+    {
+      "name": "motor_plate",
+      "template": "motor_plate",
+      "quantity": 10,
+      "material": "aluminium 5052",
+      "finish": "anodise black"
+    },
+    {
+      "name": "bracket",
+      "template": "l_bracket",
+      "parameters": {
+        "thickness": 3
+      },
+      "quantity": 20
+    }
+  ]
+}

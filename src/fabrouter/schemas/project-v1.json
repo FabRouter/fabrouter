@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/FabRouter/fabrouter/main/src/fabrouter/schemas/project-v1.json",
+  "title": "FabRouter project file, version 1",
+  "description": "The parts of a build, how many of each, and how they are made: everything plan_project needs, in one file you can keep with the design and re-run. All dimensions are millimetres.",
+  "type": "object",
+  "required": ["fabrouter", "country", "parts"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"type": "string"},
+    "fabrouter": {"const": 1, "description": "Format version."},
+    "name": {"type": "string", "description": "The project's name, for people."},
+    "description": {"type": "string"},
+    "country": {"type": "string", "pattern": "^[A-Za-z]{2}$", "description": "Buyer's country, ISO 3166 (IN, US, DE): sets the currency and which makers ship there."},
+    "city": {"type": "string", "maxLength": 40, "description": "Buyer's city, so shops there are listed first."},
+    "material_class": {"enum": ["metal", "plastic"], "description": "For parts that set neither process nor material."},
+    "budget": {
+      "type": "object",
+      "required": ["amount", "currency"],
+      "additionalProperties": false,
+      "properties": {"amount": {"type": "number", "exclusiveMinimum": 0}, "currency": {"type": "string"}}
+    },
+    "parts": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"$ref": "#/$defs/part"}}
+  },
+  "$defs": {
+    "part": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "oneOf": [
+        {"required": ["template"]},
+        {"required": ["step_path"]},
+        {"required": ["step_base64"]},
+        {"required": ["step_url"]},
+        {"required": ["code"]}
+      ],
+      "properties": {
+        "name": {"type": "string", "description": "Used for file names (letters, digits and _)."},
+        "quantity": {"type": "integer", "minimum": 1, "maximum": 1000000, "default": 1},
+        "template": {"type": "string", "description": "A template name from list_templates."},
+        "parameters": {"type": "object", "additionalProperties": {"type": ["number", "string", "boolean"]}, "description": "Template parameters; defaults fill the rest."},
+        "step_path": {"type": "string", "description": "A STEP file, relative to the project file (local server)."},
+        "step_base64": {"type": "string", "description": "A STEP file's bytes, base64 (at most 3 MB)."},
+        "step_url": {"type": "string", "description": "A STEP URL returned by the hosted server (expires)."},
+        "code": {"type": "string", "description": "CadQuery/build123d code setting `result` (local server)."},
+        "process": {"enum": ["auto", "cnc_milling", "cnc_turning", "laser_cut_bend", "sls_mjf", "fdm"], "default": "auto"},
+        "material": {"type": "string", "description": "e.g. \"aluminium 6061\", \"PETG\"."},
+        "material_class": {"enum": ["metal", "plastic"]},
+        "tolerance_mm": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000},
+        "thickness_mm": {"type": "number", "exclusiveMinimum": 0, "maximum": 10000},
+        "expects_hollow": {"type": "boolean", "default": false},
+        "finish": {"type": "string", "description": "For the drawing and RFQ, e.g. \"anodise black\"; not priced."},
+        "callouts": {"type": "array", "maxItems": 100, "items": {"type": "object"}, "description": "Threads, fits, inserts and single-feature tolerances; see llms.txt."},
+        "features": {"type": "array", "items": {"type": "object"}, "description": "Holes, slots, cutouts and mounts added without code; see llms.txt."}
+      }
+    }
+  }
+}
