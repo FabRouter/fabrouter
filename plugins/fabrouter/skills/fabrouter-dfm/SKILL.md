@@ -46,6 +46,7 @@ inside them rather than to them.
 | `laser_cut_bend` | 3000 x 1500 x 300 | sheet thickness | 0.1 |
 | `sls_mjf` | 380 x 284 x 380 | 1.5 | 0.2 |
 | `fdm` | 256 x 256 x 256 | 2.0 | 0.2 |
+| `injection_moulding` | 750 x 480 x 200 | 1.0 | 0.1 |
 
 **Wall thickness** (below "warn" is a warning, below "error" an error):
 
@@ -54,6 +55,7 @@ inside them rather than to them.
 | CNC milling / turning | 0.8 | 0.5 |
 | SLS/MJF | 1.0 | 0.6 |
 | FDM | 1.2 | 0.8 |
+| Injection moulding | 0.8 | 0.5 |
 
 Hole-to-wall webs are checked against the same "warn" value (sheet thickness for laser parts).
 
@@ -86,5 +88,15 @@ diameter need milling as well.
   stays trapped: add escape holes), and an error for CNC and laser, which cannot reach them.
 - FDM: surfaces facing down steeper than 45 degrees from vertical need support. The check
   reports the orientation with the least support; chamfer overhangs to 45 degrees or less.
+
+**Injection moulding**
+- The check picks the pull direction (X, Y or Z) that leaves the least undercut. Anything the two
+  mould halves cannot release needs a side action or lifter (`UNDERCUT`, a warning: it adds 15-30%
+  to the mould each); anything no side action reaches is `NOT_MOULDABLE`.
+- Faces along the pull with under 0.5 degrees of draft are `NO_DRAFT`: give them at least 1 degree
+  (1.5-2 is safer, more for textured faces).
+- Keep walls even, about 1.5-3 mm: sections over 4 mm are `THICK_SECTION`, and walls varying by
+  more than 2x are `UNEVEN_WALLS`. Core out thick areas and add ribs instead.
+- The mould is most of the price, so moulding pays off from a few hundred to a few thousand parts.
 
 When a check flags something these rules do not cover, follow the `fix` it gives.

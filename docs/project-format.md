@@ -60,7 +60,7 @@ And optionally:
 | Key | Meaning |
 |---|---|
 | `quantity` | Whole number, 1 to 1,000,000 (default 1). |
-| `process` | `auto` (default), `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf` or `fdm`. |
+| `process` | `auto` (default), `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf`, `fdm` or `injection_moulding`. |
 | `material` | e.g. `"aluminium 6061"`, `"PETG"`, `"Mild steel CRCA"`. |
 | `material_class` | `"metal"` or `"plastic"`, when the material is open. |
 | `tolerance_mm`, `thickness_mm` | Tightest general tolerance; sheet thickness for laser-cut parts. |
