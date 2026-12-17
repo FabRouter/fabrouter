@@ -673,6 +673,39 @@ _SPEC_TEXT = ("name", "template", "step_path", "step_base64", "step_url", "code"
               "material_class", "finish")
 
 
+PROJECT_FORMAT = 1
+PROJECT_SCHEMA = "https://raw.githubusercontent.com/FabRouter/fabrouter/main/src/fabrouter/schemas/project-v1.json"
+
+
+def load_project(path: str) -> tuple[dict, dict | None]:
+    """Read a FabRouter project file: (project, None) or ({}, {error, fix}). The parts themselves are checked by
+    plan_project like any others; this checks the file and makes step_path entries absolute."""
+    if HOSTED["on"]:
+        return {}, {"error": "the hosted server cannot read local files",
+                    "fix": "send the file's contents instead: parts, country and the rest as arguments"}
+    p = pathlib.Path(path).expanduser()
+    try:
+        data = json.loads(p.read_text())
+    except OSError:
+        return {}, {"error": f"could not read {path}", "fix": "check the path"}
+    except json.JSONDecodeError as e:
+        return {}, {"error": f"the project file is not valid JSON (line {e.lineno}, column {e.colno}): {e.msg}",
+                    "fix": "fix the JSON; the format is described in docs/project-format.md"}
+    if not isinstance(data, dict) or not isinstance(data.get("parts"), list):
+        return {}, {"error": "a project file is an object with a parts list",
+                    "fix": "see docs/project-format.md for the format"}
+    if data.get("fabrouter") != PROJECT_FORMAT:
+        return {}, {"error": f"unsupported project format {data.get('fabrouter')!r}",
+                    "fix": f'set "fabrouter": {PROJECT_FORMAT}, or update FabRouter to read a newer format'}
+    parts = []
+    for part in data["parts"]:
+        if isinstance(part, dict) and isinstance(part.get("step_path"), str):
+            sp = pathlib.Path(part["step_path"]).expanduser()
+            part = {**part, "step_path": str(sp if sp.is_absolute() else p.parent / sp)}
+        parts.append(part)
+    return {**data, "parts": parts}, None
+
+
 def _check_spec(spec: Any) -> tuple[dict, str | None]:
     """Normalise one plan_project part. Every field an agent sends is checked for type before it is used."""
     if not isinstance(spec, dict):
@@ -2059,8 +2092,10 @@ def _budget_change_candidates(priced: list[dict], part_ctx: dict[str, dict], cou
 
 @server.tool(title='Plan a multi-part build', annotations=_hints('Plan a multi-part build', read_only=False, idempotent=True))
 def plan_project(
-    parts: Parts,
-    country: Country,
+    parts: Parts | None = None,
+    country: Annotated[str | None, Field(description="Buyer's country as an ISO 3166 code, e.g. US, IN, DE. Sets "
+                                                     "the currency and which makers ship there. Required unless "
+                                                     "project_file gives it.")] = None,
     material_class: Annotated[str | None, Field(description='"metal" or "plastic" for every part that does not '
                                                             "set its own process or material.")] = None,
     out_dir: OutDir = None,
@@ -2069,6 +2104,10 @@ def plan_project(
                                                      "the order against. Stays private to this result -- never "
                                                      "sent to a maker or put on the RFQ (use request_quotes's "
                                                      "`note` for maker-facing text).")] = None,
+    project_file: Annotated[str | None, Field(description="A FabRouter project file (JSON, format version 1: "
+                                                          "fabrouter, country, parts, ...) to plan instead of "
+                                                          "passing parts. Arguments you pass override the file. "
+                                                          "Local server only.")] = None,
 ) -> dict:
     """Use for TWO OR MORE parts (or one part from start to finish): build, check, price and find makers for the
     whole order in one call. It sends nothing and builds no quote pack; when the plan has no blockers, call
@@ -2086,7 +2125,20 @@ def plan_project(
     `top_cost_drivers_to_change` (each change's own re-priced saving -- a flagged design driver, a cheaper
     process the part still passes, or a cheaper same-class material it still passes), and, if over budget,
     whether those changes (summed one per part) can close the gap or the best achievable total if not.
+    A project file (`project_file`) holds the same parts, country, city, material_class and budget, so a build
+    can be kept with its design and planned again; its step_path entries are relative to the file.
     Records one anonymous demand line per part."""
+    if project_file is not None:
+        proj, perr = load_project(project_file)
+        if perr:
+            return perr
+        parts = parts if parts is not None else proj["parts"]
+        country = country or proj.get("country")
+        city = city if city is not None else proj.get("city")
+        material_class = material_class or proj.get("material_class")
+        budget = budget if budget is not None else proj.get("budget")
+    if country is None:
+        return {"error": "country is required", "fix": "pass country (e.g. IN or US), or set it in the project file"}
     if not isinstance(parts, list) or not parts:
         return {"error": "parts must be a non-empty list of part objects"}
     if budget is not None and (not isinstance(budget, dict) or not isinstance(budget.get("amount"), (int, float))
