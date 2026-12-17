@@ -74,9 +74,12 @@ TEMPLATES = {
 CALLOUTS_EG = ('[{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}, '
                '{"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]')
 StepPath = Annotated[str | None, Field(description="Path to a STEP file on this machine (local server only). "
-                                                   "Give this or step_base64.")]
+                                                   "Give this or step_base64. check_part, compare_processes and "
+                                                   "estimate_cost also take an STL or 3MF mesh (3D printing only).")]
 StepBase64 = Annotated[str | None, Field(description="The STEP file's bytes, base64-encoded (max 3 MB). Use this "
-                                                     "on a hosted server, or instead of step_path.")]
+                                                     "on a hosted server, or instead of step_path. check_part, "
+                                                     "compare_processes and estimate_cost also take an STL or 3MF "
+                                                     "mesh (3D printing only).")]
 StepUrl = Annotated[str | None, Field(description="A STEP file URL that this server returned earlier (files.step "
                                                   "from design_part, build_part or plan_project). Hosted server "
                                                   "only; saves re-sending the file.")]
@@ -444,7 +447,8 @@ def check_part(
     callouts: Callouts = None,
 ) -> dict:
     """Advisory manufacturability check of any STEP file for one process
-    (cnc_milling, cnc_turning, laser_cut_bend, sls_mjf, fdm). Never edits the design.
+    (cnc_milling, cnc_turning, laser_cut_bend, sls_mjf, fdm). Never edits the design. An STL or 3MF mesh works
+    for fdm and sls_mjf (walls, overhangs, voids, size, closed mesh); machining and laser need STEP.
     Issues carry code, severity, message, fix and location_mm (model coordinates) so you can find and fix them:
     thin walls, sheet parts of uneven thickness, sharp internal corners, tiny internal radii, deep holes,
     non-lathe geometry, FDM overhangs (with the best print orientation), holes too small, wrong units, a failed
@@ -456,7 +460,7 @@ def check_part(
     co, cerr = normalize(callouts)
     if cerr:
         return {"error": cerr}
-    shape, err = _load_step(step_path, step_base64, step_url)
+    shape, err = _load_step(step_path, step_base64, step_url, allow_mesh=True)
     if err:
         return err
     return checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm, callouts=co)
@@ -622,7 +626,8 @@ NO_CODE_FIX = ("the hosted server does not run code: use a template (list_templa
 
 
 def _load_step(step_path: str | None, step_base64: str | None,
-               step_url: str | None = None) -> tuple[cq.Shape | None, dict | None]:
+               step_url: str | None = None, allow_mesh: bool = False) -> tuple[cq.Shape | None, dict | None]:
+    """The part as a shape. With allow_mesh, an STL or 3MF file is read too (for the 3D-printing checks)."""
     if HOSTED["on"] and not step_url and step_path and step_path.startswith(("http://", "https://")):
         step_url = step_path  # agents often pass a returned URL as step_path
     if step_url:
@@ -637,9 +642,9 @@ def _load_step(step_path: str | None, step_base64: str | None,
         with tempfile.TemporaryDirectory() as td:
             p = pathlib.Path(td) / "upload.step"
             p.write_bytes(data)
-            return _import_step(str(p))
+            return _import_step(str(p), allow_mesh)
     if step_path and not HOSTED["on"]:
-        return _import_step(step_path)
+        return _import_step(step_path, allow_mesh)
     if HOSTED["on"]:
         return None, {"error": "the hosted server cannot read local paths" if step_path else "no STEP file given",
                       "fix": "send the file as step_base64 (base64 of the .step bytes, max 3 MB), or step_url for a "
@@ -727,7 +732,21 @@ def _quantity(q: Any) -> tuple[int, dict | None]:
     return int(q), None
 
 
-def _import_step(path: str) -> tuple[cq.Shape | None, dict | None]:
+MESH_TOOLS = "check_part, compare_processes and estimate_cost"
+
+
+def _import_step(path: str, allow_mesh: bool = False) -> tuple[cq.Shape | None, dict | None]:
+    from fabrouter import mesh
+
+    try:
+        kind = mesh.sniff(path)
+    except OSError:
+        return None, {"error": "could not read the file", "fix": "check the path and try again"}
+    if kind in ("stl", "3mf"):
+        if not allow_mesh:
+            return None, {"error": f"this tool needs a STEP file, not a {kind.upper()} mesh",
+                          "fix": f"export the part as STEP, or use {MESH_TOOLS} (they take STL/3MF for 3D printing)"}
+        return mesh.load(path)
     try:
         shapes = [o for o in cq.importers.importStep(path).vals() if isinstance(o, cq.Shape)]
     except Exception:
@@ -1421,7 +1440,7 @@ def compare_processes(
     buyer country, and recommend the cheapest. material ("aluminium 6061", "PA12") or material_class ("metal",
     "plastic") limits the choice. Shows each process's errors and warnings, so you can see what would have to
     change for the others. Prices are rough estimates, not quotes."""
-    shape, err = _load_step(step_path, step_base64, step_url)
+    shape, err = _load_step(step_path, step_base64, step_url, allow_mesh=True)
     if err:
         return err
     q, qerr = _quantity(quantity)
@@ -1456,7 +1475,7 @@ def estimate_cost(
     INR by country), with a cost breakdown, the drivers that make it expensive (extra setups, tight tolerance, tiny
     radii, deep holes, undercuts), typical lead time and all assumptions. process="auto" prices the cheapest
     process the part passes. A cost model, not a quote: real prices commonly differ by +-50%."""
-    shape, err = _load_step(step_path, step_base64, step_url)
+    shape, err = _load_step(step_path, step_base64, step_url, allow_mesh=True)
     if err:
         return err
     q, qerr = _quantity(quantity)

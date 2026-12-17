@@ -106,6 +106,9 @@ def _r(v: Vec, nd: int = 2) -> list[float]:
 
 def triangles(shape: cq.Shape) -> list[Tri]:
     """Mesh the shape and return triangles with outward normals."""
+    mesh = getattr(shape, "_fr_mesh", None)
+    if mesh is not None:  # built from an STL/3MF: use its own triangles
+        return mesh.tris()
     bb = shape.BoundingBox()
     diag = math.sqrt(bb.xlen**2 + bb.ylen**2 + bb.zlen**2)
     BRepMesh_IncrementalMesh(shape.wrapped, max(diag * 0.002, 0.02), False, 0.3, True)
@@ -152,6 +155,9 @@ def wall_samples(
     """Thickness at sampled surface points: distance along the inward normal to the first opposing wall."""
     if not tris:
         return []
+    mesh = getattr(shape, "_fr_mesh", None)
+    if mesh is not None:  # rays against the mesh's own triangles, much faster than through the solid
+        return mesh.wall_samples(tris, n)
     picks = sample_points(tris, n, seed=0)
     inter = IntCurvesFace_ShapeIntersector()
     inter.Load(shape.wrapped, 1e-6)
