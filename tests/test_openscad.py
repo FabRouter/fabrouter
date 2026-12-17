@@ -56,6 +56,7 @@ def test_openscad_part_checked_and_priced(stub, tmp_path):
     assert r["check"]["facts"]["mesh"]["format"] == "stl"
     assert set(r["files"]) >= {"stl", "source_scad"} and "step" not in r["files"]
     assert r["estimate"]["unit_price"] and "STL" in r["note"]
+    assert "find_makers" in r["next_step"] and "step_path" not in r["next_step"]
 
 
 def test_openscad_thin_wall_fails(stub, tmp_path):
@@ -67,6 +68,7 @@ def test_openscad_thin_wall_fails(stub, tmp_path):
     )
     assert not r["check"]["ok"]
     assert any(i["code"] == "THIN_WALL" for i in r["check"]["issues"])
+    assert "severity 'error'" in r["next_step"]
 
 
 def test_openscad_refuses_machining(stub, tmp_path):
@@ -100,7 +102,7 @@ def test_openscad_missing(tmp_path, monkeypatch):
     r = server.build_part(
         "cube([1, 1, 1]);", language="openscad", out_dir=str(tmp_path / "o")
     )
-    assert r["error"] == "OpenSCAD is not installed" and "openscad.org" in r["fix"]
+    assert r["error"] == "OpenSCAD is not installed" and r["fix"].startswith("install OpenSCAD")
 
 
 def test_unknown_language(tmp_path):
