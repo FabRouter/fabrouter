@@ -17,6 +17,7 @@ import random
 from dataclasses import dataclass, replace
 
 import cadquery as cq
+from fabrouter.circles import wire_circle
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepGProp import BRepGProp_Face
@@ -404,7 +405,7 @@ def deep_narrow_pockets(shape: cq.Shape) -> list[dict]:
         if f.normalAt().z < 0.99:
             continue  # a pocket floor faces straight up: material below it, open air above
         outer = f.outerWire()
-        if len(outer.Edges()) == 1 and outer.Edges()[0].geomType() == "CIRCLE":
+        if wire_circle(outer):
             continue  # round floor: a blind hole/counterbore, handled by deep_holes
         rim = None
         for e in outer.Edges():
@@ -968,7 +969,7 @@ def narrow_features(shape: cq.Shape, t: float | None) -> list[dict]:
         wires = [
             ("cut-out", w)
             for w in f.innerWires()
-            if not (len(w.Edges()) == 1 and w.Edges()[0].geomType() == "CIRCLE")
+            if not wire_circle(w)
         ]
         wires.append(("tab", f.outerWire()))
         for kind, w in wires:
@@ -1028,7 +1029,7 @@ def feature_webs(shape: cq.Shape, t: float | None) -> list[dict]:
         cutouts = [
             w
             for w in f.innerWires()
-            if not (len(w.Edges()) == 1 and w.Edges()[0].geomType() == "CIRCLE")
+            if not wire_circle(w)
         ]
         if not cutouts:
             continue

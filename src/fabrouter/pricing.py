@@ -25,6 +25,7 @@ import re
 from dataclasses import dataclass
 
 import cadquery as cq
+from fabrouter.circles import full_circles
 
 RATES_AS_OF = "2026-12-15"
 
@@ -390,9 +391,7 @@ def _bends(shape: cq.Shape, t: float) -> int:
 
 
 def _holes(shape: cq.Shape) -> int:
-    return (
-        sum(1 for e in shape.Edges() if e.geomType() == "CIRCLE" and e.IsClosed()) // 2
-    )
+    return len(full_circles(shape.Edges())) // 2
 
 
 def _unfold_ok(shape: cq.Shape, t: float, bends: int) -> tuple[bool, str | None]:

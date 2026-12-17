@@ -12,6 +12,7 @@ import math
 from dataclasses import dataclass, field
 
 import cadquery as cq
+from fabrouter.circles import wire_circle
 from OCP.Bnd import Bnd_Box
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
@@ -282,7 +283,7 @@ def find_cutouts(shape: cq.Shape) -> list[Cutout]:
             edges = w.Edges()
             if any(e.geomType() not in ("LINE", "CIRCLE") for e in edges):
                 continue  # not a simple straight/round-ended boundary
-            if len(edges) == 1 and edges[0].geomType() == "CIRCLE":
+            if wire_circle(w):
                 continue  # a round hole: find_holes' job
             arcs = sum(1 for e in edges if e.geomType() == "CIRCLE")
             lines = sum(1 for e in edges if e.geomType() == "LINE")

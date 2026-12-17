@@ -6,6 +6,7 @@ Returns JSON: {"ok": bool, "issues": [{"code", "severity", "message", "fix"}], "
 
 import argparse, json, sys
 import cadquery as cq
+from fabrouter.circles import full_circles
 
 PROCESS_RULES = {
     "cnc_milling": dict(min_hole=1.0, min_tol=0.025, envelope=(1000, 500, 300)),
@@ -231,14 +232,9 @@ def check(
                 "Confirm the model is in millimetres.",
             )
         )
-    # full circular edges = holes/bosses (fillet and bend arcs are not closed circles)
-    holes = sorted(
-        {
-            round(2 * e.radius(), 2)
-            for e in shape.Edges()
-            if e.geomType() == "CIRCLE" and e.IsClosed()
-        }
-    )
+    # full circles = holes/bosses (fillet and bend arcs never go all the way round); some exporters
+    # split a circle into arcs, so count arcs that close up too
+    holes = sorted({round(2 * r, 2) for _, r in full_circles(shape.Edges())})
     facts["circle_diameters_mm"] = holes
     min_hole = (
         rules["min_hole"]

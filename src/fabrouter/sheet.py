@@ -31,6 +31,7 @@ import math
 from dataclasses import dataclass, field
 
 import cadquery as cq
+from fabrouter.circles import wire_circle
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.ChFi3d import ChFi3d
 from OCP.ChFiDS import ChFiDS_TypeOfConcavity
@@ -750,6 +751,11 @@ def unfold(
 
 
 def _wire_to_dxf(msp, wire: cq.Wire, layer: str) -> None:
+    circle = wire_circle(wire)
+    if circle:  # a round hole, whether written as one edge or split into arcs
+        (x, y, _), r = circle
+        msp.add_circle((x, y), r, dxfattribs={"layer": layer})
+        return
     for e in wire.Edges():
         gt = e.geomType()
         if gt == "LINE":
@@ -798,11 +804,9 @@ def dxf_with_bend_lines(face: cq.Face, bends: list, path: str) -> None:
 def _hole_centers(face: cq.Face) -> list[tuple[Vec, float]]:
     out = []
     for w in face.innerWires():
-        es = w.Edges()
-        if len(es) == 1 and es[0].geomType() == "CIRCLE" and es[0].IsClosed():
-            c = es[0]._geomAdaptor().Circle()
-            loc = c.Location()
-            out.append(((loc.X(), loc.Y(), loc.Z()), c.Radius()))
+        circle = wire_circle(w)
+        if circle:
+            out.append(circle)
     return out
 
 
