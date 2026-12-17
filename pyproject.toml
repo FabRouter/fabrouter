@@ -21,8 +21,9 @@ classifiers = [
 dependencies = ["cadquery>=2.5", "mcp>=2.3", "reportlab>=4"]
 
 [project.optional-dependencies]
-dev = ["pytest", "pypdf", "hypothesis", "crosshair-tool"]
+dev = ["pytest", "pypdf", "hypothesis", "crosshair-tool", "cadbuildr-castiron>=0.5"]
 hosted = ["boto3"]
+cadbuildr = ["cadbuildr-castiron>=0.5"]
 
 [project.scripts]
 fabrouter = "fabrouter.cli:main"
