@@ -162,7 +162,21 @@ def check(
             facts=facts,
             note="Advisory only; design responsibility stays with the customer.",
         )
-    facts["valid"] = shape.isValid()
+    from fabrouter import mesh
+
+    mesh_issues, mesh_facts, go_on = mesh.issues(shape, process)
+    facts.update(mesh_facts)
+    issues += mesh_issues
+    if not go_on:
+        return dict(
+            ok=False,
+            process=process,
+            issues=issues,
+            facts=facts,
+            note="Advisory only; design responsibility stays with the customer.",
+        )
+    # a mesh is valid when it is closed (reported above); OCCT's full check takes minutes on one
+    facts["valid"] = True if mesh_facts else shape.isValid()
     if not facts["valid"]:
         issues.append(
             issue(

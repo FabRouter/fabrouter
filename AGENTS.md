@@ -25,6 +25,7 @@ src/fabrouter/
   assembly.py      collisions and clearances
   callouts.py      threads, fits, single-feature tolerances
   circles.py       full circles, whole or split into arcs (holes from other CAD kernels)
+  mesh.py          STL/3MF meshes as solids for the 3D-printing checks (numpy wall rays)
   parts/           templates: DEFAULTS, META, make(), rule checks
   makers.json      makers directory (public, sourced info only)
 tests/             pytest; tests/test_docs.py keeps README/llms.txt/server.json in step with the code
