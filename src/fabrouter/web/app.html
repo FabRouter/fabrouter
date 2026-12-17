@@ -143,6 +143,28 @@
   .makers { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(260px,100%),1fr)); gap:0; border:1.5px solid var(--ink); background:var(--sheet); }
   .makers div { padding:12px 16px; border-right:1px solid var(--line); border-bottom:1px solid var(--line); font-size:14.5px; }
   .makers div small { display:block; color:var(--mute); font-size:12.5px; }
+  .make { margin:56px 0 0; scroll-margin-top:16px; }
+  .make-link { display:inline-block; margin-top:10px; padding:6px 0; font-size:14px; color:var(--accent); }
+  .make-head h2 { font:600 clamp(28px,4vw,44px)/1.05 var(--sans); letter-spacing:-0.03em; margin:6px 0 10px; }
+  .make-head p { color:var(--mute); max-width:44em; margin:0 0 22px; }
+  .gallery { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); border-top:1.5px solid var(--ink); border-left:1.5px solid var(--ink); }
+  .gallery button { text-align:left; background:var(--sheet, #fbfaf6); border:0; border-right:1.5px solid var(--ink); border-bottom:1.5px solid var(--ink); padding:16px 16px 18px; cursor:pointer; min-height:112px; font:inherit; color:var(--ink); transition:background .2s var(--ease); }
+  .gallery button:hover, .gallery button[aria-pressed="true"] { background:#fff; }
+  .gallery button[aria-pressed="true"] { box-shadow:inset 0 -4px 0 var(--accent); }
+  .gallery b { display:block; font:600 16px/1.2 var(--sans); margin:6px 0 4px; }
+  .gallery small { color:var(--mute); font-size:13px; line-height:1.35; display:block; }
+  .gallery .tag { font:500 11px/1 var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--accent); }
+  .cfg { margin:22px 0 0; border:1.5px solid var(--ink); background:#fff; }
+  .cfg-top { display:flex; justify-content:space-between; gap:20px; padding:20px 22px 6px; }
+  .cfg-top h3 { font:600 24px/1.15 var(--sans); letter-spacing:-0.02em; margin:6px 0 4px; }
+  .cfg-top p { color:var(--mute); margin:0; max-width:50em; }
+  .link-btn { align-self:flex-start; font:500 13px/1 var(--mono); background:transparent; border:1px solid var(--line); padding:10px 12px; min-height:40px; cursor:pointer; white-space:nowrap; }
+  .link-btn:hover { border-color:var(--accent); color:var(--accent); }
+  .cfg-grid { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:16px 22px; padding:16px 22px 22px; }
+  .cfg-grid label { font:500 12px/1.2 var(--mono); text-transform:uppercase; letter-spacing:.06em; color:var(--mute); }
+  .cfg-grid input, .cfg-grid select { display:block; width:100%; margin-top:6px; font:500 16px/1.3 var(--sans); color:var(--ink); background:transparent; border:0; border-bottom:1px solid var(--line); padding:6px 0; min-height:36px; border-radius:0; }
+  .cfg-grid input:focus, .cfg-grid select:focus { outline:none; border-bottom-color:var(--accent); }
+  .cfg-grid .unit { text-transform:none; letter-spacing:0; color:var(--line); }
   .note { font-size:13.5px; color:var(--mute); margin:12px 0 0; max-width:62em; }
   .buy { margin:34px 0 0; border:1.5px solid var(--ink); background:#fff; padding:22px 24px 24px; }
   .buy h2 { font:600 26px/1.15 var(--sans); letter-spacing:-0.02em; margin:6px 0 8px; }
@@ -175,6 +197,8 @@
   @media (max-width: 560px) {
     .fields { grid-template-columns:1fr 1fr; }
     .order-grid { grid-template-columns:1fr 1fr; }
+    .gallery, .cfg-grid { grid-template-columns:1fr 1fr; }
+    .cfg-top { flex-direction:column; }
     .fields label:nth-child(3) { grid-column:1 / -1; border-left:0; border-top:1.5px solid var(--ink); }
     .gets { grid-template-columns:1fr; }
     nav a:not(:last-child) { display:none; }
@@ -254,9 +278,25 @@
             <button type="button" data-sample="pi">Raspberry Pi 4 case</button>
             <button type="button" data-sample="bracket">L-bracket</button>
           </div>
+          <a href="#make" class="make-link">Or make your own part, no CAD needed &darr;</a>
         </div>
       </form>
     </div>
+
+    <section class="make" id="make" aria-labelledby="make-h">
+      <div class="make-head">
+        <div class="label" style="color:var(--accent)">No CAD file?</div>
+        <h2 id="make-h">Make one here.</h2>
+        <p>Pick a part, set the sizes, and get the same checks, drawing, price and shops. Every design has its own link you can share.</p>
+      </div>
+      <div class="gallery" role="list" id="gallery"></div>
+      <form class="cfg" id="cfg" hidden>
+        <div class="cfg-top"><div><div class="label" id="cfg-proc"></div><h3 id="cfg-title"></h3><p id="cfg-blurb"></p></div>
+          <button type="button" class="link-btn" id="cfg-share">Copy link</button></div>
+        <div class="cfg-grid" id="cfg-fields"></div>
+        <div class="go"><button type="submit" id="cfg-go">Make it and check it</button></div>
+      </form>
+    </section>
 
     <div id="status" aria-live="polite"></div>
     <div id="results" class="results"></div>
@@ -360,6 +400,111 @@
     const o = opts();
     run([{...SAMPLES[b.dataset.sample], quantity: o.quantity, ...(o.material && {material: o.material})}], o, false);
   }));
+
+  // ---- make a part: curated templates with labelled, bounded sizes. State lives in the URL hash, so a link
+  // rebuilds the same part with nothing stored on the server.
+  const N = (label, def, min, max, step = 0.5, unit = "mm") => ({label, def, min, max, step, unit});
+  const S = (label, def, choices) => ({label, def, choices});
+  const MAKE = {
+    pi_case: {title: "Raspberry Pi case", tag: "3D printed", blurb: "A case with the board's mounting bosses and port cut-outs. Add the lid as a second part.",
+      template: "pcb_enclosure", fixed: {}, fields: {
+        board_id: S("Board", 2, [[1, "Raspberry Pi 5"], [2, "Raspberry Pi 4 Model B"], [3, "Raspberry Pi Zero 2 W"]]),
+        wall: N("Wall", 2, 1.2, 4, 0.2), floor: N("Floor", 2, 1.2, 4, 0.2), component_height: N("Room above the board", 20, 10, 40, 1)},
+      // the Pi 4/5 USB and Ethernet ports need 20 mm above the board; the Zero's 10
+      derive: (v) => ({...v, component_height: Math.max(v.component_height, v.board_id === 3 ? 10 : 20)})},
+    box: {title: "Electronics box", tag: "3D printed", blurb: "A rounded box with screw bosses in the corners and a cable hole.",
+      template: "enclosure", fixed: {}, fields: {
+        length: N("Length", 80, 30, 250, 1), width: N("Width", 60, 20, 200, 1), height: N("Height", 30, 10, 120, 1),
+        wall: N("Wall", 2, 1.2, 5, 0.2), cable_hole: N("Cable hole", 8, 3, 25, 0.5)},
+      derive: (v) => ({...v, cable_hole: Math.min(v.cable_hole, v.height - 2 * v.wall - 2)})},
+    motor: {title: "Stepper motor plate", tag: "Laser-cut metal", blurb: "A plate with the NEMA bolt pattern and centre boss clearance.",
+      template: "motor_plate", fixed: {}, fields: {
+        frame: S("Motor size", 17, [[17, "NEMA 17"], [23, "NEMA 23"]]),
+        width: N("Width", 60, 45, 200, 1), height: N("Height", 60, 45, 200, 1), thickness: N("Thickness", 3, 1.5, 6, 0.5)},
+      derive: (v) => ({...v, width: Math.max(v.width, v.frame === 23 ? 62 : 45), height: Math.max(v.height, v.frame === 23 ? 62 : 45),
+                       mount_hole_inset: Math.max(6, v.thickness + 3)})},
+    bracket: {title: "L-bracket", tag: "CNC aluminium", blurb: "A machined angle bracket with 4 holes in the base and 2 in the upright.",
+      template: "l_bracket", fixed: {}, fields: {
+        base_length: N("Base length", 100, 30, 250, 1), upright_height: N("Upright height", 40, 20, 200, 1),
+        width: N("Width", 50, 20, 150, 1), thickness: N("Thickness", 6, 2, 15, 0.5), hole_dia: N("Hole size", 5.5, 3.4, 10.5, 0.1)}},
+    shelf: {title: "Shelf bracket", tag: "CNC aluminium", blurb: "A gusseted bracket for shelves and heavy mounts.",
+      template: "shelf_bracket", fixed: {}, fields: {
+        wall_leg: N("Wall leg", 120, 60, 250, 1), shelf_leg: N("Shelf leg", 120, 60, 250, 1),
+        width: N("Width", 30, 20, 80, 1), thickness: N("Thickness", 5, 3, 12, 0.5)},
+      derive: (v) => ({...v, gusset_thickness: v.thickness, gusset_size: Math.round(Math.max(2 * v.thickness + 5, Math.min(80, 0.65 * Math.min(v.wall_leg, v.shelf_leg))))})},
+    flange: {title: "Bent sheet plate", tag: "Sheet metal", blurb: "A flat plate with a bent flange, with the flat pattern ready for the laser.",
+      template: "sheet_flange_plate", fixed: {}, fields: {
+        length: N("Length", 150, 40, 400, 1), width: N("Width", 80, 30, 300, 1), flange: N("Flange height", 20, 8, 80, 1),
+        thickness: S("Sheet", 2, [[1, "1 mm"], [1.5, "1.5 mm"], [2, "2 mm"], [3, "3 mm"]])},
+      derive: (v) => ({...v, bend_radius: v.thickness})},
+    standoff: {title: "Spacer / standoff", tag: "CNC turned", blurb: "A round spacer with a through hole.",
+      template: "standoff", fixed: {}, fields: {
+        outer_dia: N("Outside diameter", 8, 4, 30, 0.5), inner_dia: N("Hole", 3.4, 1.6, 20, 0.1), length: N("Length", 12, 2, 80, 0.5)},
+      // a turned spacer needs a 0.8 mm wall and is at most 8 diameters long
+      derive: (v) => { const outer = Math.max(v.outer_dia, Math.ceil((v.inner_dia + 1.6) * 2) / 2);
+                       return {...v, outer_dia: outer, length: Math.min(v.length, 8 * outer)}; }},
+    knob: {title: "Knob for a D-shaft", tag: "3D printed", blurb: "A ribbed knob that fits a D-shaft, for potentiometers and encoders.",
+      template: "d_shaft_knob", fixed: {}, fields: {
+        knob_dia: N("Knob diameter", 30, 12, 60, 1), height: N("Height", 18, 8, 40, 1),
+        shaft_dia: S("Shaft", 6, [[3, "3 mm"], [4, "4 mm"], [6, "6 mm"], [6.35, "1/4 inch"]])},
+      derive: (v) => ({...v, flat: Math.round(v.shaft_dia * 0.75 * 100) / 100, bore_depth: Math.min(12, v.height - 3)})},
+  };
+  let cfgKey = null;
+  $("#gallery").innerHTML = Object.entries(MAKE).map(([k, m]) =>
+    `<button type="button" role="listitem" data-make="${k}" aria-pressed="false"><span class="tag">${esc(m.tag)}</span><b>${esc(m.title)}</b><small>${esc(m.blurb)}</small></button>`).join("");
+  function openCfg(k, values = {}) {
+    const m = MAKE[k]; if (!m) return;
+    cfgKey = k;
+    document.querySelectorAll("[data-make]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.make === k)));
+    $("#cfg").hidden = false;
+    $("#cfg-title").textContent = m.title; $("#cfg-blurb").textContent = m.blurb; $("#cfg-proc").textContent = m.tag;
+    $("#cfg-fields").innerHTML = Object.entries(m.fields).map(([name, f]) => {
+      const v = values[name] ?? f.def;
+      if (f.choices) return `<label>${esc(f.label)}<select name="${name}">${f.choices.map(([cv, cl]) => `<option value="${cv}"${Number(cv) === Number(v) ? " selected" : ""}>${esc(cl)}</option>`).join("")}</select></label>`;
+      return `<label>${esc(f.label)} <span class="unit">${f.unit}</span><input name="${name}" type="number" inputmode="decimal" min="${f.min}" max="${f.max}" step="${f.step}" value="${esc(v)}"></label>`;
+    }).join("");
+  }
+  function cfgValues() {
+    const m = MAKE[cfgKey], out = {};
+    for (const [name, f] of Object.entries(m.fields)) {
+      const el = $("#cfg").elements[name];
+      let v = Number(el.value);
+      if (!f.choices) { if (!Number.isFinite(v)) v = f.def; v = Math.min(f.max, Math.max(f.min, v)); el.value = v; }
+      out[name] = v;
+    }
+    return out;
+  }
+  const cfgLink = (k, vals) => `${location.origin}${location.pathname}#make/${k}?${new URLSearchParams(Object.entries(vals).map(([a, b]) => [a, String(b)]))}`;
+  document.querySelectorAll("[data-make]").forEach((b) => b.addEventListener("click", () => {
+    openCfg(b.dataset.make);
+    $("#cfg").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest"});
+  }));
+  $("#cfg-share").addEventListener("click", async () => {
+    const link = cfgLink(cfgKey, cfgValues());
+    history.replaceState(null, "", link);
+    try { await navigator.clipboard.writeText(link); $("#cfg-share").textContent = "Link copied"; }
+    catch { $("#cfg-share").textContent = "Link is in the address bar"; }
+    setTimeout(() => { $("#cfg-share").textContent = "Copy link"; }, 2200);
+  });
+  $("#cfg").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (busy || !cfgKey) return;
+    const m = MAKE[cfgKey], o = opts();
+    const vals = m.derive ? m.derive(cfgValues()) : cfgValues();
+    for (const name of Object.keys(m.fields)) $("#cfg").elements[name].value = vals[name];  // show what is built
+    const shown = Object.fromEntries(Object.keys(m.fields).map((k) => [k, vals[k]]));
+    history.replaceState(null, "", cfgLink(cfgKey, shown));
+    run([{name: safeName(m.title.toLowerCase()), template: m.template, parameters: {...m.fixed, ...vals}, quantity: o.quantity, ...(o.material && {material: o.material})}], o, false);
+  });
+  function fromHash() {
+    const mt = location.hash.match(/^#make\/([a-z_]+)(?:\?(.*))?$/);
+    if (!mt || !MAKE[mt[1]]) return;
+    const vals = Object.fromEntries([...new URLSearchParams(mt[2] || "")].filter(([k]) => k in MAKE[mt[1]].fields).map(([k, v]) => [k, Number(v)]));
+    openCfg(mt[1], vals);
+    $("#cfg").requestSubmit();
+    $("#make").scrollIntoView();
+  }
+  fromHash();
 
   // ---- run
   function working(text) {
