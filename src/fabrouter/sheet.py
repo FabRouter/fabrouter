@@ -289,6 +289,127 @@ def _bend_from_outer_cyl(entries, outer, inner) -> Bend | None:
     )
 
 
+FACET_MAX_TURN = 30.0  # degrees between neighbouring facets of one faceted bend
+
+
+def _faceted_bends(
+    faces: list[cq.Face], broad: list[tuple[int, cq.Face]], entries, t: float
+) -> list[Bend]:
+    """Bends written as a run of narrow flat facets instead of a cylinder, as IronStream (CADbuildr) and other
+    faceted STEP exporters write them. A run of narrow planar faces, joined along parallel straight edges and
+    turning a little at each, that links two broad flanges and turns as much as they do, is one arc; its outer
+    and inner arcs about the same axis, about t apart in radius, are one bend. The arc's facet corners lie on the
+    true arc, so the radius comes from the chord between its two ends: r = chord / (2 sin(angle / 2))."""
+    broad_idx = {i for i, _ in broad}
+    by_hash: dict[int, list[int]] = {}
+    for i, f in enumerate(faces):
+        by_hash.setdefault(f.wrapped.__hash__(), []).append(i)
+
+    def index(f: cq.Face) -> int | None:
+        return next(
+            (
+                i
+                for i in by_hash.get(f.wrapped.__hash__(), [])
+                if faces[i].wrapped.IsSame(f.wrapped)
+            ),
+            None,
+        )
+
+    links: dict[int, list[tuple[int, cq.Edge, float]]] = {}
+    for e, fcs in entries:
+        if (
+            e.geomType() != "LINE"
+            or len(fcs) != 2
+            or any(f.geomType() != "PLANE" for f in fcs)
+        ):
+            continue
+        i0, i1 = index(fcs[0]), index(fcs[1])
+        if i0 is None or i1 is None or (i0 in broad_idx and i1 in broad_idx):
+            continue
+        n0, n1 = faces[i0].normalAt().toTuple(), faces[i1].normalAt().toTuple()
+        turn = math.degrees(math.acos(max(-1.0, min(1.0, _dot(n0, n1)))))
+        if 0.1 < turn <= FACET_MAX_TURN:
+            links.setdefault(i0, []).append((i1, e, turn))
+            links.setdefault(i1, []).append((i0, e, turn))
+
+    arcs, seen = [], set()
+    for start in links:
+        if start in broad_idx or start in seen:
+            continue
+        run, stack = set(), [start]
+        while stack:
+            i = stack.pop()
+            if i in run:
+                continue
+            run.add(i)
+            stack += [j for j, _, _ in links[i] if j not in broad_idx]
+        seen |= run
+        ends = [(j, e) for i in run for j, e, _ in links[i] if j in broad_idx]
+        if len(ends) != 2 or ends[0][0] == ends[1][0]:
+            continue
+        axis = _unit(ends[0][1].tangentAt(0.5).toTuple())
+        edges = [e for i in run for _, e, _ in links[i]]
+        if any(
+            abs(abs(_dot(_unit(e.tangentAt(0.5).toTuple()), axis)) - 1) > 1e-3
+            for e in edges
+        ):
+            continue
+        (ia, ea), (ib, eb) = ends
+        na, nb = faces[ia].normalAt().toTuple(), faces[ib].normalAt().toTuple()
+        angle = math.degrees(math.acos(max(-1.0, min(1.0, _dot(na, nb)))))
+        turned = (
+            sum(turn for i in run for _, _, turn in links[i]) / 2
+            + sum(turn for i in run for j, _, turn in links[i] if j in broad_idx) / 2
+        )
+        if angle < 1.0 or abs(turned - angle) > 1.0:
+            continue  # not one arc turning steadily from one flange to the other
+        pa, pb = ea.Center().toTuple(), eb.Center().toTuple()
+        r = _norm(_reject(_sub(pb, pa), axis)) / (2 * math.sin(math.radians(angle) / 2))
+        center = min(
+            (_sub(pa, _scale(na, s * r)) for s in (1, -1)),
+            key=lambda c: abs(_norm(_reject(_sub(pb, c), axis)) - r),
+        )
+        arcs.append(
+            dict(
+                r=r,
+                center=center,
+                axis=axis,
+                angle=angle,
+                faces=(faces[ia], faces[ib]),
+                tps=(pa, pb),
+                length=ea.Length(),
+            )
+        )
+
+    out, used = [], set()
+    for a, outer in enumerate(arcs):
+        for b, inner in enumerate(arcs):
+            if a == b or a in used or b in used or outer["r"] <= inner["r"]:
+                continue
+            if abs(abs(_dot(outer["axis"], inner["axis"])) - 1) > 1e-3:
+                continue
+            if (
+                _norm(_reject(_sub(outer["center"], inner["center"]), outer["axis"]))
+                > 0.05 * t + 1e-3
+            ):
+                continue
+            if abs(outer["r"] - inner["r"] - t) > 0.15 * t + 0.05:
+                continue
+            used |= {a, b}
+            out.append(
+                Bend(
+                    angle_deg=round(outer["angle"], 3),
+                    inner_radius=round(inner["r"], 4),
+                    axis=outer["axis"],
+                    point=tuple(round(x, 4) for x in outer["center"]),
+                    length=round(outer["length"], 4),
+                    flange_faces=outer["faces"],
+                    _tangent_points=outer["tps"],
+                )
+            )
+    return out
+
+
 def _sharp_bends(faces, broad, entries, partner) -> list[Bend]:
     broad_idx = {i for i, _ in broad}
     out, seen = [], set()
@@ -323,8 +444,13 @@ def _sharp_bends(faces, broad, entries, partner) -> list[Bend]:
         inner = _shared_edge(entries, faces[j0], faces[j1])
         if inner is None:
             continue
-        pt = _sub(inner.Center().toTuple(), _scale(axis_dir, _dot(_sub(inner.Center().toTuple(),
-                                                                         e.Center().toTuple()), axis_dir)))
+        pt = _sub(
+            inner.Center().toTuple(),
+            _scale(
+                axis_dir,
+                _dot(_sub(inner.Center().toTuple(), e.Center().toTuple()), axis_dir),
+            ),
+        )
         tps = []
         for f in (f0, f1):
             n = _flange_normal(f)
@@ -339,7 +465,10 @@ def _sharp_bends(faces, broad, entries, partner) -> list[Bend]:
                 length=round(e.Length(), 4),
                 flange_faces=(f0, f1),
                 _tangent_points=(tps[0], tps[1]),
-                _corner=_sub(e.Center().toTuple(), _scale(axis_dir, _dot(_sub(e.Center().toTuple(), pt), axis_dir))),
+                _corner=_sub(
+                    e.Center().toTuple(),
+                    _scale(axis_dir, _dot(_sub(e.Center().toTuple(), pt), axis_dir)),
+                ),
             )
         )
     return out
@@ -369,24 +498,33 @@ def _shares_edge(entries, fa: cq.Face, fb: cq.Face) -> bool:
 
 def find_bends(shape: cq.Shape, t: float) -> list[Bend]:
     """Every bend in `shape`: rounded (a coaxial inner/outer cylindrical face pair, offset ~t in
-    radius) and sharp (two broad planar faces meeting directly at an edge, with a matching inner
+    radius), faceted (the same pair written as runs of flat facets, as IronStream writes it) and sharp (two broad planar faces meeting directly at an edge, with a matching inner
     corner confirming it is a genuine through-thickness fold, not a coincidental edge)."""
     faces = shape.Faces()
     broad = [(i, f) for i, f in enumerate(faces) if _is_broad(f, t)]
     entries = _emap_entries(shape)
     bends = [b for b, _ in _rounded_bends(faces, entries)]
+    bends += _faceted_bends(faces, broad, entries, t)
     partner = _pair_flanges(faces, broad, t)
     bends += _sharp_bends(faces, broad, entries, partner)
     return _trim_sharp_corners(bends, t)
 
 
-def _strip_solid(corner: Vec, tp: Vec, axis: Vec, half_len: float, normal: Vec, t: float) -> cq.Solid:
+def _strip_solid(
+    corner: Vec, tp: Vec, axis: Vec, half_len: float, normal: Vec, t: float
+) -> cq.Solid:
     """A slab over the strip of a flange face between a sharp bend's outer corner and its tangent line."""
     away = _sub(tp, corner)
-    pts = [_add(corner, _scale(axis, -half_len)), _add(corner, _scale(axis, half_len)),
-           _add(_add(corner, away), _scale(axis, half_len)), _add(_add(corner, away), _scale(axis, -half_len))]
+    pts = [
+        _add(corner, _scale(axis, -half_len)),
+        _add(corner, _scale(axis, half_len)),
+        _add(_add(corner, away), _scale(axis, half_len)),
+        _add(_add(corner, away), _scale(axis, -half_len)),
+    ]
     pts = [_sub(q, _scale(normal, t)) for q in pts]
-    base = cq.Face.makeFromWires(cq.Wire.makePolygon([cq.Vector(*q) for q in pts], close=True))
+    base = cq.Face.makeFromWires(
+        cq.Wire.makePolygon([cq.Vector(*q) for q in pts], close=True)
+    )
     return cq.Solid.extrudeLinear(base, cq.Vector(*_scale(normal, 2 * t)))
 
 
@@ -402,10 +540,20 @@ def _trim_sharp_corners(bends: list[Bend], t: float) -> list[Bend]:
             if _norm(_sub(tp, b._corner)) < 1e-6:
                 continue
             k = f.wrapped.__hash__()
-            k = next((key for key, o in originals.items() if o.wrapped.IsSame(f.wrapped)), k)
+            k = next(
+                (key for key, o in originals.items() if o.wrapped.IsSame(f.wrapped)), k
+            )
             originals[k] = f
             strips.setdefault(k, []).append(
-                _strip_solid(b._corner, tp, b.axis, b.length / 2 + 2 * t + 1.0, _flange_normal(f), t))
+                _strip_solid(
+                    b._corner,
+                    tp,
+                    b.axis,
+                    b.length / 2 + 2 * t + 1.0,
+                    _flange_normal(f),
+                    t,
+                )
+            )
     if not strips:
         return bends
     trimmed: dict[int, cq.Face] = {}
