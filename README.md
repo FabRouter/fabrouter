@@ -3,6 +3,8 @@
 
 [![FabRouter MCP server](https://glama.ai/mcp/servers/FabRouter/fabrouter/badges/score.svg)](https://glama.ai/mcp/servers/FabRouter/fabrouter)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-fabrouter-fabrouter-04f5a998/badge.svg)](https://www.tensorblock.co/mcp/servers/github-fabrouter-fabrouter-04f5a998)
+
 **Your agent designs it. FabRouter makes it shop-ready.**
 
 **No agent? Try it in your browser:** [fabrouter.vbottechnologies.com/app](https://fabrouter.vbottechnologies.com/app). Drop a STEP file (or a whole assembly) and get checks, a shop drawing, a price range, tolerances, the hardware list and shops that ship to you. No CAD file? Pick a part there (Raspberry Pi case, electronics box, motor plate, brackets, spacers, knobs), set the sizes and share the link. Free, no sign-up.
