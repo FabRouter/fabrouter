@@ -53,3 +53,34 @@ result = Part()
 """
     r = server.build_part(code, out_dir=str(tmp_path))
     assert "castiron is not installed" in r["error"] and "fabrouter[cadbuildr]" in r["fix"]
+
+
+# CADbuildr's sheet-metal L bracket, shared by its author under MIT as a test fixture (FabRouter/fabrouter#38).
+# castiron writes the 1 mm bend as flat facets; it must still unfold and pick laser_cut_bend.
+L_BRACKET = """
+from cadbuildr.foundation import Part, Sketch, Rectangle, Line, Point
+from cadbuildr.foundation import SheetMetalBaseFlange, SheetMetalEdgeFlange, SheetMetalToSolid
+
+
+class SheetMetalLBracket(Part):
+    def __init__(self, width=60, depth=40, thickness=2, wall_height=20):
+        s = Sketch(self.xy())
+        plate = Rectangle.from_center_and_sides(s.origin, width, depth)
+        base = SheetMetalBaseFlange(profile=plate, thickness=thickness)
+        front_edge = Line(Point(s, -width / 2, -depth / 2), Point(s, width / 2, -depth / 2))
+        bracket = SheetMetalEdgeFlange(body=base, edge=front_edge, length=wall_height)
+        self.add_operation(SheetMetalToSolid(body=bracket))
+
+
+result = SheetMetalLBracket()
+"""
+
+
+def test_foundation_sheet_metal_bracket_unfolds(tmp_path):
+    pytest.importorskip("castiron")
+    r = server.build_part(L_BRACKET, name="bracket", material="steel", quantity=10, out_dir=str(tmp_path))
+    assert "error" not in r, r
+    assert r["check"]["process"] == "laser_cut_bend", r.get("why")
+    assert not [i for i in r["check"]["issues"] if i["severity"] == "error"]
+    assert r["check"]["facts"]["sheet_thickness_mm"] == 2.0
+    assert "flat_dxf" in r["files"]
