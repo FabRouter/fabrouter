@@ -147,3 +147,32 @@ def test_first_prompts_are_listed_and_render():
     text = server.make_a_part("a NEMA 17 bracket", "10", "DE")
     assert "NEMA 17" in text and "custom_part" in text and "DE" in text
     assert "suggest a first ask" in server.HOSTED_INSTRUCTIONS
+
+
+MODERN = {**HEADERS, "MCP-Protocol-Version": "2026-07-28"}
+ENVELOPE = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
+
+
+def test_modern_clients_are_not_offered_a_listen_stream(client: TestClient) -> None:
+    """On the 2026-07-28 protocol a client opens subscriptions/listen when the server advertises listChanged.
+    FabRouter's lists never change, so it advertises nothing to listen for and refuses the stream at once
+    instead of holding it open until Lambda's 120 s timeout."""
+    r = client.post("/mcp", headers={**MODERN, "Mcp-Method": "server/discover"},
+                    json={"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": ENVELOPE}})
+    assert r.status_code == 200, r.text
+    caps = r.json()["result"]["capabilities"]
+    assert not caps["tools"].get("listChanged") and not caps["prompts"].get("listChanged")
+    assert not caps.get("resources", {}).get("listChanged") and not caps.get("resources", {}).get("subscribe")
+
+    listen = {"jsonrpc": "2.0", "id": 2, "method": "subscriptions/listen",
+              "params": {"_meta": ENVELOPE, "notifications": {"toolsListChanged": True}}}
+    r = client.post("/mcp", headers={**MODERN, "Mcp-Method": "subscriptions/listen"}, json=listen)
+    assert r.json()["error"]["code"] == -32601  # method not found, answered immediately
+
+
+def test_modern_tool_call_still_works(client: TestClient) -> None:
+    body = {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"_meta": ENVELOPE, "name": "start_here", "arguments": {}}}
+    r = client.post("/mcp", headers={**MODERN, "Mcp-Method": "tools/call", "Mcp-Name": "start_here"}, json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["result"]["isError"] is False

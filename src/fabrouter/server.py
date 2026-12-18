@@ -159,6 +159,10 @@ server = MCPServer(
         "once with all of them. Fix every issue with severity 'error' (each has location_mm and a fix) "
         "and re-run before sending files to a maker. Checks are advisory; the user owns the design."
     ),
+    # The tool, prompt and resource lists never change while the server runs, so there is nothing to listen for.
+    # Serving subscriptions/listen would advertise listChanged, and clients on the 2026-07-28 protocol would then
+    # hold a stream open forever: behind Lambda that runs every listen to the 120 s timeout, then it reconnects.
+    subscriptions=False,
 )
 
 
