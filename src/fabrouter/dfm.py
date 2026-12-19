@@ -195,8 +195,12 @@ def wall_samples(
     return out
 
 
-def thin_walls(samples: list[tuple[float, Tri]], process: str) -> list[dict]:
-    lim = WALL_LIMITS.get(process)
+def thin_walls(
+    samples: list[tuple[float, Tri]], process: str, limits: dict | None = None, needs: str | None = None
+) -> list[dict]:
+    """Thinnest sampled wall against the process limits, or against ``limits`` (``warn``/``error``) from a
+    specific printer, in which case ``needs`` names what sets them (e.g. "a 0.4 mm nozzle")."""
+    lim = limits or WALL_LIMITS.get(process)
     if not lim or not samples:
         return []
     th, t = min(samples, key=lambda s: s[0])
@@ -211,8 +215,10 @@ def thin_walls(samples: list[tuple[float, Tri]], process: str) -> list[dict]:
             value_mm=round(th, 2),
             location_mm=_r(t.c),
             message=f"Wall is {th:.2f} mm thick here (~{share:.0%} of sampled surface is under "
-            f"{lim['warn']} mm); {process} needs >= {lim['warn']} mm.",
-            fix=f"Thicken this wall to >= {lim['warn']} mm, or choose a process that allows thinner walls.",
+            f"{lim['warn']:g} mm); {needs or process} needs >= {lim['warn']:g} mm"
+            + (" (two extrusion lines; under one line width the slicer drops the wall)." if needs else "."),
+            fix=f"Thicken this wall to >= {lim['warn']:g} mm, or "
+            + ("use a smaller nozzle." if needs else "choose a process that allows thinner walls."),
         )
     ]
 

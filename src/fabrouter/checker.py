@@ -127,8 +127,13 @@ def check(
     deep=True,
     callouts: list[dict] | None = None,
     material: str | None = None,
+    printer: dict | None = None,
 ):
+    """``printer`` (fdm only, from printers.resolve) judges size against that printer's build volume and
+    walls against its nozzle, instead of a print service's typical limits."""
     rules = PROCESS_RULES[process]
+    if printer and process != "fdm":
+        printer = None
     issues, facts = [], {}
     if not isinstance(shape, cq.Shape):
         issues.append(
@@ -228,9 +233,23 @@ def check(
                 "A shell/cut probably failed silently; check the exported volume before ordering.",
             )
         )
-    ex = sorted(rules["envelope"], reverse=True)
     dims = sorted(facts["bbox_mm"], reverse=True)
-    if any(d > e for d, e in zip(dims, ex)):
+    if printer:
+        facts["printer"] = printer
+        vol_mm = sorted(printer["build_volume_mm"], reverse=True)
+        if any(d > e for d, e in zip(dims, vol_mm)):
+            issues.append(
+                issue(
+                    "TOO_BIG",
+                    "error",
+                    f"Part {dims} mm does not fit the {printer['name']} build volume "
+                    f"{printer['build_volume_mm']} mm lying flat or on its side.",
+                    "Try it diagonally on the bed, split it into pieces that fit (pins or dovetails to join "
+                    "them), scale it down, or have it printed by a service (find_makers).",
+                )
+            )
+    ex = sorted(rules["envelope"], reverse=True)
+    if not printer and any(d > e for d, e in zip(dims, ex)):
         issues.append(
             issue(
                 "TOO_BIG",
@@ -282,7 +301,7 @@ def check(
         )
     if deep and len(solids) == 1 and facts["valid"] and vol > 0:
         try:
-            issues += _geometry(shape, process, thickness, facts)
+            issues += _geometry(shape, process, thickness, facts, printer)
         except Exception as e:  # analysis must never break the basic check
             facts["analysis_error"] = f"{type(e).__name__}: {e}"
     if len(solids) == 1 and vol > 0:
@@ -314,7 +333,7 @@ def check(
 
 
 def _geometry(
-    shape: cq.Shape, process: str, thickness: float | None, facts: dict
+    shape: cq.Shape, process: str, thickness: float | None, facts: dict, printer: dict | None = None
 ) -> list[dict]:
     """Located geometric checks (see dfm.py). Each runs on its own, so one failing analysis cannot hide the
     findings of the others; failures are listed in facts.analysis_errors."""
@@ -357,7 +376,12 @@ def _geometry(
                 run("feature_webs", lambda: dfm.feature_webs(shape, t_sheet))
                 run("flat_pattern", lambda: _flat_pattern_check(shape, t_sheet))
     else:
-        run("walls", lambda: dfm.thin_walls(samples, process))
+        if printer:
+            nozzle = printer["nozzle_mm"]
+            wall_lim = dict(warn=round(2 * nozzle, 3), error=nozzle)
+            run("walls", lambda: dfm.thin_walls(samples, process, wall_lim, f"a {nozzle:g} mm nozzle"))
+        else:
+            run("walls", lambda: dfm.thin_walls(samples, process))
     if process == "cnc_milling":
         run("corners", lambda: dfm.cnc_corners(shape))
         run("access", lambda: dfm.tool_access(shape, tris))
@@ -377,6 +401,8 @@ def _geometry(
         # design guides quote); below half that, the web is thin enough it commonly warps, burns through or
         # falls out of the part during cutting or handling, so treat it as a blocking error, not advice.
         web, web_error = (t_web, 0.5 * t_web) if t_web else (None, None)
+    elif printer:
+        web, web_error = 2 * printer["nozzle_mm"], printer["nozzle_mm"]
     else:
         limits = dfm.WALL_LIMITS.get(process, {})
         web, web_error = limits.get("warn"), limits.get("error")

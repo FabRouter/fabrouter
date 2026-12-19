@@ -108,6 +108,12 @@ ExpectsHollow = Annotated[bool, Field(description="True if the part is meant to 
 Callouts = Annotated[list[dict] | None, Field(description="Threads, fits and single-feature tolerances, e.g. "
                                                           f"{CALLOUTS_EG}. Model tapped holes at tap-drill "
                                                           "size.")]
+Printer = Annotated[str | dict | None, Field(description="fdm only: the printer it will be printed on, so the "
+                                                      "check uses that printer's build volume and nozzle (walls "
+                                                      "under 2 nozzle widths warn, under 1 fail) instead of a "
+                                                      "print service's limits. A name such as \"Bambu Lab A1\" "
+                                                      "(see start_here) or {\"bed_x_mm\", \"bed_y_mm\", "
+                                                      "\"height_mm\", \"nozzle_mm\"?}.")]
 FEATURES_EG = ('[{"type": "hole", "face": "top", "x": 44, "y": 24, "dia_mm": 4.5, "through": true}, '
                '{"type": "slot", "face": "top", "x": 0, "y": 0, "length_mm": 30, "width_mm": 8, "through": true}]')
 Features = Annotated[list[dict] | None, Field(description="No-code edits to add: holes, slots and rectangular "
@@ -282,6 +288,8 @@ def start_here() -> dict:
     """Call this first if you are new to FabRouter or unsure which tool fits: what the server does, which tool to
     start with for each situation, example requests, and the limits of this server (hosted or local). Every main
     tool's result then ends with `next_step`."""
+    from fabrouter import printers
+
     hosted = HOSTED["on"]
     make_new = ("design_part from a template (list_templates first), or custom_part for a part no template covers "
                 "(a profile extruded or revolved, plus features; plain numbers, no code)")
@@ -302,13 +310,17 @@ def start_here() -> dict:
             "several parts or an assembly": "plan_project once with all of them (split_assembly splits a STEP "
                                             "assembly first); check_assembly for fit",
             "the user has a quote from a shop": "check_quote: is the price fair for the part",
+            "the user prints at home": "check_part with process fdm and their printer (see printers): judged "
+                                       "against its build volume and nozzle; find_makers only if it will not print",
             "ready to get quotes": "find_makers, then request_quotes (prepares messages, sends nothing)",
         },
         example_requests=[
             "Design a mounting bracket for a NEMA 17 motor and price 10 in India",
             "Check my STEP file and tell me the cheapest way to make it",
             "A case with a lid for my Raspberry Pi 5, priced for 5 in the US",
+            "Will this STL print on my Bambu Lab A1?",
         ],
+        printers=printers.names(),
         rules=[
             "Fix every issue with severity 'error' before sending files to a shop; each has a fix and, where there "
             "is one, location_mm.",
@@ -560,6 +572,7 @@ def check_part(
     thickness_mm: Thickness = None,
     expects_hollow: ExpectsHollow = False,
     callouts: Callouts = None,
+    printer: Printer = None,
 ) -> dict:
     """Advisory manufacturability check of any STEP file for one process
     (cnc_milling, cnc_turning, laser_cut_bend, sls_mjf, fdm). Never edits the design. An STL or 3MF mesh works
@@ -567,7 +580,7 @@ def check_part(
     Issues carry code, severity, message, fix and location_mm (model coordinates) so you can find and fix them:
     thin walls, sheet parts of uneven thickness, sharp internal corners, tiny internal radii, deep holes,
     non-lathe geometry, FDM overhangs (with the best print orientation), holes too small, wrong units, a failed
-    shell (solid block), oversize parts and tight tolerances. Pass step_path locally, step_base64 (max 3 MB), or step_url for a STEP URL this server returned. callouts: threads, fits and single-feature tolerances, e.g. [{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}, {"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]; model tapped holes at tap-drill size."""
+    shell (solid block), oversize parts and tight tolerances. For a home printer pass printer (fdm). Pass step_path locally, step_base64 (max 3 MB), or step_url for a STEP URL this server returned. callouts: threads, fits and single-feature tolerances, e.g. [{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}, {"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]; model tapped holes at tap-drill size."""
     if process not in checker.PROCESS_RULES:
         return {"error": f"process must be one of {sorted(checker.PROCESS_RULES)}"}
     from fabrouter.callouts import normalize
@@ -575,10 +588,18 @@ def check_part(
     co, cerr = normalize(callouts)
     if cerr:
         return {"error": cerr}
+    from fabrouter import printers
+
+    prn, perr = printers.resolve(printer)
+    if perr:
+        return perr
+    if prn and process != "fdm":
+        return {"error": "printer only applies to process fdm",
+                "fix": "Use process=\"fdm\", or leave printer out for a print service's limits."}
     shape, err = _load_step(step_path, step_base64, step_url, allow_mesh=True)
     if err:
         return err
-    return checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm, callouts=co)
+    return checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm, callouts=co, printer=prn)
 
 
 PROCESS_NAMES = ("cnc_milling", "cnc_turning", "laser_cut_bend", "sls_mjf", "fdm", "injection_moulding")
