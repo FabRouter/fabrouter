@@ -188,6 +188,22 @@ Checks are advice. FabRouter never changes your geometry, and the design stays y
 
 Each template also lists its `limitations` (in `list_templates` and every `design_part` result), so an agent can tell when a template is the wrong tool rather than reporting a part that passes the checks but not the request.
 
+## Works with
+
+FabRouter reads whatever STEP, STL or 3MF another CAD tool's MCP server exports -- it never
+reaches into that tool or edits its geometry. Recipes for chaining a popular one into FabRouter,
+with the exact tool calls and what fails and why:
+
+- [MCP for Blender](docs/recipes/blender.md) -- model or import in Blender, export STL via its
+  code-execution tool (it has none dedicated), check and price for `fdm`/`sls_mjf`.
+- [FreeCAD MCP](docs/recipes/freecad.md) -- model in FreeCAD, export STEP the same way, check and
+  price for any process, including CNC and laser cut and bend.
+- [Autodesk Fusion's MCP](docs/recipes/fusion.md) -- a short note: Autodesk's local server's tools
+  and export support aren't documented yet.
+
+See the `fabrouter-cad-handoff` skill for the general pattern (pick the format, export, hand off,
+never edit the model) when the other server isn't one of these two.
+
 ## Command line
 
 ```bash

@@ -16,7 +16,8 @@
       "skills": [
         "./skills/fabrouter",
         "./skills/fabrouter-dfm",
-        "./skills/fabrouter-quote-pack"
+        "./skills/fabrouter-quote-pack",
+        "./skills/fabrouter-cad-handoff"
       ]
     }
   ]
