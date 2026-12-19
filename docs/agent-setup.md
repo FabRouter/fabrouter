@@ -77,3 +77,9 @@ In short: `list_templates` → `design_part`, or `check_part` for a STEP; `compa
 `estimate_cost`; `plan_project` for several parts; `edit_part` (or `features` on `design_part`/
 `plan_project`) to add a hole, slot or pocket without code; `request_quotes` for a quote pack. Fix
 every issue with severity `error`. Prices are estimates. FabRouter never sends anything to a maker.
+
+If the part was modelled or imported with another CAD tool's MCP server (Blender, FreeCAD,
+Fusion, ...), export the right format there first and load the `fabrouter-cad-handoff` skill, or
+read [docs/recipes/](recipes/) for the exact chain: [MCP for Blender](recipes/blender.md) (STL/3MF
+for `fdm`/`sls_mjf`), [FreeCAD MCP](recipes/freecad.md) (STEP, any process), and
+[Autodesk Fusion's MCP](recipes/fusion.md) (a short note -- not documented yet).
