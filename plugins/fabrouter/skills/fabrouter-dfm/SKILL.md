@@ -54,7 +54,8 @@ inside them rather than to them.
 |---|---|---|
 | CNC milling / turning | 0.8 | 0.5 |
 | SLS/MJF | 1.0 | 0.6 |
-| FDM | 1.2 | 0.8 |
+| FDM (print service) | 1.2 | 0.8 |
+| FDM on your own printer (`printer`) | 2 x nozzle | 1 x nozzle |
 | Injection moulding | 0.8 | 0.5 |
 
 Hole-to-wall webs are checked against the same "warn" value (sheet thickness for laser parts).
@@ -88,6 +89,9 @@ diameter need milling as well.
   stays trapped: add escape holes), and an error for CNC and laser, which cannot reach them.
 - FDM: surfaces facing down steeper than 45 degrees from vertical need support. The check
   reports the orientation with the least support; chamfer overhangs to 45 degrees or less.
+- FDM at home: pass `printer` to `check_part` (a name such as "Bambu Lab A1", or the bed size and
+  nozzle). Size is then checked against that build volume and walls against the nozzle: with a
+  0.4 mm nozzle, 0.8 mm walls (two lines) are fine even though a print service asks for 1.2 mm.
 
 **Injection moulding**
 - The check picks the pull direction (X, Y or Z) that leaves the least undercut. Anything the two
