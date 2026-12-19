@@ -176,3 +176,17 @@ def test_modern_tool_call_still_works(client: TestClient) -> None:
     r = client.post("/mcp", headers={**MODERN, "Mcp-Method": "tools/call", "Mcp-Name": "start_here"}, json=body)
     assert r.status_code == 200, r.text
     assert r.json()["result"]["isError"] is False
+
+
+@pytest.mark.parametrize("body, reason", [
+    (b'{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}', "Parse error"),
+    (b'{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Body must be a single JSON-RPC message"}}',
+     "Validation error"),
+    (b'{"jsonrpc":"2.0","id":null,"error":{"code":-32602,"message":"Validation error: 11 validation errors"}}',
+     "Validation error"),
+    (b'{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid request"}}', "Validation error"),
+    (b"Not Acceptable: Client must accept text/event-stream", "Not Acceptable"),
+    (b'{"jsonrpc":"2.0","id":null,"error":{"code":-1,"message":"secret-value"}}', "other"),
+])
+def test_error_reason_across_sdk_versions(body: bytes, reason: str) -> None:
+    assert server._error_reason(body) == reason
