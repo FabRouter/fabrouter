@@ -171,13 +171,13 @@ def test_every_tool_has_a_title_and_explicit_hints():
     import asyncio
 
     tools = asyncio.run(server.server.list_tools())
-    assert len(tools) == 22
+    assert len(tools) == 23
     for t in tools:
         a = t.annotations
         assert t.title and a and a.title == t.title, t.name
         for h in (a.read_only_hint, a.destructive_hint, a.idempotent_hint, a.open_world_hint):
             assert isinstance(h, bool), t.name
         assert a.destructive_hint is False
-        assert a.open_world_hint is (t.name in ("request_order", "order_status")), t.name
+        assert a.open_world_hint is (t.name in ("request_order", "order_status", "live_quotes")), t.name
     ro = {t.name for t in tools if t.annotations.read_only_hint}
     assert ro == {"start_here", "list_templates", "list_standard_parts", "check_quote", "order_status", "suggest_tolerances", "list_hardware", "check_part", "find_makers", "compare_processes", "estimate_cost"}

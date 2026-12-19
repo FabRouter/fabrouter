@@ -168,7 +168,7 @@ server = MCPServer(
 
 def _hints(title: str, *, read_only: bool, idempotent: bool, open_world: bool = False) -> ToolAnnotations:
     """Every tool: never destructive (nothing is deleted or overwritten for the user). Closed-world except the two
-    order tools, which talk to the FabRouter order desk. Tools that only return an answer are read-only; tools
+    order tools, which talk to the FabRouter order desk, and live_quotes, which asks the services the person names. Tools that only return an answer are read-only; tools
     that write new files the user downloads are not."""
     return ToolAnnotations(title=title, read_only_hint=read_only, destructive_hint=False, idempotent_hint=idempotent,
                            open_world_hint=open_world)
@@ -3138,6 +3138,174 @@ def request_quotes(
                              dropped_cross_border=dropped_cross_border, at_risk=at_risk)}
            if deadline_date else {}),
         **({"warnings": warnings} if warnings else {}),
+    )
+
+
+
+LIVE_SERVICES = ("kineticad", "makepartsnow")
+
+
+@server.tool(
+    title="Get live prices from named services (sends the file)",
+    annotations=_hints(
+        "Get live prices from named services (sends the file)",
+        read_only=False,
+        idempotent=False,
+        open_world=True,
+    ),
+)
+def live_quotes(
+    process: Process,
+    material: Annotated[
+        str,
+        Field(
+            description='The material to price, e.g. "aluminium 6061", "PETG", "PA12 nylon". '
+            "A service that does not offer exactly this material is skipped, "
+            "never priced in a substitute."
+        ),
+    ],
+    services: Annotated[
+        list[str],
+        Field(
+            description=f"Which services to ask, chosen by the person: any of "
+            f"{list(LIVE_SERVICES)}. kineticad: CNC milling/turning, US, "
+            "no account. makepartsnow: fdm, sls_mjf, cnc_milling, US, "
+            "needs the person's own key in MAKEPARTSNOW_API_KEY."
+        ),
+    ],
+    no_controlled_data: Annotated[
+        bool,
+        Field(
+            description="The person confirms the part is not controlled "
+            "(no CUI, ITAR or export-controlled data). Required: "
+            "every service is told so."
+        ),
+    ],
+    step_path: StepPath = None,
+    step_base64: StepBase64 = None,
+    quantity: Quantity = 1,
+    country: Country = "US",
+    name: Annotated[
+        str | None, Field(description="Short part name shown to the services.")
+    ] = None,
+) -> dict:
+    """Live prices for ONE part from the manufacturing services the person names, side by side. Unlike every other
+    tool, this SENDS THE PART FILE to each named service, so ask the person first and say which services will
+    receive it. Local server only. Runs FabRouter's check first and sends nothing if the part fails it.
+    Nothing is ordered: each offer has a link to the service's own page, where the person reviews and orders.
+    Prices are the services' own (kineticad: an estimate from a machining plan, not an offer; makepartsnow: a
+    quote held until expires_at, tax and shipping extra). Takes up to about two minutes. For a FabRouter
+    estimate without sending anything, use estimate_cost; for shops that quote by email, use request_quotes."""
+    from fabrouter import mesh, vendors
+
+    if HOSTED["on"]:
+        return {
+            "error": "live_quotes runs on a local FabRouter only: it sends the person's file to other "
+            "services from their own machine",
+            "fix": "install FabRouter locally (pip install fabrouter; see docs/agent-setup.md), or use "
+            "estimate_cost and request_quotes here",
+        }
+    proc = _canonical_process(process)
+    if proc is None:
+        return _unknown_process_error(process)
+    if not no_controlled_data:
+        return {
+            "error": "the person must confirm the part has no controlled data (CUI, ITAR, export-controlled)",
+            "fix": "ask them; if they confirm, call again with no_controlled_data=true",
+        }
+    if (
+        not isinstance(services, list)
+        or not services
+        or not all(isinstance(s, str) for s in services)
+    ):
+        return {"error": f"services must name at least one of {list(LIVE_SERVICES)}"}
+    if not isinstance(material, str) or not material.strip() or len(material) > 60:
+        return {"error": "material must be a short name, e.g. aluminium 6061"}
+    if (
+        isinstance(quantity, bool)
+        or not isinstance(quantity, int)
+        or not 1 <= quantity <= 100000
+    ):
+        return {"error": "quantity must be a whole number from 1 to 100000"}
+    if not isinstance(country, str) or not re.fullmatch(
+        r"[A-Za-z]{2}", country.strip()
+    ):
+        return {"error": "country must be a 2-letter ISO code, e.g. US"}
+    if name is not None and (not isinstance(name, str) or len(name) > 80):
+        return {"error": "name must be text of at most 80 characters"}
+    if step_base64:
+        try:
+            data = base64.b64decode(step_base64, validate=True)
+        except (binascii.Error, ValueError):
+            return {"error": "step_base64 is not valid base64"}
+        if len(data) > MAX_STEP_BYTES:
+            return {
+                "error": "file too large (max 3 MB as step_base64); pass step_path instead"
+            }
+        label = name or "part"
+    elif step_path:
+        p = pathlib.Path(step_path).expanduser()
+        if not p.is_file():
+            return {"error": f"no file at {step_path}"}
+        if p.stat().st_size > 95 * 1024 * 1024:
+            return {"error": "file too large for these services"}
+        data, label = p.read_bytes(), name or p.stem
+    else:
+        return {
+            "error": "no part file given",
+            "fix": "pass step_path (STEP, or STL/3MF for printing) or step_base64",
+        }
+    with tempfile.TemporaryDirectory() as td:
+        tmp = pathlib.Path(td) / "part"
+        tmp.write_bytes(data)
+        kind = mesh.sniff(str(tmp))
+        if kind == "unknown":
+            return {"error": "the file is not a STEP, STL or 3MF file"}
+        check = check_part(proc, step_path=str(tmp))
+    if "error" in check:
+        return check
+    if not check.get("ok", True):
+        return {
+            "sent": [],
+            "check": check,
+            "summary": "Not sent: the part fails FabRouter's check for "
+            + proc
+            + ". Fix the issues, then ask "
+            "again. No service received the file.",
+        }
+    label = re.sub(r"[^A-Za-z0-9 _.-]", "", label).strip() or "part"
+    offers = vendors.gather(
+        services,
+        data,
+        kind,
+        label,
+        proc,
+        material.strip(),
+        quantity,
+        country.strip().upper(),
+    )
+    sent = [
+        o["vendor"]
+        for o in offers
+        if o.get("status") not in ("skipped",) and o["vendor"] in vendors.ADAPTERS
+    ]
+    priced = [o for o in offers if o.get("status") == "priced"]
+    if priced:
+        best = priced[0]
+        summary = (
+            f"{len(priced)} live price(s). Lowest: {best['vendor']} {best.get('total')} USD for "
+            f"{quantity} ({best.get('unit_price')} each)."
+        )
+    else:
+        summary = "No firm price yet; see each service's status and reason."
+    return dict(
+        summary=summary + " Nothing has been ordered.",
+        offers=offers,
+        sent=sent,
+        privacy={v: vendors.PRIVACY[v] for v in sent if v in vendors.PRIVACY},
+        check=dict(ok=check.get("ok"), issues=check.get("issues", [])),
+        next_step="Show the person each offer with its link and terms. They order on the service's own page; "
+        "FabRouter does not order. Compare with estimate_cost if a price looks far off.",
     )
 
 

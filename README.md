@@ -168,6 +168,7 @@ The hosted server does not run code. It makes new parts from the templates, or f
 | `find_makers` | Services offering that process that reach your country (shops in your `city` first, local before cross-border), filtered by their own stated material/thickness/bending/quantity limits, with links to upload and how each takes orders |
 | `check_assembly` | Parts in assembled position: collisions, tight clearances, floating parts, and the assembled STEP |
 | `request_quotes` | Quote pack (zip of STEPs, drawings, RFQ sheet), a routing plan (which maker gets which parts and why -- local/domestic specialists split across processes, plus any one-stop service) and a drafted message per maker. Optional `needed_by`/`deadline_days` flags makers likely to miss the date and drops cross-border makers when it is too short for international shipping. Never sends anything |
+| `live_quotes` | Local server only. Live prices for one part from services the person names (`kineticad`: CNC, US, no account; `makepartsnow`: FDM/SLS/CNC, US, the person's own key), side by side with each service's link and terms. **Sends the part file** to those services, only after FabRouter's check passes and the person confirms the part has no controlled data. Orders nothing |
 
 Checks are advice. FabRouter never changes your geometry, and the design stays your responsibility.
 
