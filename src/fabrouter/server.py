@@ -3483,11 +3483,20 @@ def _error_reason(body: bytes) -> str:
     """The SDK's own error category ("Parse error", "Validation error", "Not Acceptable", ...): never the
     client's input, which the full message can quote."""
     try:
-        text = json.loads(body)["error"]["message"]
-    except (ValueError, KeyError, TypeError):
-        text = body[:200].decode("utf-8", "replace")
+        err = json.loads(body)["error"]
+        code, text = err.get("code"), err["message"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        code, text = None, body[:200].decode("utf-8", "replace")
     m = re.match(r"\s*([A-Za-z][A-Za-z ]{0,40}?)\s*[:(]", text)
-    return m.group(1) if m else "other"
+    if m:  # mcp <= 2.3: "Parse error: ...", "Validation error: ..." (the rest can quote the client's input)
+        return m.group(1)
+    return _RPC_ERROR_REASONS.get(code, "other")  # mcp 2.4 sends fixed texts without a "category:" prefix
+
+
+# JSON-RPC error codes, named as mcp <= 2.3's messages named them, so the hosted logs keep one label per kind of
+# error across SDK versions (2.4 answers a body that is not one JSON-RPC message with -32600, 2.3 with -32602).
+_RPC_ERROR_REASONS = {-32700: "Parse error", -32600: "Validation error", -32601: "Method not found",
+                      -32602: "Validation error", -32603: "Internal error"}
 
 
 def http_app(host: str = "127.0.0.1") -> Any:
