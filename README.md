@@ -92,10 +92,12 @@ Then ask your agent:
 ```bash
 claude plugin marketplace add FabRouter/fabrouter && claude plugin install fabrouter@fabrouter   # Claude Code
 codex plugin marketplace add https://github.com/FabRouter/fabrouter.git && codex plugin add fabrouter@fabrouter \
-  && codex mcp add fabrouter --url https://fabrouter.vbottechnologies.com/mcp                  # Codex
+  && pip install fabrouter && fabrouter add --client codex --local                     # Codex (local server, see below)
 gemini extensions install https://github.com/FabRouter/fabrouter                                # Gemini CLI
 npx skills add FabRouter/fabrouter                                                              # skills only, any agent (skills.sh)
 ```
+
+For Codex, use the local server as above: Codex writes its own CadQuery/build123d code, and only the local server runs it (`build_part`). The hosted server suits chat apps that can't install anything.
 
 The hosted server works with any MCP client that speaks streamable HTTP. It needs no account or key. The URL is:
 
