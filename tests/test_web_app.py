@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from starlette.testclient import TestClient
 
 from fabrouter import server
@@ -77,3 +79,23 @@ def test_feedback_endpoint_logs_one_anonymous_line(tmp_path, monkeypatch, capsys
         assert client.post("/feedback", content=body).status_code == 204
     lines = [line for line in capsys.readouterr().out.splitlines() if '"event": "web"' in line]
     assert lines == ['{"event": "web", "kind": "useful", "ok": false}', '{"event": "web", "kind": "useful", "why": "price"}']
+
+
+def test_usage_line_keeps_issue_codes_and_refused_catalogue_names(monkeypatch, capsys):
+    import types
+
+    monkeypatch.setitem(server.HOSTED, "on", True)
+    ok = types.SimpleNamespace(structured_content={"result": {"check": {"issues": [
+        {"code": "THIN_WALL", "severity": "error", "message": "wall 0.4 mm at x=3", "location_mm": [3, 0, 0]},
+        {"code": "SHARP_CORNER", "severity": "warning", "message": "secret"},
+        {"code": "not a code", "severity": "error"}]}}})
+    server._usage_line("check_part", "ok", 0.0, None, ok, {"process": "fdm", "step_base64": "AAAA"})
+    refused = types.SimpleNamespace(structured_content={"error": "unknown printer", "fix": "pick one"})
+    server._usage_line("check_part", "tool_error", 0.0, None, refused,
+                       {"process": "fdm", "printer": {"name": "Ender 3 V2"}, "material": "x" * 80,
+                        "step_base64": "AAAA", "notes": "call me"})
+    first, second = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert first["errors"] == ["THIN_WALL"] and first["warnings"] == ["SHARP_CORNER"]
+    assert "asked" not in first and "secret" not in json.dumps(first) and "AAAA" not in json.dumps(first)
+    assert second["asked"] == {"process": "fdm", "printer": "Ender 3 V2"}
+    assert "call me" not in json.dumps(second) and "AAAA" not in json.dumps(second)
