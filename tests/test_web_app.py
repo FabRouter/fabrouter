@@ -45,3 +45,35 @@ def test_app_calls_only_tools_that_exist() -> None:
     called = set(re.findall(r'rpc\("([a-z_]+)"', page))
     tools = {t.name for t in asyncio.run(server.server.list_tools())}
     assert called and called <= tools, called - tools
+
+
+def test_hit_line_keeps_only_known_anonymous_fields():
+    from fabrouter.server import _hit_line
+
+    assert _hit_line({"kind": "useful", "ok": True, "src": "file"}) == {"event": "web", "kind": "useful", "src": "file", "ok": True}
+    assert _hit_line({"kind": "useful", "ok": False}) == {"event": "web", "kind": "useful", "ok": False}
+    assert _hit_line({"kind": "useful", "why": "price"}) == {"event": "web", "kind": "useful", "why": "price"}
+    # free text, emails or unknown reasons never reach the log
+    leaky = _hit_line({"kind": "useful", "ok": False, "why": "email me at a@b.com", "note": "my name", "email": "a@b.com"})
+    assert leaky == {"event": "web", "kind": "useful", "ok": False}
+    assert _hit_line({"kind": "build", "why": "price"}) == {"event": "web", "kind": "build"}
+    assert _hit_line({"kind": "spam"}) is None
+
+
+def test_results_page_asks_was_this_useful():
+    from fabrouter.server import _WEB_APP
+
+    page = _WEB_APP.read_text(encoding="utf-8")
+    assert "Was this useful?" in page
+    for why in ("price", "check", "missing", "confusing", "other"):
+        assert f'data-why="{why}"' in page
+    assert 'feedback({ok: true})' in page and 'fetch("/feedback"' in page
+
+
+def test_feedback_endpoint_logs_one_anonymous_line(tmp_path, monkeypatch, capsys):
+    _hosted(tmp_path, monkeypatch)
+    client = TestClient(server.server.streamable_http_app())
+    for body in ('{"ok": false}', '{"why": "price"}', '{"why": "call me", "email": "a@b.com"}', 'not json', '{"kind": "order"}'):
+        assert client.post("/feedback", content=body).status_code == 204
+    lines = [line for line in capsys.readouterr().out.splitlines() if '"event": "web"' in line]
+    assert lines == ['{"event": "web", "kind": "useful", "ok": false}', '{"event": "web", "kind": "useful", "why": "price"}']

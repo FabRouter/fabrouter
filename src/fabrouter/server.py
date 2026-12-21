@@ -2697,7 +2697,9 @@ async def web_app(request: Request) -> Response:
                              "Referrer-Policy": "strict-origin-when-cross-origin"})
 
 
-_HIT_KINDS = {"view", "build", "share", "order"}
+_HIT_KINDS = {"view", "build", "share", "order", "useful"}
+# why a result was not useful: a fixed list, never free text, so nothing a visitor writes reaches the log
+_HIT_WHY = {"price", "check", "missing", "confusing", "other"}
 _HIT_SOURCES = {"file", "sample", "make"}
 _HIT_WORD = re.compile(r"[a-z0-9_]{1,24}")
 _HIT_REF = re.compile(r"[A-Za-z0-9_.-]{1,40}")
@@ -2721,12 +2723,15 @@ def _hit_line(data: Any) -> dict[str, Any] | None:
         line["from"] = host.lower().removeprefix("www.")
     if isinstance(data.get("ok"), bool):
         line["ok"] = data["ok"]
+    if data["kind"] == "useful" and data.get("why") in _HIT_WHY:
+        line["why"] = data["why"]
     return line
 
 
 @server.custom_route("/hit", methods=["POST"])
 async def web_hit(request: Request) -> Response:
-    """Anonymous web-app counts (page views, builds, shared links, orders) for the hosted server's log. The line
+    """Anonymous web-app counts (page views, builds, shared links, orders, "was this useful?" answers) for the
+    hosted server's log. The line
     it writes carries no IP address, cookie, ID or form content."""
     body = await request.body()
     if HOSTED["on"] and len(body) <= 2000:
@@ -2735,6 +2740,23 @@ async def web_hit(request: Request) -> Response:
         except ValueError:
             line = None
         if line:
+            print(json.dumps(line), flush=True)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+@server.custom_route("/feedback", methods=["POST"])
+async def web_feedback(request: Request) -> Response:
+    """The web app's "Was this useful?" answer, sent only when the visitor clicks one. Logs the same anonymous
+    line as /hit (yes/no, or a reason from a fixed list), never free text, an IP address or anything about the
+    part."""
+    body = await request.body()
+    if HOSTED["on"] and len(body) <= 500:
+        try:
+            data = json.loads(body)
+        except ValueError:
+            data = None
+        line = _hit_line(dict(data, kind="useful")) if isinstance(data, dict) else None
+        if line and ("ok" in line or "why" in line):
             print(json.dumps(line), flush=True)
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 

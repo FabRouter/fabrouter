@@ -166,6 +166,12 @@
   .cfg-grid input:focus, .cfg-grid select:focus { outline:none; border-bottom-color:var(--accent); }
   .cfg-grid .unit { text-transform:none; letter-spacing:0; color:var(--line); }
   .note { font-size:13.5px; color:var(--mute); margin:12px 0 0; max-width:62em; }
+  .useful { margin:34px 0 0; padding:16px 0 0; border-top:1px solid var(--line); }
+  .useful .q { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
+  .useful button { font:500 13px/1 var(--sans); background:transparent; border:1px solid var(--line); color:var(--ink); padding:8px 14px; min-height:34px; cursor:pointer; transition:border-color .2s var(--ease); }
+  .useful button:hover, .useful button:focus-visible { border-color:var(--ink); }
+  .useful .why { margin-top:10px; }
+  .useful [hidden] { display:none; }
   .buy { margin:34px 0 0; border:1.5px solid var(--ink); background:#fff; padding:22px 24px 24px; }
   .buy h2 { font:600 26px/1.15 var(--sans); letter-spacing:-0.02em; margin:6px 0 8px; }
   .buy p { margin:0 0 6px; max-width:58em; color:var(--mute); }
@@ -351,6 +357,13 @@
     if (internal || navigator.webdriver || !navigator.sendBeacon) return;
     try { navigator.sendBeacon("/hit", new Blob([JSON.stringify({kind, ...SRC, ...extra})], {type: "text/plain"})); }
     catch { /* counting must never break the page */ }
+  }
+
+  // "Was this useful?": sent only when the visitor clicks an answer, so it goes to its own endpoint
+  function feedback(answer) {
+    if (internal || navigator.webdriver) return;
+    fetch("/feedback", {method: "POST", body: JSON.stringify(answer), headers: {"Content-Type": "text/plain"}, keepalive: true})
+      .catch(() => { /* feedback must never break the page */ });
   }
 
   async function rpc(name, args) {
@@ -627,7 +640,27 @@
     } else {
       h += `<p class="note">Fix the issues above and check again to order through FabRouter. ${esc(ec.note || "")}</p>`;
     }
+    h += `<div class="useful" id="useful" role="group" aria-label="Was this useful?">
+      <div class="q"><span class="label">Was this useful?</span><button type="button" data-ok="1">Yes</button><button type="button" data-ok="0">No</button></div>
+      <div class="why q" hidden><span class="note" style="margin:0">What was missing?</span>
+        <button type="button" data-why="price">Prices look wrong</button><button type="button" data-why="check">The check got my part wrong</button>
+        <button type="button" data-why="missing">Didn't cover what I needed</button><button type="button" data-why="confusing">Hard to follow</button>
+        <button type="button" data-why="other">Something else</button></div>
+      <p class="note" hidden>Thanks. We only count the answer: nothing about you or your part is kept.</p>
+    </div>`;
     $("#results").innerHTML = h;
+    const uf = $("#useful");
+    if (uf) {
+      const [ask, why, thanks] = [uf.querySelector(".q"), uf.querySelector(".why"), uf.querySelector("p")];
+      const done = () => { ask.hidden = true; why.hidden = true; thanks.hidden = false; };
+      ask.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+        if (b.dataset.ok === "1") { feedback({ok: true}); done(); }
+        else { feedback({ok: false}); ask.hidden = true; why.hidden = false; why.querySelector("button").focus(); }
+      }));
+      why.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+        feedback({why: b.dataset.why}); done();  // the "no" was already counted
+      }));
+    }
     const of = $("#order");
     if (of) of.addEventListener("submit", async (ev) => {
       ev.preventDefault();
