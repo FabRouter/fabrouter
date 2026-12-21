@@ -8,6 +8,8 @@ Hosted server (no account or key): `https://fabrouter.vbottechnologies.com/mcp`.
 
 All dimensions are millimetres. Every result starts with a one-line `summary` you can show the user as is. Checks are advisory: FabRouter never edits geometry, and the design stays the user's responsibility.
 
+From an API: OpenAI Responses API `tools=[{"type": "mcp", "server_label": "fabrouter", "server_url": "https://fabrouter.vbottechnologies.com/mcp", "require_approval": "never"}]`. Anthropic Messages API `mcp_servers=[{"type": "url", "url": "https://fabrouter.vbottechnologies.com/mcp", "name": "fabrouter"}]` with `tools=[{"type": "mcp_toolset", "mcp_server_name": "fabrouter"}]`. Neither needs a key for FabRouter. The hosted server runs no code: use templates, `custom_part` or `features`.
+
 ## Tools
 
 - `start_here()`: call it first if you are new to FabRouter or unsure which tool fits: what the server does, whether it is hosted (no code, files as URLs) or local, which tool to start with for each situation, example requests and the rules. The main tools' results (design_part, custom_part, edit_part, build_part, check_part, compare_processes, estimate_cost, plan_project, check_assembly, make_drawing, find_makers) end with `next_step`: fix the errors and re-run when the check fails, otherwise what to call next. Errors carry `fix` instead.

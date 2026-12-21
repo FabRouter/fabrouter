@@ -45,6 +45,8 @@ fabrouter add --client <id> --dry-run # show the change, make none
 | Hermes | `hermes config set mcp_servers.fabrouter.url https://fabrouter.vbottechnologies.com/mcp` | |
 | claude.ai, Claude Desktop | The person adds it: [FabRouter in the connector directory](https://claude.ai/directory/connectors/fabrouter), or Settings → Connectors → Add custom connector → the URL | `fabrouter add --client claude-desktop --local` adds the local server |
 | ChatGPT | The person adds it: chatgpt.com/plugins → + → Add custom MCP server → the URL, authentication none | |
+| OpenAI API (Responses) | `tools=[{"type": "mcp", "server_label": "fabrouter", "server_url": "https://fabrouter.vbottechnologies.com/mcp", "require_approval": "never"}]` in `client.responses.create(...)` | No key needed for FabRouter |
+| Anthropic API (Messages) | `mcp_servers=[{"type": "url", "url": "https://fabrouter.vbottechnologies.com/mcp", "name": "fabrouter"}]` with `tools=[{"type": "mcp_toolset", "mcp_server_name": "fabrouter"}]` | Needs the `mcp-client-2025-11-20` beta |
 | Anything else | Use the URL as a streamable-HTTP MCP server, or run `fabrouter` (stdio) | |
 
 Skills for agents without a plugin system (Cursor, Copilot, Windsurf, Cline, Goose, Zed, Grok and
