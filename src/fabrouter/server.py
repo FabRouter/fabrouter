@@ -2697,7 +2697,9 @@ async def web_app(request: Request) -> Response:
                              "Referrer-Policy": "strict-origin-when-cross-origin"})
 
 
-_HIT_KINDS = {"view", "build", "share", "order"}
+_HIT_KINDS = {"view", "build", "share", "order", "useful"}
+# why a result was not useful: a fixed list, never free text, so nothing a visitor writes reaches the log
+_HIT_WHY = {"price", "check", "missing", "confusing", "other"}
 _HIT_SOURCES = {"file", "sample", "make"}
 _HIT_WORD = re.compile(r"[a-z0-9_]{1,24}")
 _HIT_REF = re.compile(r"[A-Za-z0-9_.-]{1,40}")
@@ -2721,12 +2723,15 @@ def _hit_line(data: Any) -> dict[str, Any] | None:
         line["from"] = host.lower().removeprefix("www.")
     if isinstance(data.get("ok"), bool):
         line["ok"] = data["ok"]
+    if data["kind"] == "useful" and data.get("why") in _HIT_WHY:
+        line["why"] = data["why"]
     return line
 
 
 @server.custom_route("/hit", methods=["POST"])
 async def web_hit(request: Request) -> Response:
-    """Anonymous web-app counts (page views, builds, shared links, orders) for the hosted server's log. The line
+    """Anonymous web-app counts (page views, builds, shared links, orders, "was this useful?" answers) for the
+    hosted server's log. The line
     it writes carries no IP address, cookie, ID or form content."""
     body = await request.body()
     if HOSTED["on"] and len(body) <= 2000:
@@ -2735,6 +2740,23 @@ async def web_hit(request: Request) -> Response:
         except ValueError:
             line = None
         if line:
+            print(json.dumps(line), flush=True)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+@server.custom_route("/feedback", methods=["POST"])
+async def web_feedback(request: Request) -> Response:
+    """The web app's "Was this useful?" answer, sent only when the visitor clicks one. Logs the same anonymous
+    line as /hit (yes/no, or a reason from a fixed list), never free text, an IP address or anything about the
+    part."""
+    body = await request.body()
+    if HOSTED["on"] and len(body) <= 500:
+        try:
+            data = json.loads(body)
+        except ValueError:
+            data = None
+        line = _hit_line(dict(data, kind="useful")) if isinstance(data, dict) else None
+        if line and ("ok" in line or "why" in line):
             print(json.dumps(line), flush=True)
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
@@ -3388,14 +3410,80 @@ def _client_name(context: Any) -> str | None:
     return m.group(0) if m else None
 
 
-def _usage_line(tool: str, status: str, started: float, context: Any) -> None:
-    """One anonymous line per hosted tool call: tool name, outcome, time and client product. No arguments,
-    geometry, file names or IP addresses."""
+_CODE = re.compile(r"[A-Z][A-Z0-9_]{1,39}")
+_ASKED_WORD = re.compile(r"[A-Za-z0-9 ._+/-]{1,40}")
+# arguments whose value says what a caller wanted (a catalogue name, not their design), logged only when the
+# tool refused the call, so the log shows which templates, printers and materials people asked for that we lack
+_ASKED_ARGS = ("template", "process", "printer", "material", "country")
+
+
+def _result_dict(result: Any) -> dict | None:
+    structured = getattr(result, "structured_content", None)
+    if isinstance(structured, dict):
+        inner = structured.get("result")
+        return inner if isinstance(inner, dict) else structured
+    content = getattr(result, "content", None) or []
+    text = getattr(content[0], "text", "") if len(content) == 1 else ""
+    if text.lstrip().startswith("{"):
+        try:
+            parsed = json.loads(text)
+        except (ValueError, TypeError):
+            return None
+        return parsed if isinstance(parsed, dict) else None
+    return None
+
+
+def _issue_codes(value: Any, found: dict[str, set[str]], depth: int = 0) -> None:
+    """Collect the codes of every check issue in a result (e.g. THIN_WALL), by severity. Codes only: never the
+    message, location or any geometry."""
+    if depth > 6:
+        return
+    if isinstance(value, dict):
+        code, severity = value.get("code"), value.get("severity")
+        if isinstance(code, str) and severity in ("error", "warning") and _CODE.fullmatch(code):
+            found[severity].add(code)
+        for v in value.values():
+            _issue_codes(v, found, depth + 1)
+    elif isinstance(value, list):
+        for v in value[:200]:
+            _issue_codes(v, found, depth + 1)
+
+
+def _asked(arguments: Any) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if not isinstance(arguments, dict):
+        return out
+    for key in _ASKED_ARGS:
+        value = arguments.get(key)
+        if isinstance(value, dict):
+            value = value.get("name")
+        if isinstance(value, str) and _ASKED_WORD.fullmatch(value.strip()):
+            out[key] = value.strip()
+    return out
+
+
+def _usage_line(tool: str, status: str, started: float, context: Any, result: Any = None,
+                arguments: Any = None) -> None:
+    """One anonymous line per hosted tool call: tool name, outcome, time and client product, plus the check issue
+    codes it found and, when the tool refused, the catalogue names asked for. No geometry, file names, free-text
+    fields or IP addresses."""
     if not HOSTED["on"]:
         return
-    print(json.dumps({"event": "tool_call", "tool": tool[:60], "status": status,
-                      "ms": round((time.perf_counter() - started) * 1000), "client": _client_name(context)}),
-          flush=True)
+    line: dict[str, Any] = {"event": "tool_call", "tool": tool[:60], "status": status,
+                            "ms": round((time.perf_counter() - started) * 1000), "client": _client_name(context)}
+    data = _result_dict(result) if result is not None else None
+    if data is not None:
+        found: dict[str, set[str]] = {"error": set(), "warning": set()}
+        _issue_codes(data, found)
+        if found["error"]:
+            line["errors"] = sorted(found["error"])[:20]
+        if found["warning"]:
+            line["warnings"] = sorted(found["warning"])[:20]
+    if status == "tool_error":
+        asked = _asked(arguments)
+        if asked:
+            line["asked"] = asked
+    print(json.dumps(line), flush=True)
 
 
 def _has_error_key(result: Any) -> bool:
@@ -3424,7 +3512,10 @@ async def _call_tool_logged(name: str, arguments: dict[str, Any], context: Any =
         _usage_line(name, "rejected_or_failed", started, context)
         raise
     status = "error" if getattr(result, "is_error", False) else "tool_error" if _has_error_key(result) else "ok"
-    _usage_line(name, status, started, context)
+    try:
+        _usage_line(name, status, started, context, result, arguments)
+    except Exception:  # counting must never break a tool call
+        _usage_line(name, status, started, context)
     return result
 
 

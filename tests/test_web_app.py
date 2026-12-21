@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from starlette.testclient import TestClient
 
 from fabrouter import server
@@ -45,3 +47,55 @@ def test_app_calls_only_tools_that_exist() -> None:
     called = set(re.findall(r'rpc\("([a-z_]+)"', page))
     tools = {t.name for t in asyncio.run(server.server.list_tools())}
     assert called and called <= tools, called - tools
+
+
+def test_hit_line_keeps_only_known_anonymous_fields():
+    from fabrouter.server import _hit_line
+
+    assert _hit_line({"kind": "useful", "ok": True, "src": "file"}) == {"event": "web", "kind": "useful", "src": "file", "ok": True}
+    assert _hit_line({"kind": "useful", "ok": False}) == {"event": "web", "kind": "useful", "ok": False}
+    assert _hit_line({"kind": "useful", "why": "price"}) == {"event": "web", "kind": "useful", "why": "price"}
+    # free text, emails or unknown reasons never reach the log
+    leaky = _hit_line({"kind": "useful", "ok": False, "why": "email me at a@b.com", "note": "my name", "email": "a@b.com"})
+    assert leaky == {"event": "web", "kind": "useful", "ok": False}
+    assert _hit_line({"kind": "build", "why": "price"}) == {"event": "web", "kind": "build"}
+    assert _hit_line({"kind": "spam"}) is None
+
+
+def test_results_page_asks_was_this_useful():
+    from fabrouter.server import _WEB_APP
+
+    page = _WEB_APP.read_text(encoding="utf-8")
+    assert "Was this useful?" in page
+    for why in ("price", "check", "missing", "confusing", "other"):
+        assert f'data-why="{why}"' in page
+    assert 'feedback({ok: true})' in page and 'fetch("/feedback"' in page
+
+
+def test_feedback_endpoint_logs_one_anonymous_line(tmp_path, monkeypatch, capsys):
+    _hosted(tmp_path, monkeypatch)
+    client = TestClient(server.server.streamable_http_app())
+    for body in ('{"ok": false}', '{"why": "price"}', '{"why": "call me", "email": "a@b.com"}', 'not json', '{"kind": "order"}'):
+        assert client.post("/feedback", content=body).status_code == 204
+    lines = [line for line in capsys.readouterr().out.splitlines() if '"event": "web"' in line]
+    assert lines == ['{"event": "web", "kind": "useful", "ok": false}', '{"event": "web", "kind": "useful", "why": "price"}']
+
+
+def test_usage_line_keeps_issue_codes_and_refused_catalogue_names(monkeypatch, capsys):
+    import types
+
+    monkeypatch.setitem(server.HOSTED, "on", True)
+    ok = types.SimpleNamespace(structured_content={"result": {"check": {"issues": [
+        {"code": "THIN_WALL", "severity": "error", "message": "wall 0.4 mm at x=3", "location_mm": [3, 0, 0]},
+        {"code": "SHARP_CORNER", "severity": "warning", "message": "secret"},
+        {"code": "not a code", "severity": "error"}]}}})
+    server._usage_line("check_part", "ok", 0.0, None, ok, {"process": "fdm", "step_base64": "AAAA"})
+    refused = types.SimpleNamespace(structured_content={"error": "unknown printer", "fix": "pick one"})
+    server._usage_line("check_part", "tool_error", 0.0, None, refused,
+                       {"process": "fdm", "printer": {"name": "Ender 3 V2"}, "material": "x" * 80,
+                        "step_base64": "AAAA", "notes": "call me"})
+    first, second = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert first["errors"] == ["THIN_WALL"] and first["warnings"] == ["SHARP_CORNER"]
+    assert "asked" not in first and "secret" not in json.dumps(first) and "AAAA" not in json.dumps(first)
+    assert second["asked"] == {"process": "fdm", "printer": "Ender 3 V2"}
+    assert "call me" not in json.dumps(second) and "AAAA" not in json.dumps(second)
