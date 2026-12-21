@@ -81,8 +81,11 @@ def test_usage_line_is_anonymous(client: TestClient, capsys: pytest.CaptureFixtu
     assert [(x["tool"], x["status"]) for x in lines] == [
         ("find_makers", "ok"), ("find_makers", "tool_error"), ("design_part", "rejected_or_failed")]
     for x in lines:
-        assert set(x) == {"event", "tool", "status", "ms", "client"}
+        assert {"event", "tool", "status", "ms", "client"} <= set(x) <= {
+            "event", "tool", "status", "ms", "client", "errors", "warnings", "asked"}
         assert x["client"] == "Claude-User"
+    # a refused call keeps only the catalogue names asked for, never other arguments
+    assert "asked" not in lines[0] and lines[1]["asked"] == {"process": "test", "country": "IN"}
     assert "Hyderabad" not in json.dumps(lines)
 
 
