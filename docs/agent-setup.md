@@ -34,7 +34,7 @@ fabrouter add --client <id> --dry-run # show the change, make none
 | Client | Hosted | Notes |
 |---|---|---|
 | Claude Code | `claude mcp add --transport http -s user fabrouter https://fabrouter.vbottechnologies.com/mcp` | Or the plugin, which adds skills too: `claude plugin marketplace add FabRouter/fabrouter` then `claude plugin install fabrouter@fabrouter` |
-| Codex | `codex mcp add fabrouter --url https://fabrouter.vbottechnologies.com/mcp` | Plugin: `codex plugin marketplace add https://github.com/FabRouter/fabrouter.git`, `codex plugin add fabrouter@fabrouter` |
+| Codex | `codex mcp add fabrouter --url https://fabrouter.vbottechnologies.com/mcp` | **Prefer the local server:** `pip install fabrouter && fabrouter add --client codex --local`. Codex writes its own CadQuery/build123d code and only the local server runs it (`build_part`). Plugin: `codex plugin marketplace add https://github.com/FabRouter/fabrouter.git`, `codex plugin add fabrouter@fabrouter` |
 | Gemini CLI | `gemini mcp add -s user -t http fabrouter https://fabrouter.vbottechnologies.com/mcp` | Or the extension: `gemini extensions install https://github.com/FabRouter/fabrouter` |
 | Cursor | `fabrouter add --client cursor` | Writes `~/.cursor/mcp.json` (`--project .` for `.cursor/mcp.json`) |
 | VS Code (Copilot) | `fabrouter add --client vscode` | Or Command Palette → "MCP: Add Server" → HTTP → the URL |

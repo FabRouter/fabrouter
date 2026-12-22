@@ -26,7 +26,8 @@ Codex:
 ```bash
 codex plugin marketplace add https://github.com/FabRouter/fabrouter.git
 codex plugin add fabrouter@fabrouter
-codex mcp add fabrouter --url https://fabrouter.vbottechnologies.com/mcp
+pip install fabrouter
+fabrouter add --client codex --local
 ```
 
 Gemini CLI:
