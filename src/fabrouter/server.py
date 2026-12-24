@@ -148,7 +148,7 @@ Finish = Annotated[str | None, Field(description='Surface finish for the drawing
 MAKERS = json.loads((ROOT / "makers.json").read_text())
 MAX_STEP_BYTES = 3 * 1024 * 1024
 _FILE_ID = re.compile(r"^[0-9a-f]{32}$")
-_FILE_NAME = re.compile(r"^[A-Za-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|_preview\.png|_views\.png|\.py|\.zip|\.md)$")
+_FILE_NAME = re.compile(r"^[A-Za-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|_preview\.png|_views\.png|_changes\.png|\.py|\.zip|\.md)$")
 
 # Set by main() when serving over HTTP.
 HOSTED: dict[str, Any] = {"on": False, "files_dir": None, "public_url": None, "bucket": None}
