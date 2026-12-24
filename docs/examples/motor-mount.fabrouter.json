@@ -8,6 +8,7 @@
     {
       "name": "motor_plate",
       "template": "motor_plate",
+      "parameters": {"thickness": 4, "mount_hole_inset": 6},
       "quantity": 10,
       "material": "aluminium 5052",
       "finish": "anodise black"
@@ -16,7 +17,7 @@
       "name": "bracket",
       "template": "l_bracket",
       "parameters": {
-        "thickness": 3
+        "thickness": 2
       },
       "quantity": 20
     }
