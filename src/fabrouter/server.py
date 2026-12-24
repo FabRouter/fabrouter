@@ -18,6 +18,7 @@ import argparse
 import base64
 import binascii
 import datetime
+import difflib
 import json
 import logging
 import math
@@ -33,7 +34,7 @@ from typing import Annotated, Any
 import cadquery as cq
 from cadquery import exporters
 from mcp.server.mcpserver import MCPServer
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
@@ -859,10 +860,19 @@ def load_project(path: str) -> tuple[dict, dict | None]:
     return {**data, "parts": parts}, None
 
 
+# "placement" belongs to check_assembly: allowed so the same parts list works in both tools
+_SPEC_FIELDS = (*_SPEC_TEXT, "quantity", "tolerance_mm", "thickness_mm", "expects_hollow", "callouts", "parameters",
+                "features", "placement")
+
+
 def _check_spec(spec: Any) -> tuple[dict, str | None]:
     """Normalise one plan_project part. Every field an agent sends is checked for type before it is used."""
     if not isinstance(spec, dict):
         return {}, "each part must be an object"
+    unknown = sorted(str(k) for k, v in spec.items() if k not in _SPEC_FIELDS and v is not None)
+    if unknown:
+        return {}, (f"unknown field(s) {', '.join(k[:40] for k in unknown[:10])}; a part takes only "
+                    f"{', '.join(_SPEC_FIELDS)}." + _did_you_mean(unknown, list(_SPEC_FIELDS)))
     out: dict[str, Any] = {}
     for k in _SPEC_TEXT:
         v = spec.get(k)
@@ -3675,8 +3685,41 @@ def _has_error_key(result: Any) -> bool:
 _sdk_call_tool = server.call_tool
 
 
+def _did_you_mean(unknown: list[str], known: list[str]) -> str:
+    close = {u: m[0] for u in unknown if (m := difflib.get_close_matches(u, known, 1, 0.6))}
+    return "".join(f" Did you mean {v} instead of {k}?" for k, v in close.items())
+
+
+def _unknown_inputs(name: str, arguments: Any) -> dict | None:
+    """The refusal for a call with inputs the tool does not have, or None. The MCP library drops them silently, so
+    a misspelt size would come back as a passing part of the wrong size. Left alone: tools without inputs (nothing
+    can be made wrong, and some clients send them a dummy one), nulls, and names starting with "_" (client
+    metadata)."""
+    tool = server._tool_manager.get_tool(name)
+    known = list(tool.parameters.get("properties", {})) if tool else []
+    if not known or not isinstance(arguments, dict):
+        return None
+    unknown = sorted(k for k, v in arguments.items() if k not in known and v is not None and not k.startswith("_"))
+    if not unknown:
+        return None
+    fix = f"{name} takes {', '.join(known)}." + _did_you_mean(unknown, known)
+    mod = TEMPLATES.get(arguments["template"]) if isinstance(arguments.get("template"), str) else None
+    sizes = [k for k in unknown if mod and k in mod.DEFAULTS]
+    if name == "design_part":
+        if sizes:
+            fix += f" Put {', '.join(sizes)} inside parameters."
+        if {"material", "process"} & set(unknown):
+            fix += (f" The template sets the process and material: for another one, {_file_ref()} to check_part or "
+                    "estimate_cost with the process and material you want.")
+    return {"error": f"unknown input(s) {', '.join(k[:40] for k in unknown[:10])}; nothing was run", "fix": fix}
+
+
 async def _call_tool_logged(name: str, arguments: dict[str, Any], context: Any = None) -> Any:
     started = time.perf_counter()
+    refusal = _unknown_inputs(name, arguments)
+    if refusal:
+        _usage_line(name, "tool_error", started, context, None, arguments)
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(refusal))], is_error=True)
     try:
         result = await _sdk_call_tool(name, arguments, context)
     except Exception:
