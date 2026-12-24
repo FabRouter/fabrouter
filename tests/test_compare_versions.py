@@ -6,6 +6,7 @@ import pathlib
 import cadquery as cq
 import pytest
 from fabrouter import compare, server
+from starlette.testclient import TestClient
 
 
 def _save(folder: pathlib.Path, name: str, wp: cq.Workplane) -> str:
@@ -140,7 +141,10 @@ def test_hosted_takes_both_files_and_returns_a_link(tmp_path: pathlib.Path, monk
     a, b = (base64.b64encode(pathlib.Path(_save(tmp_path, n, w)).read_bytes()).decode()
             for n, w in (("a.step", _tray(0.4)), ("b.step", _tray(2.0))))
     r = server.compare_versions(before_step_base64=a, after_step_base64=b, process="fdm")
-    assert r["ok"] and r["files"]["changes_png"].startswith("https://x.example/files/")
+    url = r["files"]["changes_png"]
+    assert r["ok"] and url.startswith("https://x.example/files/")
+    got = TestClient(server.http_app("x.example"), base_url="https://x.example").get(url)
+    assert got.status_code == 200 and got.content[:4] == b"\x89PNG"  # the link must really download
 
 
 def test_single_part_checks_point_to_plan_project(tmp_path: pathlib.Path) -> None:
