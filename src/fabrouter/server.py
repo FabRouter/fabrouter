@@ -907,6 +907,23 @@ def _quantity(q: Any) -> tuple[int, dict | None]:
 MESH_TOOLS = "check_part, compare_processes and estimate_cost"
 
 
+def _solid_from_closed_shells(shapes: list[cq.Shape]) -> cq.Shape | None:
+    """A solid from a STEP that holds only surfaces, when they are watertight. CadQuery's exporters write a part
+    whose last step was .shell() this way, and so do some CAD programs. None if any surface is open."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopoDS import TopoDS
+
+    from fabrouter import mesh
+
+    shells = [TopoDS.Shell_s(sh.wrapped) for s in shapes for sh in s.Shells()]
+    if not shells or not all(BRep_Tool.IsClosed_s(sh) for sh in shells):
+        return None
+    try:
+        return mesh._solid_from_shells(shells)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _import_step(path: str, allow_mesh: bool = False) -> tuple[cq.Shape | None, dict | None]:
     from fabrouter import mesh
 
@@ -923,8 +940,11 @@ def _import_step(path: str, allow_mesh: bool = False) -> tuple[cq.Shape | None, 
         shapes = [o for o in cq.importers.importStep(path).vals() if isinstance(o, cq.Shape)]
     except Exception:
         return None, {"error": "could not read the STEP data", "fix": "export the part again as STEP (AP214/AP242)"}
-    if not shapes or not any(sh.Solids() for sh in shapes):
-        return None, {"error": "the STEP file contains no solid", "fix": "export the part as a solid body"}
+    if not any(sh.Solids() for sh in shapes):
+        solid = _solid_from_closed_shells(shapes)
+        if solid is None:
+            return None, {"error": "the STEP file contains no solid", "fix": "export the part as a solid body"}
+        return solid, None
     return (shapes[0] if len(shapes) == 1 else cq.Compound.makeCompound(shapes)), None
 
 
