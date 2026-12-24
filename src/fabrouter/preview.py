@@ -22,6 +22,8 @@ MAX_TRIANGLES = 60_000
 
 
 CUT = np.array([194, 65, 12], dtype=np.float64)  # section faces, in the brand accent
+ADDED = np.array([22, 140, 70], dtype=np.float64)  # compare_versions: new material
+GONE = np.array([215, 40, 40], dtype=np.float64)  # compare_versions: removed material
 # name: (direction toward the camera, screen-up hint). Engineering views look along an axis.
 VIEWS: dict[str, tuple[tuple[float, float, float], tuple[float, float, float]]] = {
     "iso": ((1.0, -1.0, 1.0), (0.0, 0.0, 1.0)),
@@ -69,9 +71,10 @@ def _mesh(shape: cq.Shape) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def render(shape: cq.Shape, width: int = WIDTH, height: int = HEIGHT, view: str = "iso",
-           highlight: set[int] | None = None) -> np.ndarray:
+           highlight: set[int] | None = None, colors: dict[int, np.ndarray] | None = None,
+           ghost: set[int] | None = None) -> np.ndarray:
     """An (height, width, 3) uint8 image of `shape` seen from `view` (a key of VIEWS). Faces whose 1-based index
-    is in `highlight` are drawn in the section colour."""
+    is in `highlight` are drawn in the section colour, those in `colors` in their own, those in `ghost` in red."""
     verts, tris, fids = _mesh(shape)
     if (
         len(tris) > MAX_TRIANGLES
@@ -143,6 +146,12 @@ def render(shape: cq.Shape, width: int = WIDTH, height: int = HEIGHT, view: str 
     if highlight:
         cut = np.isin(fbuf, np.array(sorted(highlight), dtype=np.int32))
         img[cut] = CUT * (0.55 + 0.45 * cbuf[cut][:, None])
+    for fid, col in (colors or {}).items():
+        m = fbuf == fid
+        img[m] = col * (0.55 + 0.45 * cbuf[m][:, None])
+    if ghost:
+        g = np.isin(fbuf, np.array(sorted(ghost), dtype=np.int32))
+        img[g] = 0.45 * img[g] + 0.55 * GONE
     # outline: where the CAD face changes between neighbouring pixels, or the part meets the background
     edge = np.zeros_like(filled)
     for dy, dx in ((0, 1), (1, 0)):

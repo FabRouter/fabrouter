@@ -216,7 +216,12 @@ def _blocked(r: dict) -> bool:
 
 _FIX = ("Fix every issue with severity 'error' (each has a fix, and location_mm where there is one), then call "
         "{tool} again. Checks are advice: say what you changed and why.")
+_SEVERAL = ("More parts to check? plan_project checks and prices them all in one call. After changing this one, "
+            "compare_versions shows what the change fixed.")
+_ONE_PART = ("check_part", "estimate_cost", "compare_processes")
 _NEXT = {
+    "compare_versions": lambda: "The new version passes. compare_processes finds the cheapest process, make_drawing "
+                                "makes the shop drawing, find_makers lists shops.",
     "design_part": lambda: f"Check `limitations` against the request. To price other quantities or processes, "
                            f"{_file_ref()} to compare_processes; for several parts, use plan_project; to find a shop, "
                            "find_makers, then request_quotes (sends nothing).",
@@ -255,6 +260,8 @@ def _guided(fn):
         r = fn(*args, **kwargs)
         if isinstance(r, dict) and "error" not in r and "next_step" not in r:
             r["next_step"] = _FIX.format(tool=name) if _blocked(r) else _NEXT[name]()
+            if name in _ONE_PART:
+                r["next_step"] += " " + _SEVERAL
         return r
 
     return wrapper
@@ -309,6 +316,7 @@ def start_here() -> dict:
             "a hole, slot or cutout on an existing part": "the `features` argument, or edit_part on a STEP",
             "several parts or an assembly": "plan_project once with all of them (split_assembly splits a STEP "
                                             "assembly first); check_assembly for fit",
+            "the user changed a part and wants to know if it is fixed": "compare_versions with the old and new file",
             "the user has a quote from a shop": "check_quote: is the price fair for the part",
             "the user prints at home": "check_part with process fdm and their printer (see printers): judged "
                                        "against its build volume and nozzle; find_makers only if it will not print",
@@ -574,7 +582,8 @@ def check_part(
     callouts: Callouts = None,
     printer: Printer = None,
 ) -> dict:
-    """Advisory manufacturability check of any STEP file for one process
+    """Use for ONE part; for several parts use plan_project, which checks and prices them all in one call.
+    Advisory manufacturability check of any STEP file for one process
     (cnc_milling, cnc_turning, laser_cut_bend, sls_mjf, fdm). Never edits the design. An STL or 3MF mesh works
     for fdm and sls_mjf (walls, overhangs, voids, size, closed mesh); machining and laser need STEP.
     Issues carry code, severity, message, fix and location_mm (model coordinates) so you can find and fix them:
@@ -907,6 +916,23 @@ def _quantity(q: Any) -> tuple[int, dict | None]:
 MESH_TOOLS = "check_part, compare_processes and estimate_cost"
 
 
+def _solid_from_closed_shells(shapes: list[cq.Shape]) -> cq.Shape | None:
+    """A solid from a STEP that holds only surfaces, when they are watertight. CadQuery's exporters write a part
+    whose last step was .shell() this way, and so do some CAD programs. None if any surface is open."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopoDS import TopoDS
+
+    from fabrouter import mesh
+
+    shells = [TopoDS.Shell_s(sh.wrapped) for s in shapes for sh in s.Shells()]
+    if not shells or not all(BRep_Tool.IsClosed_s(sh) for sh in shells):
+        return None
+    try:
+        return mesh._solid_from_shells(shells)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _import_step(path: str, allow_mesh: bool = False) -> tuple[cq.Shape | None, dict | None]:
     from fabrouter import mesh
 
@@ -923,8 +949,11 @@ def _import_step(path: str, allow_mesh: bool = False) -> tuple[cq.Shape | None, 
         shapes = [o for o in cq.importers.importStep(path).vals() if isinstance(o, cq.Shape)]
     except Exception:
         return None, {"error": "could not read the STEP data", "fix": "export the part again as STEP (AP214/AP242)"}
-    if not shapes or not any(sh.Solids() for sh in shapes):
-        return None, {"error": "the STEP file contains no solid", "fix": "export the part as a solid body"}
+    if not any(sh.Solids() for sh in shapes):
+        solid = _solid_from_closed_shells(shapes)
+        if solid is None:
+            return None, {"error": "the STEP file contains no solid", "fix": "export the part as a solid body"}
+        return solid, None
     return (shapes[0] if len(shapes) == 1 else cq.Compound.makeCompound(shapes)), None
 
 
@@ -2017,6 +2046,135 @@ def render_views(
                 bbox_mm=[round(bb.xlen, 2), round(bb.ylen, 2), round(bb.zlen, 2)],
                 summary=f"6 views of a {bb.xlen:.1f} x {bb.ylen:.1f} x {bb.zlen:.1f} mm part; section normal to "
                         f"{section_axis} at {info.get('section_at_mm', '?')} mm.")
+
+
+def _version_check(shape: cq.Shape, process: str, q: int, country: str, material: str | None,
+                   tolerance_mm: float | None, thickness_mm: float | None, prn: Any) -> tuple[dict, dict | None]:
+    report = checker.check(shape, process, tolerance_mm, thickness=thickness_mm, material=material, printer=prn)
+    th = thickness_mm if process == "laser_cut_bend" else None
+    return report, _price(shape, process, q, country, material, report, th)
+
+
+@server.tool(title='Compare two versions of a part',
+             annotations=_hints('Compare two versions of a part', read_only=False, idempotent=True))
+@_guided
+def compare_versions(
+    before_step_path: StepPath = None,
+    after_step_path: StepPath = None,
+    before_step_base64: StepBase64 = None,
+    after_step_base64: StepBase64 = None,
+    before_step_url: StepUrl = None,
+    after_step_url: StepUrl = None,
+    process: ProcessAuto = "auto",
+    material: Material = None,
+    quantity: Quantity = 1,
+    country: Country = "US",
+    tolerance_mm: Tolerance = None,
+    thickness_mm: Thickness = None,
+    printer: Printer = None,
+    name: PartName = "part",
+    out_dir: OutDir = None,
+) -> dict:
+    """Use after changing a part: did the change fix it? Checks and prices the old and the new version the same way
+    and returns only what moved: issues `fixed`, `new` and `remaining` (with fixes), the price change, and the shape
+    change (size, volume, holes added, removed or resized). `files.changes_png` shows the new version with added
+    material in green and removed material in red. Send both versions: FabRouter keeps no history of designs
+    (hosted: about 4 MB for the two files together).
+    process="auto" picks the process for the new version and uses it for both. STL and 3MF meshes work for fdm and
+    sls_mjf, without the shape change. printer (fdm): the home printer to check against."""
+    from fabrouter import compare, printers
+
+    if process != "auto" and process not in checker.PROCESS_RULES:
+        return {"error": f"process must be 'auto' or one of {sorted(checker.PROCESS_RULES)}"}
+    prn, perr = printers.resolve(printer)
+    if perr:
+        return perr
+    if prn and process == "auto":
+        process = "fdm"
+    if prn and process != "fdm":
+        return {"error": "printer only applies to process fdm",
+                "fix": "Use process=\"fdm\", or leave printer out for a print service's limits."}
+    q, qerr = _quantity(quantity)
+    if qerr:
+        return qerr
+    conflict = _material_conflict(material, process)
+    if conflict:
+        return conflict
+    shapes = []
+    for which, args in (("before", (before_step_path, before_step_base64, before_step_url)),
+                        ("after", (after_step_path, after_step_base64, after_step_url))):
+        shape, err = _load_step(*args, allow_mesh=True)
+        if err:
+            return {**err, "error": f"{which}: {err['error']}"}
+        shapes.append(shape)
+    old, new = shapes
+    is_mesh = any(getattr(s, "_fr_mesh", None) is not None for s in shapes)
+    why = None
+    if process == "auto":
+        ranked = _rank_processes(new, tolerance_mm, thickness_mm, None, q, country, material)
+        process, why = ranked["closest"], ranked["why"]
+
+    notes: list[str] = []
+    shift = [0.0, 0.0, 0.0]
+    shape_diff: dict | None = None
+    files: dict[str, str] = {}
+    file_id = None
+    stem = _safe_name(name)
+    if is_mesh:
+        notes.append("The shape change needs STEP for both versions; a mesh is only checked and priced.")
+    elif len(old.Faces()) + len(new.Faces()) > compare.MAX_FACES:
+        notes.append(f"Shape change left out: the two versions have over {compare.MAX_FACES} faces together.")
+    else:
+        try:
+            moved, shift = compare.align(old, new)
+            shape_diff, gained, lost = compare.shape_changes(moved, new)
+            if any(shift):
+                notes.append(f"The model moved by {shift} mm between versions; that is not counted as a change.")
+            if not shape_diff["identical"]:
+                out, file_id = _out_dir(out_dir)
+                path = out / f"{stem}_changes.png"
+                compare.write_png(moved, new, gained, lost, str(path))
+                files = {"changes_png": str(path)}
+        except Exception as e:  # noqa: BLE001 -- odd solids break booleans; the checks and prices still stand
+            shape_diff, files, shift = None, {}, [0.0, 0.0, 0.0]
+            notes.append(f"The shape change could not be worked out ({type(e).__name__}).")
+
+    opts = (process, q, country, material, tolerance_mm, thickness_mm, prn)
+    (r0, p0), (r1, p1) = _version_check(old, *opts), _version_check(new, *opts)
+    issues = compare.issue_changes(r0["issues"], r1["issues"], shift)
+
+    price = None
+    if p0 and p1:
+        m0, m1 = _mid(p0["unit_price"]), _mid(p1["unit_price"])
+        price = dict(currency=p1["currency"], quantity=q, material=p1["material"],
+                     unit_price_before=p0["unit_price"], unit_price_after=p1["unit_price"],
+                     change_pct=round(100 * (m1 - m0) / m0, 1) if m0 else None)
+    errs = [sum(i["severity"] == "error" for i in r["issues"]) for r in (r0, r1)]
+    if r1["ok"] and not r0["ok"]:
+        verdict = f"now passes the {process} check"
+    elif r0["ok"] and not r1["ok"]:
+        verdict = f"passed the {process} check before, and now fails it"
+    elif r1["ok"]:
+        verdict = f"still passes the {process} check"
+    else:
+        verdict = f"still fails the {process} check ({errs[0]} -> {errs[1]} error{'s' if errs[1] != 1 else ''})"
+
+    def codes(rows: list[dict]) -> str:
+        return ", ".join(sorted({i["code"] for i in rows}))
+
+    summary = f"{stem}: {verdict}"
+    if shape_diff and shape_diff["identical"]:
+        summary += "; the two versions have the same shape"
+    for label, rows in (("fixed", issues["fixed"]), ("new", issues["new"])):
+        if rows:
+            summary += f"; {label}: {codes(rows)}"
+    if price and price["change_pct"] is not None:
+        c = price["change_pct"]
+        summary += "; estimated price " + ("unchanged" if abs(c) < 0.5 else f"{'up' if c > 0 else 'down'} {abs(c):g}%")
+    return dict(summary=summary + ".", ok=r1["ok"], ok_before=r0["ok"], process=process,
+                **({"why": why} if why else {}), errors=dict(before=errs[0], after=errs[1]), **issues,
+                price=price, shape_change=shape_diff, files=_publish(files, file_id) if files else {},
+                **({"notes": notes} if notes else {}))
 
 
 @server.tool(title='List the hardware a part needs',

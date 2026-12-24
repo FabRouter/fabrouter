@@ -154,6 +154,7 @@ The hosted server does not run code. It makes new parts from the templates, or f
 | `estimate_cost` | Instant rough price range for any STEP part (per part and order, USD/EUR/INR by country) with the cost breakdown, cost drivers and lead time. A cost model, not a quote |
 | `check_part` | Full located check of any STEP file for `cnc_milling`, `cnc_turning`, `laser_cut_bend`, `sls_mjf`, `fdm` or `injection_moulding` (pull direction, undercuts and side actions, draft, thick or uneven walls). STL and 3MF meshes work for `fdm` and `sls_mjf` (also in `estimate_cost` and `compare_processes`). For home printing, pass `printer` (e.g. `"Bambu Lab A1"`) to check `fdm` against that printer's build volume and nozzle |
 | `compare_processes` | Checks a STEP against every process, estimates each one it passes and recommends the cheapest for your quantity and country |
+| `compare_versions` | Changed a part? Checks and prices the old and new version the same way: issues fixed, new and still there, the price change, and a picture with added material in green and removed in red |
 | `make_drawing` | Dimensioned PDF shop drawing for any STEP |
 | `check_quote` | Is a shop's quote fair? Compares it with the cost model for the same part and explains the gap, with questions to ask the shop |
 | `suggest_tolerances` | Which features need a tight tolerance and which a general one covers: ISO 2768 class, thread and fit callouts per hole, and what a blanket tight tolerance adds to the price |

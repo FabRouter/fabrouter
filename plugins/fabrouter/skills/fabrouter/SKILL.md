@@ -44,11 +44,13 @@ https://github.com/FabRouter/fabrouter/blob/main/docs/agent-setup.md
 | A template/STEP missing a hole, slot or pocket | `design_part`'s/`plan_project`'s `features`, or `edit_part` on a STEP -- no code needed, works hosted |
 | Their own STEP file | `check_part` (send `step_base64`; pass a STEP link FabRouter returned as `step_url`) |
 | Custom geometry and a local install | `build_part` with CadQuery/build123d code that assigns `result` (see the `fabrouter-dfm` skill) |
-| Two or more parts, or a whole build | `plan_project` once with every part |
+| Two or more parts, or a whole build | `plan_project` once with every part, not `check_part` on each |
 | Parts that pass and a wish for real prices | `request_quotes` (see the `fabrouter-quote-pack` skill) |
 
 Then, as needed:
 - `compare_processes`: checks and prices one part on every process and recommends one.
+- `compare_versions`: after a change, what it fixed, what it broke and how the price moved. Send the
+  old and the new file.
 - `estimate_cost`: price for one process, with price breaks and what drives the cost.
 - `make_drawing`: an A3 PDF shop drawing for any STEP.
 - `check_assembly`: collisions, too-tight gaps and floating parts across several STEPs.
