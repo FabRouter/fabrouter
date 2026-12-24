@@ -34,11 +34,11 @@
 
   <h2>The short version</h2>
   <ul>
-    <li>Checks, drawings and price estimates need no account and no personal details. We ask for your name and email only if you ask us to get quotes and handle an order (India only).</li>
-    <li>Your designs are not kept, unless you ask us to get quotes. A STEP file you send is read to answer the request and then deleted.</li>
+    <li>Checks, drawings and price estimates need no account and no personal details. The hosted server never asks for your name or email.</li>
+    <li>Your designs are not kept. A STEP file you send is read to answer the request and then deleted.</li>
     <li>Files the server makes for you (STEP, STL, PDF drawings, DXF, quote packs) are stored for up to two days so you can download them, then deleted automatically.</li>
     <li>We never sell what you send or train models on it, and we share it only as described on this page.</li>
-    <li>Your files go to a manufacturer or quoting service only when you ask for that.</li>
+    <li>The hosted server never sends your files to a manufacturer or quoting service.</li>
   </ul>
 
   <h2>What we receive and how long we keep it</h2>
@@ -60,7 +60,8 @@
   </table>
 
   <h2 id="orders">Quotes and orders</h2>
-  <p>These two tools send data out, and only when you ask for them.</p>
+  <p>These two tools send data out, and only when you ask for them. Neither is available on the hosted server or in the web app
+  today: they exist only in the copy of FabRouter you run yourself.</p>
   <ul>
     <li><b>Asking us to get quotes (<code>request_order</code>, India only).</b> We receive your name, email, delivery city and
     PIN code, company and GSTIN if you give them, your notes, and the part files, drawings and quote sheet. If you go on to
@@ -68,7 +69,7 @@
     Partner shops then get the files, quantities, materials, notes, delivery city and PIN code, but not your name, email, company
     or GSTIN. If you pay for an order, the shop making it also gets the delivery name, address and phone number. Part files are deleted after 180 days and raw emails after 30 days; order records are kept for our accounts. A
     shop's reply that our software can't read may be passed to Anthropic's API to pick out the prices.</li>
-    <li><b>Live prices (<code>live_quotes</code>, only when you run FabRouter yourself).</b> Your part file and options go to the quoting services you name, under
+    <li><b>Live prices (<code>live_quotes</code>).</b> Your part file and options go to the quoting services you name, under
     their own privacy policies.</li>
   </ul>
   <p>To have your order data deleted sooner, write to
@@ -76,8 +77,8 @@
 
   <h2>Who processes it</h2>
   <p>Requests pass through Cloudflare (network and rate limiting) and run on Amazon Web Services (AWS Lambda and S3,
-  ap-southeast-2). Both act as our service providers. Order emails and records are
-  also handled on AWS, and Razorpay handles payments when you pay online. We use no advertising or tracking cookies.</p>
+  ap-southeast-2). Both act as our service providers. For orders, emails and
+  records are also handled on AWS, and Razorpay handles online payments. We use no advertising or tracking cookies.</p>
 
   <h2>Your design stays yours</h2>
   <p>We claim no rights in anything you send or anything the server generates from it. FabRouter's checks and price
