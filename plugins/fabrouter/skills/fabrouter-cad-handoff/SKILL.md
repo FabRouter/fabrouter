@@ -99,7 +99,7 @@ From `src/fabrouter/mesh.py`, for an STL/3MF export specifically:
 
 1. Never edit the geometry FabRouter is handed, and never tell the person FabRouter "fixed" a
    part -- it only locates problems with a `fix` for *them* to apply in the CAD tool.
-2. Re-export after every fix. A `check_part` result describes the file you sent, not the model as
+2. Re-export after every fix, and keep the old file: `compare_versions` shows what the fix changed. A `check_part` result describes the file you sent, not the model as
    it now stands in the other server.
 3. If the source tool has no export tool, say so and use its code-execution tool -- don't guess
    at an export tool name that isn't in the connected session's tool list.
