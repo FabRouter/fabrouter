@@ -163,3 +163,23 @@ def write_png(a: cq.Shape, b: cq.Shape, gained: cq.Shape | None, lost: cq.Shape 
     with open(path, "wb") as fh:
         fh.write(preview.png_bytes(img))
     return views
+
+
+def describe(old: cq.Shape, new: cq.Shape, png_path: str) -> tuple[dict[str, Any] | None, list[float], str | None,
+                                                                   list[str]]:
+    """(what changed in the shape, how far the model moved, the picture if anything changed, notes). Never raises:
+    odd solids break booleans, and then the checks and prices still stand."""
+    if len(old.Faces()) + len(new.Faces()) > MAX_FACES:
+        return None, [0.0, 0.0, 0.0], None, [
+            f"Shape change left out: the two versions have over {MAX_FACES} faces together."]
+    try:
+        moved, shift = align(old, new)
+        diff, gained, lost = shape_changes(moved, new)
+        notes = [f"The model moved by {shift} mm between versions; that is not counted as a change."] \
+            if any(shift) else []
+        if diff["identical"]:
+            return diff, shift, None, notes
+        write_png(moved, new, gained, lost, png_path)
+        return diff, shift, png_path, notes
+    except Exception as e:  # noqa: BLE001
+        return None, [0.0, 0.0, 0.0], None, [f"The shape change could not be worked out ({type(e).__name__})."]

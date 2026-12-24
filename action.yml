@@ -1,0 +1,79 @@
+name: FabRouter parts check
+description: Checks the CAD parts a pull request changes, and comments whether they can be made and what they now cost.
+author: FabRouter
+branding:
+  icon: box
+  color: orange
+
+inputs:
+  country:
+    description: For STEP files outside a project file, the country the parts are needed in (2 letters). Sets the currency.
+    default: US
+  quantity:
+    description: For STEP files outside a project file, how many of each.
+    default: "1"
+  process:
+    description: For STEP files outside a project file, auto, cnc_milling, cnc_turning, laser_cut_bend, sls_mjf, fdm or injection_moulding.
+    default: auto
+  material:
+    description: For STEP files outside a project file, e.g. "aluminium 6061".
+    default: ""
+  fail-on:
+    description: When to fail the check. never (default, only comment), new (this change breaks a part) or any (some part can't be made).
+    default: never
+  comment:
+    description: Comment on the pull request (true or false). Needs the permission pull-requests write.
+    default: "true"
+  github-token:
+    description: Token used for the comment.
+    default: ${{ github.token }}
+
+outputs:
+  changed:
+    description: How many parts changed.
+    value: ${{ steps.check.outputs.changed }}
+  failing:
+    description: How many parts can't be made as drawn.
+    value: ${{ steps.check.outputs.failing }}
+  new-failures:
+    description: How many of those this change broke.
+    value: ${{ steps.check.outputs.new_failures }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install FabRouter
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/scripts/action/install.sh"
+    - name: Check the parts
+      id: check
+      shell: bash
+      env:
+        PR_BASE: ${{ github.event.pull_request.base.sha }}
+        IN_COUNTRY: ${{ inputs.country }}
+        IN_QUANTITY: ${{ inputs.quantity }}
+        IN_PROCESS: ${{ inputs.process }}
+        IN_MATERIAL: ${{ inputs.material }}
+        IN_FAIL_ON: ${{ inputs.fail-on }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/action/check.sh"
+    - name: Keep the files
+      id: files
+      if: steps.check.outputs.has_files == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: fabrouter-parts
+        path: |
+          ${{ steps.check.outputs.out }}/files
+          !${{ steps.check.outputs.out }}/files/**/before/**
+        overwrite: true
+    - name: Report
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        OUT: ${{ steps.check.outputs.out }}
+        FILES_URL: ${{ steps.files.outputs.artifact-url }}
+        CHANGED: ${{ steps.check.outputs.changed }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        IN_COMMENT: ${{ inputs.comment }}
+        RESULT: ${{ steps.check.outputs.result }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/action/report.sh"
