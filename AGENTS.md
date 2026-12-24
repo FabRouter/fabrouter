@@ -33,6 +33,8 @@ llms.txt           tool and template reference for agents
 server.json        MCP Registry entry
 .claude-plugin/marketplace.json    Claude Code / skills.sh marketplace
 .agents/plugins/marketplace.json   Codex marketplace
+.cursor-plugin/marketplace.json    Cursor marketplace
+llms-install.md                    install steps for Cline and other agents
 gemini-extension.json              Gemini CLI extension (hosted server + context)
 plugins/fabrouter/                 the plugin: manifests, .mcp.json, skills/, assets/
 docs/agent-setup.md                setup guide written for agents
@@ -59,6 +61,7 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 The version must match everywhere it appears: `pyproject.toml`, `src/fabrouter/__init__.py`,
 `server.json` (twice), and the plugin manifests (`.claude-plugin/marketplace.json`,
 `plugins/fabrouter/.claude-plugin/plugin.json`, `plugins/fabrouter/.codex-plugin/plugin.json`,
+`.cursor-plugin/marketplace.json`, `plugins/fabrouter/.cursor-plugin/plugin.json`,
 `gemini-extension.json`, and the skills' `metadata.version`). `tests/test_docs.py` checks them.
 
 A GitHub release publishes to PyPI (`publish.yml`); once PyPI has it, `mcp-registry.yml`
