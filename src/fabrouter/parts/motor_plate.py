@@ -11,6 +11,8 @@ Set frame=1 for a plain plate (4 corner holes only, no motor bore or NEMA screw 
 
 from __future__ import annotations
 
+import math
+
 import cadquery as cq
 
 from fabrouter.checker import _min_hole_ratio
@@ -60,7 +62,9 @@ def make(**overrides: float) -> cq.Workplane:
     inset = p["mount_hole_inset"]
     if inset - p["mount_hole_dia"] / 2 < t:
         raise ValueError(
-            "mount_hole_inset too small: keep hole edge >= thickness from plate edge"
+            f"mount_hole_inset is {inset:g} mm, too small for a {t:g} mm plate: set it to at least "
+            f"{math.ceil((t + p['mount_hole_dia'] / 2) * 100) / 100:g} mm, so the hole edge stays one plate "
+            "thickness from the plate edge"
         )
     plate = cq.Workplane("XY").box(W, H, t, centered=(True, True, False))
     if p["corner_radius"] > 0:
