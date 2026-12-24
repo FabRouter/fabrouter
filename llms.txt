@@ -4,7 +4,7 @@
 
 Install: `pip install fabrouter`, then `claude mcp add fabrouter -- fabrouter` (stdio). Hosted mode: `fabrouter --http` serves streamable HTTP at `/mcp`.
 
-Hosted server (no account or key): `https://fabrouter.vbottechnologies.com/mcp`. Agents setting FabRouter up: follow https://github.com/FabRouter/fabrouter/blob/main/docs/agent-setup.md. `fabrouter add --client <id>` writes the MCP config for Claude Code, Codex, Gemini CLI, Cursor, VS Code, Windsurf, opencode or Claude Desktop (`--local` for the local server). Codex should use `--local`: it writes its own CAD code, and only the local server runs it (`build_part`). Plugin and skills: `claude plugin marketplace add FabRouter/fabrouter`, or `npx skills add FabRouter/fabrouter`.
+Hosted server (no account or key): `https://fabrouter.vbottechnologies.com/mcp`. Agents setting FabRouter up: follow https://github.com/FabRouter/fabrouter/blob/main/docs/agent-setup.md. `fabrouter add --client <id>` writes the MCP config for Claude Code, Codex, Gemini CLI, Grok Build (formerly Cursor), VS Code, Windsurf, opencode or Claude Desktop (`--local` for the local server). Codex should use `--local`: it writes its own CAD code, and only the local server runs it (`build_part`). Plugin and skills: `claude plugin marketplace add FabRouter/fabrouter`, or `npx skills add FabRouter/fabrouter`.
 
 All dimensions are millimetres. Every result starts with a one-line `summary` you can show the user as is. Checks are advisory: FabRouter never edits geometry, and the design stays the user's responsibility.
 
