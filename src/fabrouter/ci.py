@@ -384,7 +384,7 @@ def markdown(groups: list[Group], files_url: str | None = None) -> str:
             out.append("")
         same = len(g.parts) - len(rows)
         if same:
-            out += [f"{same} other part{'s' if same > 1 else ''} did not change.", ""]
+            out += [f"{same}{' other' if rows else ''} part{'s' if same > 1 else ''} did not change.", ""]
         total = _order_line(g)
         if total:
             out += [total, ""]

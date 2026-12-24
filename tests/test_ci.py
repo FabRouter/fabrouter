@@ -123,7 +123,7 @@ def test_nothing_changed(repo: pathlib.Path) -> None:
     for side in ("old", "new"):
         _project(repo / side, [dict(name="a", template="standoff")])
     code, text, n = _run(repo)
-    assert code == 0 and n["changed"] == 0 and "0 parts changed" in text and "| a |" not in text
+    assert code == 0 and n["changed"] == 0 and "0 parts changed" in text and "| a |" not in text and "\n1 part did not change" in text
 
 
 def test_without_a_base_everything_is_listed(repo: pathlib.Path) -> None:
