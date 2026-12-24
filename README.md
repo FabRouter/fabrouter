@@ -5,6 +5,8 @@
 
 **Your agent designs it. FabRouter makes it shop-ready.**
 
+![You ask your AI agent for 10 motor plates and 40 standoffs; FabRouter designs the plate, checks it for laser cutting, and prices the whole order](https://raw.githubusercontent.com/FabRouter/fabrouter/main/docs/images/demo.gif)
+
 **No agent? Try it in your browser:** [fabrouter.vbottechnologies.com/app](https://fabrouter.vbottechnologies.com/app). Drop a STEP file (or a whole assembly) and get checks, a shop drawing, a price range, tolerances, the hardware list and shops that ship to you. No CAD file? Pick a part there (Raspberry Pi case, electronics box, motor plate, brackets, spacers, knobs), set the sizes and share the link. Free, no sign-up.
 
 FabRouter gives AI agents (Claude Code, Grok Build (formerly Cursor), Codex, ChatGPT and others) what they need to turn a prompt into a real part:
