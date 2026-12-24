@@ -51,9 +51,12 @@ def test_plugin_manifests_match_package_and_skills_exist():
     market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
     assert market["version"] == __version__
     plugin_dir = ROOT / market["plugins"][0]["source"]
-    for manifest in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
+    for manifest in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json"):
         assert json.loads((plugin_dir / manifest).read_text())["version"] == __version__
     assert json.loads((ROOT / "gemini-extension.json").read_text())["version"] == __version__
+    cursor = json.loads((ROOT / ".cursor-plugin/marketplace.json").read_text())
+    assert cursor["metadata"]["version"] == __version__
+    assert (ROOT / cursor["plugins"][0]["source"] / ".cursor-plugin/plugin.json").is_file()
     for skill in market["plugins"][0]["skills"]:
         text = (plugin_dir / skill / "SKILL.md").read_text()
         front = text.split("---")[1]
