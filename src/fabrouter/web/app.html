@@ -327,6 +327,7 @@
 </div>
 
 <script>
+  const ORDERS = false;  // the server turns this on with FABROUTER_ORDERS=on
 (() => {
   "use strict";
   const $ = (s) => document.querySelector(s);
@@ -618,7 +619,7 @@
         `</div>`;
     }
     const orderable = parts.filter((p) => p.status === "ok" && p.files && p.files.step);
-    if (o.country === "IN" && orderable.length && orderable.length === parts.length) {
+    if (ORDERS && o.country === "IN" && orderable.length && orderable.length === parts.length) {
       h += `<form class="buy" id="order" novalidate>
         <div class="order-head"><div><div class="label">Order it · India</div><h2>Get real quotes, without the emails</h2>
         <p>We ask shops that make ${parts.length > 1 ? "these parts" : "this part"} for quotes and email you each one, with a link to accept and pay. Nothing goes to a shop until you click the confirmation link we email you.</p></div></div>
@@ -635,6 +636,8 @@
         <div class="go order-go"><button type="submit">Request quotes</button></div>
         <div class="order-out" role="status" aria-live="polite"></div>
       </form>`;
+    } else if (!ORDERS) {
+      h += `<p class="note">Upload the STEP and the PDF drawing on a shop's own site to get a real quote. ${esc(ec.note || "")}</p>`;
     } else if (o.country !== "IN") {
       h += `<p class="note">Ordering through FabRouter is India only for now. Upload the STEP and the PDF drawing on a shop's own site to get a real quote. ${esc(ec.note || "")}</p>`;
     } else {

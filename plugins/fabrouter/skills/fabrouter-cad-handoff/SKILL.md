@@ -10,7 +10,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: VBOT Technologies
-  version: "0.3.26"
+  version: "0.3.27"
 ---
 
 # Handing a model from another CAD MCP to FabRouter

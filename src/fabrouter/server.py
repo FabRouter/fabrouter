@@ -2850,7 +2850,10 @@ _WEB_APP = pathlib.Path(__file__).with_name("web") / "app.html"
 @server.custom_route("/app", methods=["GET"])
 async def web_app(request: Request) -> Response:
     """The free web app: a page that calls this server's own tools over /mcp, for people without an MCP client."""
-    return Response(_WEB_APP.read_text(encoding="utf-8"), media_type="text/html; charset=utf-8",
+    page = _WEB_APP.read_text(encoding="utf-8")
+    if HOSTED.get("orders"):
+        page = page.replace("const ORDERS = false;", "const ORDERS = true;", 1)
+    return Response(page, media_type="text/html; charset=utf-8",
                     headers={"Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff",
                              "Referrer-Policy": "strict-origin-when-cross-origin"})
 
@@ -3510,6 +3513,13 @@ def live_quotes(
     )
 
 
+def _remove_order_tools() -> None:
+    """Ordering is off on an HTTP server unless FABROUTER_ORDERS=on: no partner shop takes orders yet, so a request
+    would collect someone's name and email and reach no shop."""
+    for name in ("request_order", "order_status"):
+        server.remove_tool(name)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(
         prog="fabrouter",
@@ -3545,7 +3555,10 @@ def main() -> None:
         files_dir=files_dir,
         public_url=a.public_url or f"http://{a.host}:{a.port}",
         bucket=a.files_bucket,
+        orders=os.environ.get("FABROUTER_ORDERS") == "on",
     )
+    if not HOSTED["orders"]:
+        _remove_order_tools()
     server._lowlevel_server.instructions = HOSTED_INSTRUCTIONS
     import uvicorn
 
