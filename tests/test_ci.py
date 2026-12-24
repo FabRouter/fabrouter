@@ -90,6 +90,17 @@ def test_added_removed_and_broken_parts(repo: pathlib.Path) -> None:
     assert "**Could not be built**" in text and "unknown template" in text
 
 
+def test_changed_settings_are_named(repo: pathlib.Path) -> None:
+    for side, t in (("old", 3), ("new", 4)):
+        params = dict(thickness=t) | ({"mount_hole_inset": 6.25} if side == "new" else {})
+        _project(repo / side, [dict(name="ok", template="motor_plate", parameters=params),
+                               dict(name="bad", template="motor_plate", parameters=dict(thickness=t))])
+    _, text, n = _run(repo)
+    assert n["new_failures"] == 1
+    assert re.search(r"\| ok \| Yes.*thickness 3 → 4; mount\\_hole\\_inset default → 6.25", text)
+    assert re.search(r"\| bad \| \*\*Could not be built\*\*\. It could before.*thickness 3 → 4 \|", text)
+
+
 def test_step_files_need_no_project(repo: pathlib.Path) -> None:
     for side, dia in (("old", 6.0), ("new", 8.0)):
         _plate(repo / side / "bracket.STEP", dia)

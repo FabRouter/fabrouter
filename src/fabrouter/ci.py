@@ -38,6 +38,7 @@ class Part:
     issues: dict[str, list[dict]] = field(default_factory=lambda: dict(fixed=[], new=[], remaining=[]))
     shape: dict | None = None
     notes: list[str] = field(default_factory=list)
+    settings: list[str] = field(default_factory=list)  # what changed in the project file, e.g. "thickness 3 → 2"
 
 
 @dataclass
@@ -93,6 +94,20 @@ def _keys(specs: list[Any]) -> list[tuple[str, int]]:
         out.append((name, seen.get(name, 0)))
         seen[name] = seen.get(name, 0) + 1
     return out
+
+
+def _settings(old: Any, new: Any) -> list[str]:
+    """What the project file changed about a part, beyond what the table already says (quantity, material)."""
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return []
+    out = []
+    if old.get("template") != new.get("template") and old.get("template") and new.get("template"):
+        out.append(f"template {_text(old['template'], 40)} → {_text(new['template'], 40)}")
+    a, b = (s.get("parameters") if isinstance(s.get("parameters"), dict) else {} for s in (old, new))
+    out += [f"{_text(k, 40)} {_text(a.get(k, 'default'), 40)} → {_text(b.get(k, 'default'), 40)}"
+            for k in dict.fromkeys([*a, *b]) if a.get(k) != b.get(k)]
+    out += [f"{_text(k, 40)} changed" for k in ("code", "features", "callouts") if old.get(k) != new.get(k)]
+    return out if len(out) <= 6 else [*out[:6], f"{len(out) - 6} more settings"]
 
 
 # ---------- checking ----------
@@ -165,7 +180,10 @@ def _group(title: str, head: dict, base: dict | None, out: pathlib.Path, labels:
     was = dict(zip(redo, old_rows))
     for i, (k, row, c) in enumerate(zip(keys, rows, changed)):
         label = labels[i] if labels else row["name"]
-        group.parts.append(_compare(label, was.get(k) if c else row, row, c, out))
+        part = _compare(label, was.get(k) if c else row, row, c, out)
+        if c and k in was:
+            part.settings = _settings(old[k], specs[i])
+        group.parts.append(part)
     group.parts += [Part(was[k]["name"], was[k], None, True) for k in gone]
     return group
 
@@ -244,7 +262,7 @@ def _verdict(p: Part) -> str:
     if p.after is None:
         return "Removed"
     if p.after["status"] == "error":
-        return "**Could not be built**"
+        return "**Could not be built**" + (". It could before" if p.before and p.before["status"] != "error" else "")
     now = f"**No** ({PROCESS_LABEL[p.after['process']]})" if _failed(p.after) \
         else f"Yes, {PROCESS_LABEL[p.after['process']]}"
     if p.before is None or not p.changed:
@@ -274,9 +292,9 @@ def _what_changed(p: Part) -> str:
         return "–"
     if p.before is None:
         return "new part"
+    bits = list(p.settings)
     if not p.before.get("check") or not p.after.get("check"):  # one of them could not be built
-        return "–"
-    bits = []
+        return "; ".join(bits) or "–"
     if p.before.get("process") and p.after.get("process") and p.before["process"] != p.after["process"]:
         bits.append(f"{PROCESS_LABEL[p.before['process']]} → {PROCESS_LABEL[p.after['process']]}")
     if p.before["quantity"] != p.after["quantity"]:
@@ -290,7 +308,7 @@ def _what_changed(p: Part) -> str:
         holes = p.shape["holes"]
         bits += [f"{len(holes[k])} hole{'s' if len(holes[k]) > 1 else ''} {k}" for k in ("added", "removed", "resized")
                  if holes[k]]
-        if not bits:
+        if a == b and not any(holes.values()):
             v = p.shape["volume_mm3"]["change_pct"]
             bits.append(f"volume {v:+g}%" if v else "shape changed")
     return "; ".join(bits) or "settings only"
