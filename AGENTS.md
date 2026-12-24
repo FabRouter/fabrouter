@@ -15,7 +15,8 @@ bundles FabRouter's agent skills with the hosted server.
 ```
 src/fabrouter/
   server.py        MCP tools (FastMCP); `main()` serves stdio or --http
-  cli.py           the `fabrouter` command: add/remove -> install.py, anything else -> server.main
+  cli.py           the `fabrouter` command: add/remove -> install.py, ci -> ci.py, anything else -> server.main
+  ci.py            `fabrouter ci`: what a change did to a repository's parts, as a report
   install.py       `fabrouter add/remove --client X`: writes agents' MCP configs (no heavy imports)
   checker.py       per-process rules (PROCESS_RULES) and the full check
   dfm.py           geometric checks: walls, corners, holes, overhangs, tool access, webs, voids
@@ -38,6 +39,7 @@ llms-install.md                    install steps for Cline and other agents
 gemini-extension.json              Gemini CLI extension (hosted server + context)
 plugins/fabrouter/                 the plugin: manifests, .mcp.json, skills/, assets/
 docs/agent-setup.md                setup guide written for agents
+action.yml, scripts/action/        GitHub Action: runs `fabrouter ci` on pull requests (docs/github-action.md)
 ```
 
 ## Working on it

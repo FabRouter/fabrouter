@@ -207,6 +207,19 @@ with the exact tool calls and what fails and why:
 See the `fabrouter-cad-handoff` skill for the general pattern (pick the format, export, hand off,
 never edit the model) when the other server isn't one of these two.
 
+## Check parts on every pull request
+
+Keep your designs on GitHub? Add the FabRouter action, and every pull request that changes a part gets a comment:
+can it still be made, what does it cost now, and what to fix. It runs inside your own GitHub job, so the design goes
+nowhere else.
+
+```yaml
+- uses: actions/checkout@v7
+- uses: FabRouter/fabrouter@main
+```
+
+Setup and options: [docs/github-action.md](docs/github-action.md).
+
 ## Command line
 
 ```bash

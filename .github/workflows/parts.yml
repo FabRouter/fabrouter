@@ -1,0 +1,23 @@
+# Our own use of the action in action.yml, on the example project and on changes to the action itself.
+name: Parts
+
+on:
+  pull_request:
+    paths:
+      - "docs/examples/**"
+      - "action.yml"
+      - "scripts/action/**"
+      - "src/fabrouter/ci.py"
+      - ".github/workflows/parts.yml"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  parts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./

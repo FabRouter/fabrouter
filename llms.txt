@@ -112,5 +112,6 @@ MCP prompts (starting points a client can show): `make_a_part(description, quant
 
 ## Docs
 
+- docs/github-action.md: a GitHub Action (`uses: FabRouter/fabrouter@main`) that comments on pull requests that change a part: still makeable, new price, what to fix. `fabrouter ci --base <folder>` does the same locally (after 0.3.27).
 - [README](https://github.com/FabRouter/fabrouter/blob/main/README.md)
 - [Contributing](https://github.com/FabRouter/fabrouter/blob/main/CONTRIBUTING.md)

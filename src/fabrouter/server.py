@@ -2132,22 +2132,10 @@ def compare_versions(
     stem = _safe_name(name)
     if is_mesh:
         notes.append("The shape change needs STEP for both versions; a mesh is only checked and priced.")
-    elif len(old.Faces()) + len(new.Faces()) > compare.MAX_FACES:
-        notes.append(f"Shape change left out: the two versions have over {compare.MAX_FACES} faces together.")
     else:
-        try:
-            moved, shift = compare.align(old, new)
-            shape_diff, gained, lost = compare.shape_changes(moved, new)
-            if any(shift):
-                notes.append(f"The model moved by {shift} mm between versions; that is not counted as a change.")
-            if not shape_diff["identical"]:
-                out, file_id = _out_dir(out_dir)
-                path = out / f"{stem}_changes.png"
-                compare.write_png(moved, new, gained, lost, str(path))
-                files = {"changes_png": str(path)}
-        except Exception as e:  # noqa: BLE001 -- odd solids break booleans; the checks and prices still stand
-            shape_diff, files, shift = None, {}, [0.0, 0.0, 0.0]
-            notes.append(f"The shape change could not be worked out ({type(e).__name__}).")
+        out, file_id = _out_dir(out_dir)
+        shape_diff, shift, png, notes = compare.describe(old, new, str(out / f"{stem}_changes.png"))
+        files = {"changes_png": png} if png else {}
 
     opts = (process, q, country, material, tolerance_mm, thickness_mm, prn)
     (r0, p0), (r1, p1) = _version_check(old, *opts), _version_check(new, *opts)
