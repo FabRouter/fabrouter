@@ -252,3 +252,10 @@ def test_cli_add_and_remove_need_no_cadquery(fake_home: pathlib.Path) -> None:
     run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     assert "would write" in run.stdout
+
+
+@pytest.mark.parametrize("name", ["cursor", "grok-build"])
+def test_grok_build_is_cursor_renamed(name, fake_home, capsys):
+    assert install.main(["add", "--client", name]) == 0
+    assert "Grok Build (formerly Cursor)" in capsys.readouterr().out
+    assert "fabrouter" in json.loads((fake_home / ".cursor" / "mcp.json").read_text())["mcpServers"]

@@ -36,18 +36,18 @@ fabrouter add --client <id> --dry-run # show the change, make none
 | Claude Code | `claude mcp add --transport http -s user fabrouter https://fabrouter.vbottechnologies.com/mcp` | Or the plugin, which adds skills too: `claude plugin marketplace add FabRouter/fabrouter` then `claude plugin install fabrouter@fabrouter` |
 | Codex | `codex mcp add fabrouter --url https://fabrouter.vbottechnologies.com/mcp` | **Prefer the local server:** `pip install fabrouter && fabrouter add --client codex --local`. Codex writes its own CadQuery/build123d code and only the local server runs it (`build_part`). Plugin: `codex plugin marketplace add https://github.com/FabRouter/fabrouter.git`, `codex plugin add fabrouter@fabrouter` |
 | Gemini CLI | `gemini mcp add -s user -t http fabrouter https://fabrouter.vbottechnologies.com/mcp` | Or the extension: `gemini extensions install https://github.com/FabRouter/fabrouter` |
-| Cursor | `fabrouter add --client cursor` | Writes `~/.cursor/mcp.json` (`--project .` for `.cursor/mcp.json`) |
+| Grok Build (formerly Cursor) | `fabrouter add --client cursor` | Writes `~/.cursor/mcp.json` (`--project .` for `.cursor/mcp.json`) |
 | VS Code (Copilot) | `fabrouter add --client vscode` | Or Command Palette → "MCP: Add Server" → HTTP → the URL |
 | Windsurf | `fabrouter add --client windsurf` | Writes `~/.codeium/windsurf/mcp_config.json` |
 | opencode | `fabrouter add --client opencode` | Writes `~/.config/opencode/opencode.json` |
-| Grok CLI | `grok mcp add --transport http fabrouter https://fabrouter.vbottechnologies.com/mcp` | grok.com: Connectors → New connector → Custom → the URL |
+| Grok Build in the terminal | `grok mcp add --transport http fabrouter https://fabrouter.vbottechnologies.com/mcp` | grok.com: Connectors → New connector → Custom → the URL |
 | Pi | `pi mcp add fabrouter --url https://fabrouter.vbottechnologies.com/mcp` | |
 | Hermes | `hermes config set mcp_servers.fabrouter.url https://fabrouter.vbottechnologies.com/mcp` | |
 | claude.ai, Claude Desktop | The person adds it: [FabRouter in the connector directory](https://claude.ai/directory/connectors/fabrouter), or Settings → Connectors → Add custom connector → the URL | `fabrouter add --client claude-desktop --local` adds the local server |
 | ChatGPT | The person adds it: chatgpt.com/plugins → + → Add custom MCP server → the URL, authentication none | |
 | Anything else | Use the URL as a streamable-HTTP MCP server, or run `fabrouter` (stdio) | |
 
-Skills for agents without a plugin system (Cursor, Copilot, Windsurf, Cline, Goose, Zed, Grok and
+Skills for agents without a plugin system (Grok Build (formerly Cursor), Copilot, Windsurf, Cline, Goose, Zed and
 others), from [skills.sh](https://skills.sh):
 
 ```bash
@@ -67,7 +67,7 @@ the step above wrote.
 One line, for example:
 
 - `✓ FabRouter connected (hosted). Try: "Design a NEMA 17 motor plate in 3 mm aluminium and price 10."`
-- `⚠ FabRouter added to Cursor's config; restart Cursor to load it.`
+- `⚠ FabRouter added to Grok Build (formerly Cursor)'s config; restart it to load it.`
 - `✗ Could not connect: <the error>. Next: <what the person should do>.`
 
 ## Using it

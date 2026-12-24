@@ -100,6 +100,9 @@ def _stdio(local: bool) -> dict[str, Any]:
     return {"command": local_command(), "args": []}
 
 
+# Cursor was renamed Grok Build in November 2026; it still reads ~/.cursor/mcp.json
+ALIASES = {"grok-build": "cursor"}
+
 CLIENTS: dict[str, Client] = {
     c.id: c
     for c in (
@@ -147,7 +150,7 @@ CLIENTS: dict[str, Client] = {
         ),
         Client(
             "cursor",
-            "Cursor",
+            "Grok Build (formerly Cursor)",
             config=lambda p: (p or home()) / ".cursor" / "mcp.json",
             entry=lambda local: _stdio(local) if local else {"url": HOSTED_URL},
             project_ok=True,
@@ -312,7 +315,7 @@ def remove(
 
 def listing() -> str:
     rows = [
-        f"  {c.id:<15} {c.label:<20} {'found' if c.detected() else '-'}"
+        f"  {c.id:<15} {c.label:<28} {'found' if c.detected() else '-'}"
         for c in CLIENTS.values()
     ]
     return "Clients (found = installed on this machine):\n" + "\n".join(rows)
@@ -343,7 +346,10 @@ def main(argv: list[str]) -> int:
         "and an AI agent.",
     )
     ap.add_argument(
-        "--client", choices=sorted(CLIENTS), help="the agent to configure (see --list)"
+        "--client",
+        choices=sorted(CLIENTS),
+        type=lambda c: ALIASES.get(c, c),
+        help="the agent to configure (see --list); grok-build is the same as cursor",
     )
     ap.add_argument(
         "--list", action="store_true", help="list clients and which are installed"

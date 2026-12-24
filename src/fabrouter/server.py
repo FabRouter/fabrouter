@@ -1,6 +1,6 @@
 """FabRouter MCP connector: agents design, check and find where to make parts.
 
-Local (stdio, for Claude Code / Cursor / Codex):  fabrouter
+Local (stdio, for Claude Code / Grok Build / Codex):  fabrouter
 Hosted (streamable HTTP at /mcp):                  fabrouter --http [--host 0.0.0.0] [--port 8000]
 
 Hosted mode never touches caller-supplied paths. Generated files go to a private directory and are

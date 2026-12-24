@@ -36,7 +36,7 @@ Gemini CLI:
 gemini extensions install https://github.com/FabRouter/fabrouter
 ```
 
-Skills only, for Cursor, Copilot, Windsurf, Cline, Goose, Zed, Grok and others
+Skills only, for Grok Build (formerly Cursor), Copilot, Windsurf, Cline, Goose, Zed and others
 ([skills.sh](https://skills.sh)):
 
 ```bash

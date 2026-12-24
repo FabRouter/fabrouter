@@ -7,7 +7,7 @@
 
 **No agent? Try it in your browser:** [fabrouter.vbottechnologies.com/app](https://fabrouter.vbottechnologies.com/app). Drop a STEP file (or a whole assembly) and get checks, a shop drawing, a price range, tolerances, the hardware list and shops that ship to you. No CAD file? Pick a part there (Raspberry Pi case, electronics box, motor plate, brackets, spacers, knobs), set the sizes and share the link. Free, no sign-up.
 
-FabRouter gives AI agents (Claude Code, Cursor, Codex, ChatGPT and others) what they need to turn a prompt into a real part:
+FabRouter gives AI agents (Claude Code, Grok Build (formerly Cursor), Codex, ChatGPT and others) what they need to turn a prompt into a real part:
 
 - **Build from your agent's own code**: CadQuery or build123d scripts become STEP, STL and a PDF drawing in one call.
 - **Check a quote you already have**: paste a shop's price and FabRouter says whether it is low, in range or high for that part, what explains it, and what to ask the shop.
@@ -47,12 +47,12 @@ Clients that show MCP prompts (Claude, VS Code and others) also list these as Fa
 
 ```bash
 pip install fabrouter
-fabrouter add --client claude-code --local   # or cursor, vscode, windsurf, codex, gemini, opencode, claude-desktop
+fabrouter add --client claude-code --local   # or cursor (Grok Build), vscode, windsurf, codex, gemini, opencode, claude-desktop
 ```
 
 `fabrouter add --list` shows the clients it can set up; `--dry-run` shows the change without making it, and `fabrouter remove --client X` undoes it. It keeps your other servers and backs up the config file first.
 
-[![Install in Cursor](https://img.shields.io/badge/Cursor-Install_MCP-black)](https://cursor.com/en/install-mcp?name=fabrouter&config=eyJjb21tYW5kIjogInV2eCIsICJhcmdzIjogWyJmYWJyb3V0ZXIiXX0=) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_MCP-0098FF)](https://insiders.vscode.dev/redirect/mcp/install?name=fabrouter&config=%7B%22command%22%3A%20%22uvx%22%2C%20%22args%22%3A%20%5B%22fabrouter%22%5D%7D)
+[![Install in Grok Build (formerly Cursor)](https://img.shields.io/badge/Grok_Build_%28formerly_Cursor%29-Install_MCP-black)](https://cursor.com/en/install-mcp?name=fabrouter&config=eyJjb21tYW5kIjogInV2eCIsICJhcmdzIjogWyJmYWJyb3V0ZXIiXX0=) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_MCP-0098FF)](https://insiders.vscode.dev/redirect/mcp/install?name=fabrouter&config=%7B%22command%22%3A%20%22uvx%22%2C%20%22args%22%3A%20%5B%22fabrouter%22%5D%7D)
 
 For other MCP clients, run `fabrouter` (stdio) or `fabrouter --http` (streamable HTTP on :8000). For clients that take a JSON config:
 
@@ -110,7 +110,7 @@ https://fabrouter.vbottechnologies.com/mcp
 | Claude Code | `claude mcp add --transport http fabrouter https://fabrouter.vbottechnologies.com/mcp` |
 | claude.ai and Claude Desktop | Settings → Connectors → Add custom connector, paste the URL, no sign-in |
 | ChatGPT | chatgpt.com/plugins → + → Add custom MCP server, paste the URL, authentication: none. Works with FabRouter's tools as they are (no `search`/`fetch` needed) |
-| Cursor | [![Install hosted in Cursor](https://img.shields.io/badge/Cursor-Add_hosted_server-black)](https://cursor.com/en/install-mcp?name=fabrouter-hosted&config=eyJ1cmwiOiAiaHR0cHM6Ly9mYWJyb3V0ZXIudmJvdHRlY2hub2xvZ2llcy5jb20vbWNwIn0%3D), or `{"url": "https://fabrouter.vbottechnologies.com/mcp"}` under `mcpServers` in `.cursor/mcp.json` |
+| Grok Build (formerly Cursor) | [![Install hosted in Grok Build (formerly Cursor)](https://img.shields.io/badge/Grok_Build_%28formerly_Cursor%29-Add_hosted_server-black)](https://cursor.com/en/install-mcp?name=fabrouter-hosted&config=eyJ1cmwiOiAiaHR0cHM6Ly9mYWJyb3V0ZXIudmJvdHRlY2hub2xvZ2llcy5jb20vbWNwIn0%3D), or `{"url": "https://fabrouter.vbottechnologies.com/mcp"}` under `mcpServers` in `.cursor/mcp.json` |
 | VS Code | `.vscode/mcp.json`: `{"servers": {"fabrouter": {"type": "http", "url": "https://fabrouter.vbottechnologies.com/mcp"}}}` |
 | Codex CLI | `codex mcp add fabrouter --url https://fabrouter.vbottechnologies.com/mcp` |
 | Gemini CLI | `gemini mcp add --transport http fabrouter https://fabrouter.vbottechnologies.com/mcp` (or `"httpUrl"` in `settings.json`) |
@@ -118,7 +118,7 @@ https://fabrouter.vbottechnologies.com/mcp
 | JetBrains AI Assistant | Settings → Tools → AI Assistant → Model Context Protocol → Add → HTTP: `{"mcpServers": {"fabrouter": {"url": "https://fabrouter.vbottechnologies.com/mcp"}}}` |
 | Goose | `goose run --with-streamable-http-extension https://fabrouter.vbottechnologies.com/mcp`, or add it as a Streamable HTTP extension in `goose configure` |
 | opencode | `fabrouter add --client opencode`, or `"fabrouter": {"type": "remote", "url": "https://fabrouter.vbottechnologies.com/mcp"}` under `mcp` in `opencode.json` |
-| Grok CLI | `grok mcp add --transport http fabrouter https://fabrouter.vbottechnologies.com/mcp` |
+| Grok Build in the terminal | `grok mcp add --transport http fabrouter https://fabrouter.vbottechnologies.com/mcp` |
 | Pi | `pi mcp add fabrouter --url https://fabrouter.vbottechnologies.com/mcp` |
 | Hermes | `hermes config set mcp_servers.fabrouter.url https://fabrouter.vbottechnologies.com/mcp` |
 | Browser-based clients | The server answers CORS, so web MCP inspectors and in-browser agents can connect directly |

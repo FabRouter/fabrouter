@@ -33,7 +33,7 @@ llms.txt           tool and template reference for agents
 server.json        MCP Registry entry
 .claude-plugin/marketplace.json    Claude Code / skills.sh marketplace
 .agents/plugins/marketplace.json   Codex marketplace
-.cursor-plugin/marketplace.json    Cursor marketplace
+.cursor-plugin/marketplace.json    Grok Build (formerly Cursor) marketplace
 llms-install.md                    install steps for Cline and other agents
 gemini-extension.json              Gemini CLI extension (hosted server + context)
 plugins/fabrouter/                 the plugin: manifests, .mcp.json, skills/, assets/
