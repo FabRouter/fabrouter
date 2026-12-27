@@ -333,6 +333,8 @@ def start_here() -> dict:
             "several parts or an assembly": "plan_project once with all of them (split_assembly splits a STEP "
                                             "assembly first); check_assembly for fit",
             "the user changed a part and wants to know if it is fixed": "compare_versions with the old and new file",
+            "the user has a saved project (.fabrouter.json)": "plan_project with its contents as project_file: the "
+                                                               "whole design comes back, ready to change or reorder",
             "the user has a quote from a shop": "check_quote: is the price fair for the part",
             "the user prints at home": "check_part with process fdm and their printer (see printers): judged "
                                        "against its build volume and nozzle; find_makers only if it will not print",
@@ -3797,6 +3799,8 @@ def _usage_line(tool: str, status: str, started: float, context: Any, result: An
         asked = _asked(arguments)
         if asked:
             line["asked"] = asked
+    if isinstance(arguments, dict) and arguments.get("project_file"):
+        line["saved"] = True  # a design from an earlier visit came back; nothing about it is logged
     if reason:
         line["reason"] = reason
     print(json.dumps(line), flush=True)

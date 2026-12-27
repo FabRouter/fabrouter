@@ -69,6 +69,14 @@ def test_coming_back_is_counted_without_an_id():
     assert "saved" not in server._hit_line({"kind": "view", "saved": "yes, 3 parts"})
 
 
+def test_the_page_keeps_parts_in_the_browser_and_saves_valid_project_files():
+    page = server._WEB_APP.read_text()
+    assert 'indexedDB.open("fabrouter"' in page and "Kept in this browser only" in page
+    assert server.PROJECT_SCHEMA in page and f"fabrouter: {server.PROJECT_FORMAT}, name: e.title" in page
+    assert "document.cookie" not in page
+    assert '"compare_versions"' in page and "whatChanged" in page
+
+
 def test_results_page_asks_was_this_useful():
     from fabrouter.server import _WEB_APP
 

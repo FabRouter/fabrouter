@@ -1,5 +1,6 @@
 """The FabRouter project file: the schema, the documented example, and plan_project reading it."""
 
+import asyncio
 import base64
 import json
 import pathlib
@@ -196,6 +197,13 @@ def test_local_project_points_at_the_persons_own_cad_file(tmp_path):
     r = server.plan_project(parts=[{"name": "block", "step_base64": data}], country="US", out_dir=str(tmp_path / "o2"))
     assert _saved(r)["parts"][0]["step_path"] == "block_source.step"
     assert _facts(server.plan_project(project_file=r["project_file"])) == _facts(r)
+
+
+def test_a_returning_design_is_counted_and_nothing_more(hosted, capsys):
+    doc = {"fabrouter": 1, "name": "Zyxcorp pump", "country": "IN", "parts": [{"name": "zyxcorp", "spec": COLLAR}]}
+    asyncio.run(server.server.call_tool("plan_project", {"project_file": doc}))
+    line = [x for x in capsys.readouterr().out.splitlines() if x.startswith('{"event": "tool_call"')][-1]
+    assert json.loads(line)["saved"] is True and "yxcorp" not in line
 
 
 def test_quote_pack_leaves_the_project_file_out(hosted):
