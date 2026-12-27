@@ -106,7 +106,7 @@ def _settings(old: Any, new: Any) -> list[str]:
     a, b = (s.get("parameters") if isinstance(s.get("parameters"), dict) else {} for s in (old, new))
     out += [f"{_text(k, 40)} {_text(a.get(k, 'default'), 40)} → {_text(b.get(k, 'default'), 40)}"
             for k in dict.fromkeys([*a, *b]) if a.get(k) != b.get(k)]
-    out += [f"{_text(k, 40)} changed" for k in ("code", "features", "callouts") if old.get(k) != new.get(k)]
+    out += [f"{_text(k, 40)} changed" for k in ("code", "spec", "features", "callouts") if old.get(k) != new.get(k)]
     return out if len(out) <= 6 else [*out[:6], f"{len(out) - 6} more settings"]
 
 
