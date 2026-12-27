@@ -43,6 +43,7 @@
   .brand { font:600 14px/1 var(--mono); letter-spacing:.08em; text-transform:uppercase; text-decoration:none; display:flex; gap:10px; align-items:center; }
   .brand i { width:10px; height:10px; background:var(--accent); display:inline-block; }
   nav a { text-decoration:none; margin-left:22px; font-size:14px; display:inline-block; padding:12px 0; }
+  nav a[hidden] { display:none; }
   .brand { padding:12px 0; }
 
   .hero { display:grid; grid-template-columns: minmax(0,1.05fr) minmax(0,1fr); grid-template-areas:"intro panel" "gets panel"; column-gap:clamp(28px,5vw,72px); row-gap:0; padding:clamp(36px,7vw,88px) 0 clamp(28px,5vw,56px); align-items:start; }
@@ -165,6 +166,33 @@
   .cfg-grid input, .cfg-grid select { display:block; width:100%; margin-top:6px; font:500 16px/1.3 var(--sans); color:var(--ink); background:transparent; border:0; border-bottom:1px solid var(--line); padding:6px 0; min-height:36px; border-radius:0; }
   .cfg-grid input:focus, .cfg-grid select:focus { outline:none; border-bottom-color:var(--accent); }
   .cfg-grid .unit { text-transform:none; letter-spacing:0; color:var(--line); }
+  .mine { margin:8px 0 0; scroll-margin-top:16px; }
+  .mine[hidden] { display:none; }
+  .mine-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:4px 20px; margin:0 0 12px; }
+  .mine-head h2 { font:600 26px/1.15 var(--sans); letter-spacing:-0.02em; margin:0; }
+  .mine-head p { margin:0; font-size:13.5px; color:var(--mute); }
+  .mine ul { list-style:none; margin:0; padding:0; border:1.5px solid var(--ink); background:var(--sheet); }
+  .mine li { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr) minmax(0,470px); gap:6px 20px; align-items:center; padding:12px 16px; }
+  .mine li + li { border-top:1px solid var(--line); }
+  .mine li b { display:block; font-weight:600; overflow-wrap:anywhere; }
+  .mine li small { display:block; color:var(--mute); font-size:13px; }
+  .mine .res { font:500 14px/1.4 var(--mono); }
+  .mine .res small { font-family:var(--sans); font-weight:400; }
+  .acts { display:flex; flex-wrap:wrap; gap:6px; }
+  .acts button, .mine-foot button, .files button { font:500 13px/1 var(--sans); background:transparent; border:1px solid var(--line); color:var(--ink); padding:8px 11px; min-height:36px; cursor:pointer; transition:border-color .2s var(--ease); }
+  .acts button:hover, .mine-foot button:hover { border-color:var(--accent); }
+  .acts button.main { border-color:var(--ink); }
+  .mine-foot { margin:10px 0 0; display:flex; flex-wrap:wrap; gap:6px; }
+  .diff { border:1.5px solid var(--ink); background:#fff; margin:0 0 34px; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); }
+  .diff-wait { padding:14px 18px; grid-column:1 / -1; color:var(--mute); }
+  .diff figure { margin:0; padding:18px; border-right:1.5px solid var(--ink); }
+  .diff figure img { width:100%; height:auto; display:block; border:1px solid var(--line); }
+  .diff figcaption { font-size:12.5px; color:var(--mute); margin-top:6px; }
+  .diff.plain { grid-template-columns:1fr; }
+  .diff-body { padding:18px; }
+  .diff-body h2 { font:600 24px/1.2 var(--sans); letter-spacing:-0.02em; margin:6px 0 12px; }
+  .diff-body h3 { margin:16px 0 4px; }
+  .sev.fixed { color:var(--ok); }
   .note { font-size:13.5px; color:var(--mute); margin:12px 0 0; max-width:62em; }
   .useful { margin:34px 0 0; padding:16px 0 0; border-top:1px solid var(--line); }
   .useful .q { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; }
@@ -187,6 +215,7 @@
   .order-out .err { margin-top:12px; }
 
   section.how { border-top:1px solid var(--line); padding:clamp(40px,6vw,72px) 0; display:grid; grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr); gap:clamp(24px,5vw,64px); }
+  section.how > div { min-width:0; }
   section.how h2 { font-weight:300; font-size:clamp(30px,3.6vw,48px); line-height:1; letter-spacing:-.035em; margin:10px 0 0; }
   pre { font:13.5px/1.5 var(--mono); background:var(--sheet); border:1.5px solid var(--ink); padding:14px 16px; overflow-x:auto; margin:10px 0 14px; }
   footer { border-top:1px solid var(--line); padding:26px 0 48px; color:var(--mute); font-size:13.5px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:12px; }
@@ -196,6 +225,9 @@
     .sheet-body, section.how { grid-template-columns:1fr; }
     .hero { grid-template-columns:1fr; grid-template-areas:"intro" "panel" "gets"; row-gap:28px; }
     .view { border-right:0; border-bottom:1.5px solid var(--ink); }
+    .diff { grid-template-columns:1fr; }
+    .diff figure { border-right:0; border-bottom:1.5px solid var(--ink); }
+    .mine li { grid-template-columns:1fr; }
     .order { grid-template-columns:1fr 1fr; }
     .order > div:nth-child(3) { border-left:0; }
     .order > div:nth-child(n+3) { border-top:1.5px solid var(--ink); }
@@ -207,7 +239,7 @@
     .cfg-top { flex-direction:column; }
     .fields label:nth-child(3) { grid-column:1 / -1; border-left:0; border-top:1.5px solid var(--ink); }
     .gets { grid-template-columns:1fr; }
-    nav a:not(:last-child) { display:none; }
+    nav a:not(:last-child):not(#mine-link) { display:none; }
     .sheet-head > div:last-child { margin-left:0; }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -222,6 +254,7 @@
   <header class="top">
     <a class="brand" href="/app"><i aria-hidden="true"></i>FabRouter</a>
     <nav aria-label="Main">
+      <a href="#mine" id="mine-link" hidden></a>
       <a href="#agents">For AI agents</a>
       <a href="https://github.com/FabRouter/fabrouter">Source</a>
     </nav>
@@ -249,9 +282,9 @@
         <div class="panel-head label"><div>Part</div><div>Sheet 1 / 1</div></div>
         <div class="drop" id="drop" tabindex="0" role="button" aria-describedby="drop-help">
           <strong>Drop a STEP file here</strong>
-          <p id="drop-help">or click to choose one · .step or .stp, up to 3 MB · a single part or a whole assembly</p>
+          <p id="drop-help">or click to choose one · .step or .stp, up to 3 MB · a single part or a whole assembly · or a saved project file</p>
           <div class="file" id="fname" aria-live="polite"></div>
-          <input type="file" id="file" accept=".step,.stp,.STEP,.STP" hidden>
+          <input type="file" id="file" accept=".step,.stp,.STEP,.STP,.json" hidden>
         </div>
         <div class="fields">
           <label><span class="label">Quantity</span>
@@ -288,6 +321,13 @@
         </div>
       </form>
     </div>
+
+    <section class="mine" id="mine" aria-labelledby="mine-h" hidden>
+      <div class="mine-head"><h2 id="mine-h">Your parts</h2>
+        <p>Kept in this browser only. We don't keep your designs.</p></div>
+      <ul id="mine-list"></ul>
+      <div class="mine-foot"><button type="button" id="mine-clear">Remove all</button></div>
+    </section>
 
     <section class="make" id="make" aria-labelledby="make-h">
       <div class="make-head">
@@ -332,10 +372,12 @@
   "use strict";
   const $ = (s) => document.querySelector(s);
   const MAX = 3 * 1024 * 1024;
-  let stepB64 = null, fileName = null, busy = false, rpcId = 0;
+  let stepB64 = null, fileName = null, project = null, busy = false, rpcId = 0;
+  let target = null;   // the entry a picked file is a new version of
+  let current = null;  // the saved entry on screen: checking a changed version of it shows what changed
 
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-  const PROC = {cnc_milling:"CNC milling", cnc_turning:"CNC turning", laser_cut_bend:"Laser cut + bend", sls_mjf:"SLS / MJF printing", fdm:"FDM printing"};
+  const PROC = {injection_moulding:"Injection moulding", cnc_milling:"CNC milling", cnc_turning:"CNC turning", laser_cut_bend:"Laser cut + bend", sls_mjf:"SLS / MJF printing", fdm:"FDM printing"};
   const CUR = {INR:"₹", USD:"$", EUR:"€"};
   const money = (v, c) => (CUR[c] || (c + " ")) + Number(v).toLocaleString("en", {maximumFractionDigits: v < 10 ? 2 : 0});
   const range = (r, c) => r ? `${money(r[0], c)}–${money(r[1], c)}` : "–";
@@ -395,19 +437,43 @@
   ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
   drop.addEventListener("drop", (e) => { if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]); });
-  input.addEventListener("change", () => { if (input.files[0]) load(input.files[0]); });
+  input.addEventListener("change", () => {
+    if (input.files[0]) load(input.files[0], versionOf);
+    versionOf = null; input.value = "";
+  });
+  input.addEventListener("cancel", () => { versionOf = null; });
 
-  function load(f) {
-    stepB64 = null; go.disabled = true;
-    if (!/\.(step|stp)$/i.test(f.name)) { $("#fname").textContent = "That is not a .step or .stp file. Export STEP from your CAD tool."; return; }
+  function load(f, of) {
+    target = null;
+    stepB64 = null; project = null; go.disabled = true;
+    if (/\.json$/i.test(f.name)) { loadProject(f); return; }
+    if (!/\.(step|stp)$/i.test(f.name)) { $("#fname").textContent = "That is not a STEP or project file. Export STEP from your CAD tool."; return; }
     if (f.size > MAX) { $("#fname").textContent = `${(f.size / 1048576).toFixed(1)} MB is over the 3 MB limit. For bigger files run FabRouter locally (pip install fabrouter).`; return; }
     const rd = new FileReader();
     rd.onload = () => {
       stepB64 = String(rd.result).split(",")[1]; fileName = f.name.replace(/\.(step|stp)$/i, "");
       $("#fname").textContent = `${f.name} · ${(f.size / 1024).toFixed(0)} KB`;
       go.disabled = false;
+      if (of && !busy) { target = of; $("#form").requestSubmit(); }  // "Check a new version" needs no second click
     };
     rd.readAsDataURL(f);
+  }
+
+  async function loadProject(f) {
+    const say = (t) => { $("#fname").textContent = t; };
+    if (f.size > 1.5 * MAX) { say("That project file is too big. Run FabRouter locally for it (pip install fabrouter)."); return; }
+    let doc;
+    try { doc = JSON.parse(await f.text()); } catch { say("That file is not valid JSON, so it can't be a project file."); return; }
+    if (!doc || doc.fabrouter !== 1 || !Array.isArray(doc.parts) || !doc.parts.length || !doc.parts.every((p) => p && typeof p === "object")) {
+      say("That is not a FabRouter project file."); return;
+    }
+    const local = doc.parts.filter((p) => p.step_path || p.code).map((p) => p.name || "a part");
+    if (local.length) { say(`This project uses files on your computer (${local.slice(0, 3).join(", ")}). Drop those STEP files here instead.`); return; }
+    project = doc;
+    const title = String(doc.name || f.name.replace(/(\.fabrouter)?\.json$/i, ""));
+    fileName = title;
+    say(`${title} · ${doc.parts.length} part${doc.parts.length > 1 ? "s" : ""} · quantities, materials and country come from the file`);
+    go.disabled = false;
   }
 
   const safeName = (s) => (s || "part").replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40) || "part";
@@ -419,10 +485,18 @@
 
   $("#form").addEventListener("submit", (e) => {
     e.preventDefault();
-    if (!stepB64 || busy) return;
+    if (busy) return;
+    if (project) { runProject(project, fileName); return; }
+    if (!stepB64) return;
     const o = opts();
-    run([{name: safeName(fileName), quantity: o.quantity, step_base64: stepB64, ...(o.material && {material: o.material})}], o, true, {src: "file"});
+    run([{name: safeName(fileName), quantity: o.quantity, step_base64: stepB64, ...(o.material && {material: o.material})}], o, true, {src: "file"},
+      {key: "file:" + fileName.toLowerCase(), title: fileName, ...(target && {id: target.id})});
   });
+  function runProject(doc, title, id) {
+    const o = {quantity: 1, material: null, country: String(doc.country || "US").toUpperCase(), project: true,
+               ...(doc.city && {city: doc.city}), ...(doc.material_class && {material_class: doc.material_class})};
+    return run(doc.parts, o, false, {src: "project"}, {key: "project:" + title.toLowerCase(), title, id});
+  }
 
   const SAMPLES = {
     motor: {name: "nema17_motor_plate", template: "motor_plate", parameters: {}},
@@ -432,7 +506,8 @@
   document.querySelectorAll("[data-sample]").forEach((b) => b.addEventListener("click", () => {
     if (busy) return;
     const o = opts();
-    run([{...SAMPLES[b.dataset.sample], quantity: o.quantity, ...(o.material && {material: o.material})}], o, false, {src: "sample", part: b.dataset.sample});
+    run([{...SAMPLES[b.dataset.sample], quantity: o.quantity, ...(o.material && {material: o.material})}], o, false, {src: "sample", part: b.dataset.sample},
+      {key: "sample:" + b.dataset.sample, title: b.textContent});
   }));
 
   // ---- make a part: curated templates with labelled, bounded sizes. State lives in the URL hash, so a link
@@ -510,6 +585,7 @@
   }
   const cfgLink = (k, vals) => `${location.origin}${location.pathname}#make/${k}?${new URLSearchParams(Object.entries(vals).map(([a, b]) => [a, String(b)]))}`;
   document.querySelectorAll("[data-make]").forEach((b) => b.addEventListener("click", () => {
+    current = null;  // a new part, not a change to the one on screen
     openCfg(b.dataset.make);
     $("#cfg").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest"});
   }));
@@ -529,7 +605,8 @@
     for (const name of Object.keys(m.fields)) $("#cfg").elements.namedItem(name).value = vals[name];  // show what is built
     const shown = Object.fromEntries(Object.keys(m.fields).map((k) => [k, vals[k]]));
     history.replaceState(null, "", cfgLink(cfgKey, shown));
-    run([{name: safeName(m.title.toLowerCase()), template: m.template, parameters: {...m.fixed, ...vals}, quantity: o.quantity, ...(o.material && {material: o.material})}], o, false, {src: "make", part: cfgKey});
+    run([{name: safeName(m.title.toLowerCase()), template: m.template, parameters: {...m.fixed, ...vals}, quantity: o.quantity, ...(o.material && {material: o.material})}], o, false, {src: "make", part: cfgKey},
+      {key: "make:" + cfgKey, title: m.title, cfg: {key: cfgKey, vals: shown}});
   });
   function fromHash() {
     const mt = location.hash.match(/^#make\/([a-z_]+)(?:\?(.*))?$/);
@@ -539,8 +616,6 @@
     $("#cfg").requestSubmit();
     $("#make").scrollIntoView();
   }
-  fromHash();
-  hit("view", {part: (location.hash.match(/^#make\/([a-z_]+)/) || [])[1] || ""});
 
   // ---- run
   function working(text) {
@@ -550,12 +625,12 @@
     return {set: (t) => { const w = $("#wtext"); if (w) w.textContent = t; }, done: () => { clearInterval(iv); $("#status").innerHTML = ""; }};
   }
 
-  async function run(parts, o, mayBeAssembly, how) {
+  async function run(parts, o, mayBeAssembly, how, keep) {
     busy = true; go.disabled = true;
     $("#results").innerHTML = "";
     const w = working("Checking every process, drawing and pricing…");
     try {
-      let plan = await rpc("plan_project", {parts, country: o.country});
+      let plan = await rpc("plan_project", {parts, country: o.country, ...(o.city && {city: o.city}), ...(o.material_class && {material_class: o.material_class})});
       const solidCount = mayBeAssembly && (plan.blocking || []).some((b) => b.code === "SOLID_COUNT");
       let split = null;
       if (solidCount) {
@@ -580,14 +655,174 @@
       }));
       w.done();
       render(plan, extras, split, o);
+      if (keep) await remember(keep, parts, plan, split, o, how);
       hit("build", {...how, ok: (plan.parts || []).some((p) => p.status === "ok")});
     } catch (err) {
       w.done();
       hit("build", {...how, ok: false});
       $("#status").innerHTML = `<div class="err"><strong>Could not check this part.</strong> ${esc(err.message)}</div>`;
     } finally {
-      busy = false; go.disabled = !stepB64;
+      busy = false; go.disabled = !(stepB64 || project);
     }
+  }
+
+  // ---- your parts: kept in this browser (IndexedDB), so a visitor can come back to them. Never sent anywhere
+  // except as an ordinary check, when the visitor opens one.
+  const KEEP_MAX = 40;
+  const store = (() => {
+    let db = null;
+    const open = () => db || (db = new Promise((ok, no) => {
+      const r = indexedDB.open("fabrouter", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("parts", {keyPath: "id"});
+      r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); r.onblocked = () => no(new Error("blocked"));
+    }));
+    const tx = async (mode, fn) => {
+      const d = await open();
+      return new Promise((ok, no) => {
+        const t = d.transaction("parts", mode), r = fn(t.objectStore("parts"));
+        t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error);
+      });
+    };
+    return {all: () => tx("readonly", (s) => s.getAll()), put: (e) => tx("readwrite", (s) => s.put(e)),
+            del: (id) => tx("readwrite", (s) => s.delete(id)), clear: () => tx("readwrite", (s) => s.clear())};
+  })();
+  const newest = async () => { try { return (await store.all()).sort((a, b) => b.at - a.at); } catch { return []; } };
+  const day = (t) => new Date(t).toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"});
+  // what the part is, without how many: the same design checked again is not a change
+  const design = (parts) => JSON.stringify(parts.map(({quantity, material, ...p}) => p));
+
+  async function remember(keep, parts, plan, split, o, how) {
+    if (!(plan.parts || []).some((p) => p.status !== "error")) return;
+    const all = await newest();
+    const was = all.find((e) => e.id === (keep.id || (current && current.key === keep.key ? current.id : ""))) ||
+      all.find((e) => e.key === keep.key && (/^(file|project):/.test(keep.key) || design(e.parts) === design(parts)));
+    const ec = plan.estimated_cost || {};
+    const entry = {
+      id: was ? was.id : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, key: keep.key, title: keep.title,
+      at: Date.now(), parts, how, cfg: keep.cfg || null, assembly: !!split,
+      opts: {quantity: o.quantity, country: o.country, material: o.material, city: o.city, material_class: o.material_class, project: !!o.project},
+      result: {ready: plan.parts.filter((p) => p.status === "ok").length, count: plan.parts.length, total: ec.total || null,
+               currency: ec.currency || null, process: plan.parts.length === 1 ? plan.parts[0].process : null},
+    };
+    current = entry;
+    if (was && !was.assembly && !split && was.parts.length === 1 && parts.length === 1 && design(was.parts) !== design(parts)) {
+      whatChanged(was, plan.parts[0], o);
+    }
+    try {
+      await store.put(entry);
+      for (const old of all.filter((e) => e.id !== entry.id).slice(KEEP_MAX - 1)) await store.del(old.id);
+    } catch { /* private window or no space left: the check itself still worked */ }
+    listMine();
+  }
+
+  async function listMine() {
+    const all = await newest();
+    $("#mine").hidden = $("#mine-link").hidden = !all.length;
+    $("#mine-link").textContent = `Your parts (${all.length})`;
+    $("#mine-list").innerHTML = all.map((e) => {
+      const r = e.result, one = r.count === 1;
+      const file = /^file:/.test(e.key);
+      return `<li data-id="${esc(e.id)}"><div><b>${esc(e.title)}</b><small>${esc(day(e.at))} · ${e.opts.project || e.assembly ? `${esc(r.count)} part${one ? "" : "s"}` : `quantity ${esc(e.opts.quantity)}`}${r.process ? " · " + esc(PROC[r.process] || r.process) : ""}</small></div>
+        <div class="res">${r.total ? range(r.total, r.currency) : "–"}<small>${one ? (r.ready ? "Ready to quote" : "Needs changes") : `${esc(r.ready)} of ${esc(r.count)} ready`}</small></div>
+        <div class="acts"><button type="button" class="main" data-act="open">Open</button>` +
+        (file && !e.assembly ? `<button type="button" data-act="version">Check a new version</button>` : e.cfg ? `<button type="button" data-act="sizes">Change sizes</button>` : "") +
+        (e.assembly ? "" : `<button type="button" data-act="save">Save project file</button>`) +
+        `<button type="button" data-act="remove" aria-label="Remove ${esc(e.title)}">Remove</button></div></li>`;
+    }).join("");
+    return all.length;
+  }
+
+  const setOpts = (o) => {
+    $("#qty").value = o.quantity || 1; $("#material").value = o.material || "";
+    if ([...$("#country").options].some((x) => x.value === o.country)) $("#country").value = o.country;
+  };
+  function saveFile(e) {
+    const parts = e.parts.map((p) => ({...p}));
+    const doc = {$schema: "https://raw.githubusercontent.com/FabRouter/fabrouter/main/src/fabrouter/schemas/project-v1.json",
+      fabrouter: 1, name: e.title, country: e.opts.country, ...(e.opts.city && {city: e.opts.city}),
+      ...(e.opts.material_class && {material_class: e.opts.material_class}), parts};
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 1)], {type: "application/json"}));
+    a.download = safeName(e.title) + ".fabrouter.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    hit("keep");
+  }
+  let versionOf = null;  // "Check a new version" was pressed for this entry, and the file picker is open
+  $("#mine-list").addEventListener("click", async (ev) => {
+    const b = ev.target.closest("[data-act]");
+    if (!b || busy) return;
+    const e = (await newest()).find((x) => x.id === b.closest("li").dataset.id);
+    if (!e) { listMine(); return; }
+    const act = b.dataset.act;
+    if (act === "remove") { await store.del(e.id); if (current && current.id === e.id) current = null; listMine(); return; }
+    if (act === "save") { saveFile(e); return; }
+    setOpts(e.opts); current = e;
+    if (act === "version") { versionOf = e; pick(); return; }
+    if (act === "sizes") {
+      openCfg(e.cfg.key, e.cfg.vals); $("#cfg").scrollIntoView({block: "nearest"});
+      $("#cfg-fields").querySelector("input, select").focus({preventScroll: true}); return;
+    }
+    if (e.opts.project) { runProject({...e.opts, parts: e.parts}, e.title, e.id); return; }
+    if (/^file:/.test(e.key)) {  // as if the same file had been picked again; an assembly is split from it again
+      stepB64 = e.parts[0].step_base64; fileName = e.title; project = null; target = null; $("#fname").textContent = e.title;
+    }
+    run(e.parts, {...e.opts}, /^file:/.test(e.key), e.how, {key: e.key, title: e.title, cfg: e.cfg, id: e.id});
+  });
+  let sure = 0;
+  $("#mine-clear").addEventListener("click", async (ev) => {
+    if (Date.now() - sure > 4000) {
+      sure = Date.now(); ev.target.textContent = "Remove all? Click again";
+      setTimeout(() => { ev.target.textContent = "Remove all"; }, 4000); return;
+    }
+    sure = 0; ev.target.textContent = "Remove all";
+    try { await store.clear(); } catch { /* nothing was kept */ }
+    current = null; listMine();
+  });
+
+  // ---- what changed since the last check of the same part
+  async function whatChanged(was, now, o) {
+    const box = document.createElement("section");
+    box.className = "diff"; box.setAttribute("aria-live", "polite");
+    box.innerHTML = `<div class="diff-wait">Comparing with your version from ${esc(day(was.at))}…</div>`;
+    $("#results .order").after(box);
+    try {
+      if (!(now.files && now.files.step)) throw new Error("The new version could not be built, so there is nothing to compare.");
+      const old = was.parts[0];
+      let before = {before_step_base64: old.step_base64};
+      if (!old.step_base64) {
+        const p = await rpc("plan_project", {parts: was.parts, country: o.country});
+        const f = p.parts && p.parts[0] && p.parts[0].files;
+        if (!f || !f.step) throw new Error("The earlier version could not be rebuilt.");
+        before = {before_step_url: f.step};
+      }
+      const c = await rpc("compare_versions", {...before, after_step_url: now.files.step, process: now.process || "auto",
+        quantity: now.quantity || 1, country: o.country, name: now.name, ...(o.material && {material: o.material})});
+      if (c.error) throw new Error(c.error);
+      showDiff(box, c, was);
+      hit("compare", {src: was.how.src});
+    } catch (err) {
+      box.className = "diff plain"; box.innerHTML = `<div class="diff-wait">Could not compare with your version from ${esc(day(was.at))}. ${esc(err.message)}</div>`;
+    }
+  }
+  function showDiff(box, c, was) {
+    const sh = c.shape_change || {}, img = c.files && c.files.changes_png, pr = c.price;
+    const list = (rows, label, cls) => (rows || []).map((x) => `<li><span class="sev ${cls || esc(x.severity)}">${label}</span>${esc(x.message)}${x.fix && !cls ? `<div class="fix"><b>Fix:</b> ${esc(x.fix)}</div>` : ""}</li>`).join("");
+    const rows = list(c.fixed, "fixed", "fixed") + list(c.new, "new");
+    const pct = pr && pr.change_pct;
+    // both versions are compared for the new version's process; the old one may have passed another
+    const could = was.result.ready > 0 || c.ok_before, name = (p) => PROC[p] || p, wasProc = was.result.process;
+    const head = sh.identical ? "Same shape as before" : c.ok && !could ? "Now it can be made" : !c.ok && could ? "This change broke something" :
+      c.ok ? "Still fine to make" : "Still needs changes";
+    const moved = wasProc && wasProc !== c.process ? `<p style="margin:0 0 8px">Best process: ${esc(name(wasProc))} before, ${esc(name(c.process))} now. The rest compares both versions as ${esc(name(c.process))}.</p>` : "";
+    box.className = img ? "diff" : "diff plain";
+    box.innerHTML = (img ? `<figure><img src="${esc(img)}" alt="The new version, with added material in green and removed material in red"><figcaption>Green: material added. Red: material removed.</figcaption></figure>` : "") +
+      `<div class="diff-body"><div class="label">What changed since ${esc(day(was.at))}</div><h2>${head}</h2>${moved}
+        ${pr ? `<p style="margin:0">Price each: <span class="mono">${range(pr.unit_price_before, pr.currency)}</span> → <span class="mono">${range(pr.unit_price_after, pr.currency)}</span>${pct == null || Math.abs(pct) < 0.5 ? " (no real change)" : ` (${pct > 0 ? "up" : "down"} ${esc(Math.abs(pct))}%)`}</p>` : ""}
+        <h3 class="label">Checks</h3>${rows ? `<ul class="issues">${rows}</ul>` : `<p class="muted" style="margin:0">Nothing fixed, nothing new.</p>`}
+        ${(c.remaining || []).length ? `<p class="small muted" style="margin:8px 0 0">${c.remaining.length} note${c.remaining.length > 1 ? "s" : ""} from before still stand${c.remaining.length > 1 ? "" : "s"}: see below.</p>` : ""}
+        ${(c.notes || []).length ? `<p class="small muted" style="margin:8px 0 0">${c.notes.map(esc).join(" ")}</p>` : ""}
+      </div>`;
   }
 
   // ---- render
@@ -610,6 +845,10 @@
     const hwAll = plan.hardware || [];
     if (parts.length > 1 && hwAll.length) {
       h += `<h2 class="label" style="margin:0 0 10px">Hardware for the whole order</h2>` + hwTable(hwAll, true);
+    }
+    if (plan.project_file) {
+      h += `<p class="files" style="margin:0 0 6px"><a href="${esc(plan.project_file)}" download id="keep">Save project file</a></p>
+        <p class="note" style="margin:0 0 30px">Everything above in one small file. Drop it here any day to carry on, or give it to your AI agent.</p>`;
     }
     const makers = (plan.one_stop_makers || []).slice(0, 12);
     if (makers.length) {
@@ -652,6 +891,11 @@
       <p class="note" hidden>Thanks. We only count the answer: nothing about you or your part is kept.</p>
     </div>`;
     $("#results").innerHTML = h;
+    const kf = $("#keep");
+    if (kf) kf.addEventListener("click", (ev) => {
+      if (split || !current) { hit("keep"); return; }  // the server's file has every part of the split assembly
+      ev.preventDefault(); saveFile(current);  // the same file, with the title and no 24-hour limit
+    });
     const uf = $("#useful");
     if (uf) {
       const [ask, why, thanks] = [uf.querySelector(".q"), uf.querySelector(".why"), uf.querySelector("p")];
@@ -744,7 +988,7 @@
           </dl>
           ${Object.keys(rank).length ? `<div><div class="label" style="margin-bottom:6px">Processes checked</div><div class="chips">${Object.entries(rank).map(([k, v]) =>
             `<span class="${k === p.process ? "used" : v.ok ? "pass" : "fail"}" title="${esc(v.ok ? "passes" : (v.errors || []).join(", "))}">${esc(PROC[k] || k)}</span>`).join("")}</div></div>` : ""}
-          <p class="small muted" style="margin:0">Links work for 24 hours.</p>
+          <p class="small muted" style="margin:0">Links work for 24 hours. The part stays in “Your parts” in this browser.</p>
         </div>
         <div class="info">`;
     if (e) {
@@ -775,6 +1019,10 @@
     }
     return h + `</div></div></article>`;
   }
+
+  // ---- start: last, so everything above exists
+  listMine().then((n) => hit("view", {part: (location.hash.match(/^#make\/([a-z_]+)/) || [])[1] || "", saved: n > 0}));
+  fromHash();
 })();
 </script>
 </body>

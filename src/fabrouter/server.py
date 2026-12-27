@@ -138,8 +138,8 @@ PartName = Annotated[str, Field(description="Part name used for file names and t
                                             "(letters, digits and underscores).")]
 Parts = Annotated[list[dict], Field(description='The parts of the build. Each is a dict with "name", "quantity" '
                                                 'and ONE source: "template" (+ "parameters"), "step_path", '
-                                                '"step_base64", "step_url" or "code" (CadQuery/build123d setting '
-                                                'result; local only). Optional: "process" (default auto), "material", '
+                                                '"step_base64", "step_url", "spec" (a custom_part spec) or "code" '
+                                                '(CadQuery/build123d setting result; local only). Optional: "process" (default auto), "material", '
                                                 '"material_class", "tolerance_mm", "thickness_mm", "callouts", '
                                                 '"finish" (e.g. "anodise black"; for the drawing title block and '
                                                 'the RFQ sheet, not priced).')]
@@ -150,7 +150,7 @@ Finish = Annotated[str | None, Field(description='Surface finish for the drawing
 MAKERS = json.loads((ROOT / "makers.json").read_text())
 MAX_STEP_BYTES = 3 * 1024 * 1024
 _FILE_ID = re.compile(r"^[0-9a-f]{32}$")
-_FILE_NAME = re.compile(r"^[A-Za-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|_preview\.png|_views\.png|_changes\.png|\.py|\.zip|\.md)$")
+_FILE_NAME = re.compile(r"^[A-Za-z0-9_]+(\.step|\.stl|\.pdf|_flat\.dxf|_preview\.png|_views\.png|_changes\.png|\.py|\.zip|\.md|\.fabrouter\.json)$")
 
 # Set by main() when serving over HTTP.
 HOSTED: dict[str, Any] = {"on": False, "files_dir": None, "public_url": None, "bucket": None}
@@ -250,6 +250,18 @@ _NEXT = {
 }
 
 
+def _keep() -> str:
+    """How the person can come back to this design another day."""
+    if HOSTED["on"]:
+        return (f"Links stop working after {_ttl_hours():g} hours, so give the person project_file to keep: one small "
+                "file with the whole design. Any day later, pass its contents as plan_project's project_file.")
+    return "project_file holds the design: keep it with the CAD files and pass it to plan_project to run it again."
+
+
+def _ttl_hours() -> float:
+    return float(os.environ.get("FABROUTER_FILE_TTL_HOURS", "24"))
+
+
 def _guided(fn):
     """Add `next_step` to a tool's result: what to do with it, so an agent new to FabRouter isn't left guessing.
     Errors already carry a `fix`, and results that set their own next_step keep it."""
@@ -264,6 +276,8 @@ def _guided(fn):
             r["next_step"] = _FIX.format(tool=name) if _blocked(r) else _NEXT[name]()
             if name in _ONE_PART:
                 r["next_step"] += " " + _SEVERAL
+            if r.get("project_file"):
+                r["next_step"] += " " + _keep()
         return r
 
     return wrapper
@@ -319,6 +333,8 @@ def start_here() -> dict:
             "several parts or an assembly": "plan_project once with all of them (split_assembly splits a STEP "
                                             "assembly first); check_assembly for fit",
             "the user changed a part and wants to know if it is fixed": "compare_versions with the old and new file",
+            "the user has a saved project (.fabrouter.json)": "plan_project with its contents as project_file: the "
+                                                               "whole design comes back, ready to change or reorder",
             "the user has a quote from a shop": "check_quote: is the price fair for the part",
             "the user prints at home": "check_part with process fdm and their printer (see printers): judged "
                                        "against its build volume and nozzle; find_makers only if it will not print",
@@ -488,8 +504,7 @@ def design_part(
 
     if HOSTED["on"]:
         files = _publish(files, file_id)
-        ttl = os.environ.get("FABROUTER_FILE_TTL_HOURS", "24")
-        extra["files_expire_hours"] = float(ttl)
+        extra["files_expire_hours"] = _ttl_hours()
     res = dict(process=M["process"], material=material_label, quantity=qty, files=files,
                meta={**M, "qty": qty, "material": material_label}, parameters=merged, check=report,
                limitations=list(getattr(mod, "LIMITATIONS", [])), **extra)
@@ -500,6 +515,9 @@ def design_part(
         est = _price(part.val(), M["process"], qty, country, material_label, report, merged.get("thickness"))
         if est:
             res["estimate"] = est
+    if not feat_errors:
+        given = dict(template=template, parameters=params, quantity=qty, features=features)
+        res |= _save_project(out, file_id, [_project_part(_safe_name(template), given, None, out)], country)
     summary = (_summary(template, M["process"], report, est)
               + f" Template material: {material_label}. Passing the check means the part can be made, not that it "
               "does what you asked: compare the request with `limitations`.")
@@ -832,20 +850,36 @@ PROJECT_FORMAT = 1
 PROJECT_SCHEMA = "https://raw.githubusercontent.com/FabRouter/fabrouter/main/src/fabrouter/schemas/project-v1.json"
 
 
-def load_project(path: str) -> tuple[dict, dict | None]:
-    """Read a FabRouter project file: (project, None) or ({}, {error, fix}). The parts themselves are checked by
-    plan_project like any others; this checks the file and makes step_path entries absolute."""
-    if HOSTED["on"]:
-        return {}, {"error": "the hosted server cannot read local files",
-                    "fix": "send the file's contents instead: parts, country and the rest as arguments"}
-    p = pathlib.Path(path).expanduser()
-    try:
-        data = json.loads(p.read_text())
-    except OSError:
-        return {}, {"error": f"could not read {path}", "fix": "check the path"}
-    except json.JSONDecodeError as e:
-        return {}, {"error": f"the project file is not valid JSON (line {e.lineno}, column {e.colno}): {e.msg}",
-                    "fix": "fix the JSON; the format is described in docs/project-format.md"}
+def load_project(source: str | dict) -> tuple[dict, dict | None]:
+    """Read a FabRouter project file, from its path or its contents (JSON text or an object): (project, None) or
+    ({}, {error, fix}). The parts themselves are checked by plan_project like any others; this checks the file and
+    makes step_path entries absolute."""
+    folder = None
+    if isinstance(source, dict):
+        data = source
+    else:
+        text = source.strip()
+        if HOSTED["on"] and text.startswith((HOSTED["public_url"] or "").rstrip("/") + "/files/"):
+            try:
+                text = _local_file(text).read_text(encoding="utf-8").strip()
+            except Exception:  # noqa: BLE001 - expired, or never existed
+                return {}, {"error": "that project file has expired or does not exist",
+                            "fix": "pass the contents of the copy the person saved"}
+        elif not text.startswith("{"):
+            if HOSTED["on"]:
+                return {}, {"error": "the hosted server cannot read local files",
+                            "fix": "pass the file's contents as project_file instead of its path"}
+            p = pathlib.Path(source).expanduser()
+            folder = p.parent
+            try:
+                text = p.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                return {}, {"error": f"could not read {source}", "fix": "check the path"}
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as e:
+            return {}, {"error": f"the project file is not valid JSON (line {e.lineno}, column {e.colno}): {e.msg}",
+                        "fix": "fix the JSON; the format is described in docs/project-format.md"}
     if not isinstance(data, dict) or not isinstance(data.get("parts"), list):
         return {}, {"error": "a project file is an object with a parts list",
                     "fix": "see docs/project-format.md for the format"}
@@ -854,15 +888,53 @@ def load_project(path: str) -> tuple[dict, dict | None]:
                     "fix": f'set "fabrouter": {PROJECT_FORMAT}, or update FabRouter to read a newer format'}
     parts = []
     for part in data["parts"]:
-        if isinstance(part, dict) and isinstance(part.get("step_path"), str):
+        if folder is not None and isinstance(part, dict) and isinstance(part.get("step_path"), str):
             sp = pathlib.Path(part["step_path"]).expanduser()
-            part = {**part, "step_path": str(sp if sp.is_absolute() else p.parent / sp)}
+            part = {**part, "step_path": str(sp if sp.is_absolute() else folder / sp)}
         parts.append(part)
     return {**data, "parts": parts}, None
 
 
+def _project_part(name: str, given: dict, shape: cq.Shape | None, out: pathlib.Path) -> dict:
+    """One part for a project file: what the caller gave, with a CAD source that still works later. `shape` is the
+    part as read from its STEP, before `features`: embedded when hosted, since links expire and nothing is kept."""
+    part = {"name": name} | {k: v for k, v in given.items() if k in _SPEC_FIELDS and v is not None and k != "name"}
+    source = part.get("step_path")
+    if shape is None or (source and not HOSTED["on"]):
+        if source:
+            part["step_path"] = str(pathlib.Path(source).expanduser().resolve())
+        return part
+    for k in ("step_path", "step_url", "step_base64"):
+        part.pop(k, None)
+    step = out / f"{name}_source.step"
+    cq.exporters.export(cq.Workplane().add(shape), str(step))
+    if HOSTED["on"]:
+        part["step_base64"] = base64.b64encode(step.read_bytes()).decode()
+        step.unlink()
+    else:
+        part["step_path"] = step.name
+    return part
+
+
+def _save_project(out: pathlib.Path, file_id: str | None, parts: list[dict], country: str | None,
+                  **more: Any) -> dict[str, str]:
+    """Write the project file that brings this design back: {"project_file": path or URL}. A budget is left out, as
+    the person may pass the file on to a shop."""
+    if sum(len(p.get("step_base64", "")) for p in parts) > MAX_STEP_BYTES * 4 // 3:
+        return {"project_note": "no project file: the STEP files are over 3 MB together, so keep the STEP files"}
+    doc = {"$schema": PROJECT_SCHEMA, "fabrouter": PROJECT_FORMAT, "country": (country or "US").strip().upper()[:2],
+           **{k: v for k, v in more.items() if v}, "parts": parts}
+    path = out / f"{_safe_name(more.get('name') or (parts[0]['name'] if len(parts) == 1 else 'project'))}.fabrouter.json"
+    path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    if not HOSTED["on"]:
+        return {"project_file": str(path)}
+    if HOSTED["bucket"]:
+        _s3().upload_file(str(path), HOSTED["bucket"], f"{file_id}/{path.name}")
+    return {"project_file": f"{HOSTED['public_url'].rstrip('/')}/files/{file_id}/{path.name}"}
+
+
 # "placement" belongs to check_assembly: allowed so the same parts list works in both tools
-_SPEC_FIELDS = (*_SPEC_TEXT, "quantity", "tolerance_mm", "thickness_mm", "expects_hollow", "callouts", "parameters",
+_SPEC_FIELDS = (*_SPEC_TEXT, "spec", "quantity", "tolerance_mm", "thickness_mm", "expects_hollow", "callouts", "parameters",
                 "features", "placement")
 
 
@@ -911,9 +983,12 @@ def _check_spec(spec: Any) -> tuple[dict, str | None]:
         if len(feats) > features.MAX_FEATURES:
             return {}, f"features: at most {features.MAX_FEATURES} per part"
     out["features"] = feats
-    sources = [k for k in ("template", "step_path", "step_base64", "step_url", "code") if out[k]]
+    out["spec"] = spec.get("spec")
+    if out["spec"] is not None and not isinstance(out["spec"], dict):
+        return {}, "spec must be a custom_part spec (an object with base)"
+    sources = [k for k in ("template", "step_path", "step_base64", "step_url", "code", "spec") if out[k] is not None]
     if len(sources) != 1:
-        return {}, "give exactly one of template, step_path, step_base64, step_url or code"
+        return {}, "give exactly one of template, step_path, step_base64, step_url, code or spec"
     return out, None
 
 
@@ -1679,7 +1754,7 @@ def custom_part(
     co = co + extra_callouts
     n = _safe_name(name)
     out, file_id = _out_dir(out_dir)
-    ranking, check = None, None
+    ranking, check, asked_process = None, None, process
     if process == "auto":
         ranking = _rank_processes(shape, tolerance_mm, thickness_mm, material_class, q, country, material, co)
         process = ranking["recommended"] or ranking["closest"]
@@ -1700,8 +1775,13 @@ def custom_part(
         res["why"] = ranking["why"]
         if ranking["recommended"] is None:
             res["warning"] = "the part fails every process checked; fix the errors listed in check.issues"
-    summary = _summary(n, process, check, est)
     skipped = len(build_errors) + len(feat_errors)
+    if not skipped:
+        given = dict(spec=spec, quantity=q, process=asked_process, material=material, material_class=material_class,
+                     tolerance_mm=tolerance_mm, thickness_mm=thickness_mm, features=features, callouts=callouts,
+                     finish=finish)
+        res |= _save_project(out, file_id, [_project_part(n, given, None, out)], country)
+    summary = _summary(n, process, check, est)
     if skipped:
         summary += f" {skipped} step(s) could not be applied; see errors and features.errors."
     return {"summary": summary, **res}
@@ -2496,16 +2576,17 @@ def plan_project(
                                                      "the order against. Stays private to this result -- never "
                                                      "sent to a maker or put on the RFQ (use request_quotes's "
                                                      "`note` for maker-facing text).")] = None,
-    project_file: Annotated[str | None, Field(description="A FabRouter project file (JSON, format version 1: "
-                                                          "fabrouter, country, parts, ...) to plan instead of "
-                                                          "passing parts. Arguments you pass override the file. "
-                                                          "Local server only.")] = None,
+    project_file: Annotated[str | dict | None, Field(description=(
+        "A FabRouter project file (JSON, format version 1: fabrouter, country, parts, ...) to plan instead of "
+        "passing parts: its contents, or its path (local server only). Every design comes back with one, so use "
+        "this when the person returns with a saved .fabrouter.json. Arguments you pass override the file."))] = None,
 ) -> dict:
     """Use for TWO OR MORE parts (or one part from start to finish): build, check, price and find makers for the
     whole order in one call. It sends nothing and builds no quote pack; when the plan has no blockers, call
     request_quotes with the same parts to get the quote pack.
     Plan a multi-part build in one call. Each part is a dict with a name, quantity and ONE source:
-    template (+ parameters), step_path, step_base64, or code (CadQuery/build123d setting `result`, local only).
+    template (+ parameters), spec (a custom_part spec), step_path, step_base64, step_url, or code
+    (CadQuery/build123d setting `result`, local only).
     Optional per part: process (default: auto), material, material_class, tolerance_mm, thickness_mm.
     For every part: builds it, picks or checks the process, exports STEP/STL/PDF, and lists located issues.
     For the whole order: which parts block it, a rough price per part and in total (estimated_cost, in the
@@ -2518,8 +2599,10 @@ def plan_project(
     process the part still passes, or a cheaper same-class material it still passes), and, if over budget,
     whether those changes (summed one per part) can close the gap or the best achievable total if not.
     A project file (`project_file`) holds the same parts, country, city, material_class and budget, so a build
-    can be kept with its design and planned again; its step_path entries are relative to the file.
+    can be kept with its design and planned again; its step_path entries are relative to the file. The result's
+    own project_file is this build saved for another day.
     Records one anonymous demand line per part."""
+    proj: dict[str, Any] = {}
     if project_file is not None:
         proj, perr = load_project(project_file)
         if perr:
@@ -2545,9 +2628,10 @@ def plan_project(
         return {"error": f"at most {MAX_PROJECT_PARTS} parts per call"}
     c = country.strip().upper()[:2]
     out, file_id = _out_dir(out_dir)
+    from fabrouter import custom
     from fabrouter.codebuild import build_step
 
-    results, used = [], set()
+    results, used, to_save = [], set(), []
     mfg_reqs: dict[str, list[dict]] = {}
     hw_total: dict[tuple, dict] = {}
     part_ctx: dict[str, dict] = {}  # per-part shape + pricing inputs, kept only to re-price budget-loop suggestions
@@ -2558,6 +2642,7 @@ def plan_project(
         while n in used:
             n, k = f"{base[:36]}_{k}", k + 1
         used.add(n)
+        given, from_step = spec, None
         spec, serr = _check_spec(spec)
         if serr:
             results.append(dict(name=n, quantity=1, status="error", error=serr))
@@ -2603,10 +2688,18 @@ def plan_project(
                     raise ValueError(f"{err['error']}: {err.get('detail', '')[-400:]}")
                 (out / f"{n}.py").write_text(spec["code"])
                 shape = cq.importers.importStep(str(out / f"{n}.step")).val()
+            elif spec.get("spec") is not None:
+                shape, _, skipped_steps, fatal = custom.build(spec["spec"])
+                if fatal:
+                    raise ValueError(fatal)
+                if skipped_steps:  # a part missing a boss must not be priced as if it were whole
+                    raise ValueError("spec step(s) could not be built: " + "; ".join(
+                        f"{e['where']}: {e['reason']}" for e in skipped_steps[:5]))
             else:
                 shape, err = _load_step(spec.get("step_path"), spec.get("step_base64"), spec.get("step_url"))
                 if err:
                     raise ValueError(f"{err['error']}; {err['fix']}" if err.get("fix") else err["error"])
+                from_step = shape
             conflict = _material_conflict(spec["material"], proc)
             if conflict:
                 raise ValueError(f"{conflict['error']}: {conflict['fix']}")
@@ -2614,6 +2707,7 @@ def plan_project(
             row.update(status="error", error=str(e))
             results.append(row)
             continue
+        to_save.append(_project_part(n, given, from_step, out))
         feat_applied, feat_errors = [], []
         if spec.get("features"):
             shape, feat_applied, feat_errors, extra_callouts = features.edit(shape, spec["features"])
@@ -2781,6 +2875,10 @@ def plan_project(
                      "applied to that one part together). `best_achievable_mid_total` takes at most one change "
                      "per part.",
             )
+    # A saved design must come back whole, so nothing is saved while a part could not be built.
+    saved = _save_project(out, file_id, to_save, c, name=_text_or_none(proj.get("name")),
+                          description=_text_or_none(proj.get("description")), city=city,
+                          material_class=material_class) if len(to_save) == len(results) else {}
     return dict(
         ready=not blocking,
         country=c,
@@ -2794,8 +2892,13 @@ def plan_project(
         summary=f"{sum(r.get('status') == 'ok' for r in results)}/{len(results)} parts ready; "
                 f"{len(blocking)} blocking issue(s); {len(one_stop)} maker(s) can make everything and ship to {c}.",
         note=MAKERS["note"] + " Upload each STEP (and PDF) on the maker's site to get quotes.",
+        **saved,
         **({"budget_check": budget_check} if budget is not None else {}),
     )
+
+
+def _text_or_none(v: Any) -> str | None:
+    return v.strip()[:200] or None if isinstance(v, str) else None
 
 
 def _build_fix(error: str) -> str:
@@ -2806,7 +2909,9 @@ def _build_fix(error: str) -> str:
     if "unknown template" in e:
         return f"use one of {sorted(TEMPLATES)} (list_templates shows their parameters)"
     if "give exactly one of" in e:
-        return 'give the part exactly one source: "template", "step_path", "step_base64", "step_url" or "code"'
+        return 'give the part exactly one source: "template", "step_path", "step_base64", "step_url", "spec" or "code"'
+    if "spec keys" in e or "base." in e or "spec must" in e:
+        return "correct the part's spec as the message says; custom_part describes it"
     if "STEP" in e or "solid" in e or "base64" in e or "step_url" in e:
         return "export the part again as a solid STEP (AP214/AP242) and resend it as step_base64"
     if "Traceback" in e or "result" in e or "timed out" in e or "Error" in e:
@@ -2857,10 +2962,10 @@ async def web_app(request: Request) -> Response:
                              "Referrer-Policy": "strict-origin-when-cross-origin"})
 
 
-_HIT_KINDS = {"view", "build", "share", "order", "useful"}
+_HIT_KINDS = {"view", "build", "share", "order", "useful", "compare", "keep"}
 # why a result was not useful: a fixed list, never free text, so nothing a visitor writes reaches the log
 _HIT_WHY = {"price", "check", "missing", "confusing", "other"}
-_HIT_SOURCES = {"file", "sample", "make"}
+_HIT_SOURCES = {"file", "sample", "make", "project"}
 _HIT_WORD = re.compile(r"[a-z0-9_]{1,24}")
 _HIT_REF = re.compile(r"[A-Za-z0-9_.-]{1,40}")
 _HIT_HOST = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
@@ -2881,8 +2986,9 @@ def _hit_line(data: Any) -> dict[str, Any] | None:
     host = data.get("from")
     if isinstance(host, str) and len(host) <= 80 and _HIT_HOST.fullmatch(host.lower()):
         line["from"] = host.lower().removeprefix("www.")
-    if isinstance(data.get("ok"), bool):
-        line["ok"] = data["ok"]
+    for key in ("ok", "saved"):  # saved: this browser already holds parts from an earlier visit
+        if isinstance(data.get(key), bool):
+            line[key] = data[key]
     if data["kind"] == "useful" and data.get("why") in _HIT_WHY:
         line["why"] = data["why"]
     return line
@@ -2954,8 +3060,8 @@ for _path in _CRAWLER_FILES:
 @_guided
 def check_assembly(
     parts: Annotated[list[dict], Field(description='The parts in assembled position. Each has "name", ONE source '
-                                                   '("template" + "parameters", "step_path", "step_base64" or '
-                                                   '"code", local only) and an optional "placement": '
+                                                   '("template" + "parameters", "spec", "step_path", '
+                                                   '"step_base64" or "code", local only) and an optional "placement": '
                                                    '{"rotate_deg": [rx, ry, rz], "translate": [x, y, z]} in mm.')],
     min_clearance_mm: Annotated[float, Field(description="Gaps smaller than this (mm) are reported as "
                                                          "TIGHT_CLEARANCE.")] = 0.1,
@@ -2971,7 +3077,7 @@ def check_assembly(
     TIGHT_CLEARANCE (gaps under min_clearance_mm that tolerances can close) and FLOATING_PART (touches nothing),
     every touching pair with its gap, and writes the assembled STEP. List deliberate press fits in allow_press, e.g.
     [["pin", "bracket"]]."""
-    from fabrouter import assembly
+    from fabrouter import assembly, custom
     from fabrouter.codebuild import build_step
 
     if not isinstance(parts, list) or not 2 <= len(parts) <= 30:
@@ -3010,6 +3116,11 @@ def check_assembly(
                 if err:
                     return {"error": f"part {n}: {err['error']}", "detail": err.get("detail", "")[-400:]}
                 shape = cq.importers.importStep(str(out / f"{n}.step")).val()
+            elif spec.get("spec") is not None:
+                shape, _, skipped_steps, fatal = custom.build(spec["spec"])
+                if fatal or skipped_steps:
+                    return {"error": f"part {n}: " + (fatal or "; ".join(
+                        f"{e['where']}: {e['reason']}" for e in skipped_steps[:5]))}
             else:
                 shape, err = _load_step(spec.get("step_path"), spec.get("step_base64"), spec.get("step_url"))
                 if err:
@@ -3688,6 +3799,8 @@ def _usage_line(tool: str, status: str, started: float, context: Any, result: An
         asked = _asked(arguments)
         if asked:
             line["asked"] = asked
+    if isinstance(arguments, dict) and arguments.get("project_file"):
+        line["saved"] = True  # a design from an earlier visit came back; nothing about it is logged
     if reason:
         line["reason"] = reason
     print(json.dumps(line), flush=True)

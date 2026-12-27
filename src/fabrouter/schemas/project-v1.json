@@ -32,7 +32,8 @@
         {"required": ["step_path"]},
         {"required": ["step_base64"]},
         {"required": ["step_url"]},
-        {"required": ["code"]}
+        {"required": ["code"]},
+        {"required": ["spec"]}
       ],
       "properties": {
         "name": {"type": "string", "description": "Used for file names (letters, digits and _)."},
@@ -43,6 +44,7 @@
         "step_base64": {"type": "string", "description": "A STEP file's bytes, base64 (at most 3 MB)."},
         "step_url": {"type": "string", "description": "A STEP URL returned by the hosted server (expires)."},
         "code": {"type": "string", "description": "CadQuery/build123d code setting `result` (local server)."},
+        "spec": {"type": "object", "required": ["base"], "description": "A custom_part spec: base, add and edges, as plain numbers in mm; see llms.txt."},
         "process": {"enum": ["auto", "cnc_milling", "cnc_turning", "laser_cut_bend", "sls_mjf", "fdm", "injection_moulding"], "default": "auto"},
         "material": {"type": "string", "description": "e.g. \"aluminium 6061\", \"PETG\"."},
         "material_class": {"enum": ["metal", "plastic"]},
@@ -51,7 +53,8 @@
         "expects_hollow": {"type": "boolean", "default": false},
         "finish": {"type": "string", "description": "For the drawing and RFQ, e.g. \"anodise black\"; not priced."},
         "callouts": {"type": "array", "maxItems": 100, "items": {"type": "object"}, "description": "Threads, fits, inserts and single-feature tolerances; see llms.txt."},
-        "features": {"type": "array", "items": {"type": "object"}, "description": "Holes, slots, cutouts and mounts added without code; see llms.txt."}
+        "features": {"type": "array", "items": {"type": "object"}, "description": "Holes, slots, cutouts and mounts added without code; see llms.txt."},
+        "placement": {"type": "object", "description": "Where the part sits in the assembly: rotate_deg and translate, three numbers each. Used by check_assembly only."}
       }
     }
   }

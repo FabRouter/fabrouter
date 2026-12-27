@@ -8,6 +8,15 @@ be reviewed like code, and be planned again with one call:
 plan_project(project_file="motor-mount.fabrouter.json")
 ```
 
+You rarely write one by hand: `design_part`, `custom_part` and `plan_project` return a `project_file` that
+holds the design, and the [web app](https://fabrouter.vbottechnologies.com/app) has a "Save project file"
+button. Bring it back any day: drop it on the web app, keep it in a repository for the
+[GitHub Action](github-action.md), or give it to an agent, which passes its contents:
+
+```
+plan_project(project_file={"fabrouter": 1, "country": "IN", "parts": [...]})
+```
+
 The format is open (Apache-2.0, like the rest of FabRouter) and described by a JSON Schema:
 [`src/fabrouter/schemas/project-v1.json`](../src/fabrouter/schemas/project-v1.json). Point `$schema` at
 it and editors such as VS Code check the file as you type. Name files `*.fabrouter.json`.
@@ -50,6 +59,7 @@ Each part has a `name` and exactly one source:
 | Source | Meaning |
 |---|---|
 | `template` (+ `parameters`) | A FabRouter template (`list_templates`); parameters not given take their defaults. |
+| `spec` | A [`custom_part`](../llms.txt) spec: a profile extruded or revolved, plus bosses, fillets and chamfers, as plain numbers. |
 | `step_path` | A STEP file, relative to the project file. Local server only. |
 | `code` | CadQuery/build123d code that sets `result`. Local server only. |
 | `step_url` | A STEP URL the hosted server returned. These expire, so prefer `step_path` in a file you keep. |
@@ -68,6 +78,7 @@ And optionally:
 | `finish` | For the drawing and RFQ, e.g. `"anodise black"`; not priced. |
 | `features` | Holes, slots, cutouts and standard-part mounts added without code (see `llms.txt`). |
 | `callouts` | Threads, fits, inserts and single-feature tolerances (see `llms.txt`). |
+| `placement` | Where the part sits in the assembly (`rotate_deg`, `translate`), for `check_assembly`. |
 
 ## Rules
 
@@ -76,5 +87,6 @@ And optionally:
   silently ignored.
 - Arguments passed to `plan_project` with `project_file` override the file's values (for example a
   different `country`).
-- The hosted server cannot read local files: an agent there sends the file's contents as `parts`,
-  `country` and the rest.
+- The hosted server cannot read local files: an agent there passes the file's contents as `project_file`.
+- A file the hosted server saves has its STEP parts embedded (`step_base64`), up to 3 MB together, because
+  links expire after 24 hours. A budget is left out of it, so the file is safe to pass on to a shop.

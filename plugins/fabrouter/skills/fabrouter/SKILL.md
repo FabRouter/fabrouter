@@ -45,6 +45,7 @@ https://github.com/FabRouter/fabrouter/blob/main/docs/agent-setup.md
 | Their own STEP file | `check_part` (send `step_base64`; pass a STEP link FabRouter returned as `step_url`) |
 | Custom geometry and a local install | `build_part` with CadQuery/build123d code that assigns `result` (see the `fabrouter-dfm` skill) |
 | Two or more parts, or a whole build | `plan_project` once with every part, not `check_part` on each |
+| A `.fabrouter.json` file from an earlier visit | `plan_project` with the file's contents as `project_file` |
 | Parts that pass and a wish for real prices | `request_quotes` (see the `fabrouter-quote-pack` skill) |
 
 Then, as needed:
@@ -55,6 +56,9 @@ Then, as needed:
 - `make_drawing`: an A3 PDF shop drawing for any STEP.
 - `check_assembly`: collisions, too-tight gaps and floating parts across several STEPs.
 - `find_makers`: shops for a process that reach the buyer's country, their city first.
+
+Hosted links stop working after 24 hours. When a design is done, give the person the result's
+`project_file`: one small file that brings the whole design back another day.
 
 ## Rules
 
