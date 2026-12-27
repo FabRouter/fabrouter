@@ -68,7 +68,7 @@ Outputs: `changed`, `failing` and `new-failures` (numbers).
 
 ## Without GitHub
 
-The same check runs anywhere, on two copies of a folder (needs a FabRouter newer than 0.3.27):
+The same check runs anywhere, on two copies of a folder (needs FabRouter 0.3.28 or newer):
 
 ```bash
 fabrouter ci --root . --base ../before-the-change
