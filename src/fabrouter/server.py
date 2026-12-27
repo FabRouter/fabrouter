@@ -19,6 +19,7 @@ import base64
 import binascii
 import datetime
 import difflib
+import functools
 import json
 import logging
 import math
@@ -3631,11 +3632,46 @@ def _asked(arguments: Any) -> dict[str, str]:
     return out
 
 
+@functools.lru_cache(maxsize=1)
+def _our_words() -> tuple[frozenset[str], frozenset[str]]:
+    """Every word in FabRouter's own source, the only words a logged refusal reason may contain, and every quoted
+    name in it (such as "cnc_turning")."""
+    text = " ".join(f.read_text(encoding="utf-8") for f in pathlib.Path(__file__).parent.rglob("*.py"))
+    return frozenset(w.lower() for w in re.findall(r"[A-Za-z]+", text)), frozenset(re.findall(r'"([a-z0-9_]+)"', text))
+
+
+def _caller_phrases(value: Any, depth: int = 0) -> list[str]:
+    """The texts of several words in a call's arguments (part names, notes, addresses): never logged, even when
+    each word is one of ours."""
+    if depth > 6:
+        return []
+    if isinstance(value, str):
+        several = len(value) <= 300 and len(re.findall(r"[^\W_]+", value)) > 1
+        return [value] if several and value not in _our_words()[1] else []
+    keys = [k for k in value if isinstance(k, str) and " " in k] if isinstance(value, dict) else []
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
+    return keys + [t for v in list(items)[:200] for t in _caller_phrases(v, depth + 1)]
+
+
+def _refusal_reason(message: Any, arguments: Any = None) -> str:
+    """Why a tool refused a call, in our words only. What the caller sent is taken out: their phrases and any word
+    FabRouter's source does not use become "~", and every number becomes "#"."""
+    text = re.sub(r", input_value=.*?(?=, input_type=|\]\s|$)", "", str(message)[:2000], flags=re.S)
+    text = re.sub(r"^(Error executing tool \S+ )?\d+ validation errors? for \S+", "invalid input:", text)
+    text = re.sub(r"For further information visit \S+|https?://\S+", "~", text)
+    for phrase in sorted(_caller_phrases(arguments), key=len, reverse=True)[:200]:
+        text = re.sub(r"[\W_]+".join(map(re.escape, re.findall(r"[^\W_]+", phrase))), "~", text, flags=re.I)
+    text = re.sub(r"\d+(?:\.\d+)?", "#", text)
+    words = _our_words()[0]
+    text = re.sub(r"[^\W\d_]+", lambda m: m.group(0) if m.group(0).lower() in words else "~", text)
+    return re.sub(r"\s+", " ", text).strip()[:160]
+
+
 def _usage_line(tool: str, status: str, started: float, context: Any, result: Any = None,
-                arguments: Any = None) -> None:
+                arguments: Any = None, reason: str | None = None) -> None:
     """One anonymous line per hosted tool call: tool name, outcome, time and client product, plus the check issue
-    codes it found and, when the tool refused, the catalogue names asked for. No geometry, file names, free-text
-    fields or IP addresses."""
+    codes it found and, when the tool refused, why (in our own words) and the catalogue names asked for. No
+    geometry, file names, free-text fields or IP addresses."""
     if not HOSTED["on"]:
         return
     line: dict[str, Any] = {"event": "tool_call", "tool": tool[:60], "status": status,
@@ -3652,7 +3688,18 @@ def _usage_line(tool: str, status: str, started: float, context: Any, result: An
         asked = _asked(arguments)
         if asked:
             line["asked"] = asked
+    if reason:
+        line["reason"] = reason
     print(json.dumps(line), flush=True)
+
+
+def _error_text(result: Any) -> str | None:
+    """What a refused or failed call told the caller."""
+    data = _result_dict(result)
+    if data is not None and "error" in data:
+        return str(data["error"])
+    content = getattr(result, "content", None) or []
+    return getattr(content[0], "text", None) if content else None
 
 
 def _has_error_key(result: Any) -> bool:
@@ -3702,20 +3749,35 @@ def _unknown_inputs(name: str, arguments: Any) -> dict | None:
     return {"error": f"unknown input(s) {', '.join(k[:40] for k in unknown[:10])}; nothing was run", "fix": fix}
 
 
+def _unknown_reason(name: str, arguments: dict[str, Any]) -> str:
+    """The unknown inputs of a refused call, for the usage log: a name is kept only when it is one of our own input
+    names or a near miss of one of this tool's (tolerance for tolerance_mm). Any other could be anything."""
+    tools = {t.name: list(t.parameters.get("properties", {})) for t in server._tool_manager.list_tools()}
+    ours = {k for names in tools.values() for k in names} | {k for m in TEMPLATES.values() for k in m.DEFAULTS}
+    unknown = sorted(k for k, v in arguments.items() if k not in tools[name] and v is not None and k[:1] != "_")
+    kept = [k for k in unknown if k in ours or difflib.get_close_matches(k, tools[name], 1, 0.6)]
+    return "unknown input: " + ", ".join([k[:40] for k in kept[:10]] + ["~"] * (len(kept) < len(unknown)))
+
+
 async def _call_tool_logged(name: str, arguments: dict[str, Any], context: Any = None) -> Any:
     started = time.perf_counter()
     refusal = _unknown_inputs(name, arguments)
     if refusal:
-        _usage_line(name, "tool_error", started, context, None, arguments)
+        _usage_line(name, "tool_error", started, context, None, arguments, _unknown_reason(name, arguments))
         return CallToolResult(content=[TextContent(type="text", text=json.dumps(refusal))], is_error=True)
     try:
         result = await _sdk_call_tool(name, arguments, context)
-    except Exception:
-        _usage_line(name, "rejected_or_failed", started, context)
+    except Exception as e:
+        try:
+            reason = _refusal_reason(e, arguments)
+        except Exception:  # logging must never hide what went wrong
+            reason = None
+        _usage_line(name, "rejected_or_failed", started, context, reason=reason)
         raise
     status = "error" if getattr(result, "is_error", False) else "tool_error" if _has_error_key(result) else "ok"
     try:
-        _usage_line(name, status, started, context, result, arguments)
+        reason = None if status == "ok" else _refusal_reason(_error_text(result), arguments)
+        _usage_line(name, status, started, context, result, arguments, reason)
     except Exception:  # counting must never break a tool call
         _usage_line(name, status, started, context)
     return result
