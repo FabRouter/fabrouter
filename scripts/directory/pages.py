@@ -48,6 +48,16 @@ def link(repo: str, path: str) -> str:
     return f"{SITE}/app?ref=projects#github/{repo}/blob/HEAD/{urllib.parse.quote(path)}"
 
 
+def plain(note: str) -> str:
+    """The checker's warning for someone who wants the part made, not redesigned."""
+    if m := re.match(r"Wall is ([\d.]+) mm thick here .*?needs >= ([\d.]+) mm", note):
+        end = "that detail may not come out" if "may not come out" in note else "it may come out weak there"
+        return f"the thinnest wall is {m[1]} mm, under the usual {m[2]} mm, so {end}."
+    if m := re.match(r"Only ([\d.]+) mm of material between .*?minimum here is ([\d.]+) mm", note):
+        return f"there is only {m[1]} mm of material beside a hole, under the usual {float(m[2]):g} mm, so it may come out weak there."
+    return note
+
+
 def home_printer(r: dict) -> bool:
     x, y, z = sorted(r["size"])
     return "fdm" in r["ways"] and z <= 220
@@ -180,6 +190,8 @@ def main() -> None:
     for p in json.loads((out / "plan.json").read_text()):
         rows = [json.loads(f.read_text()) for x in p["files"] if (f := out / f"{x['sha']}.json").exists()]
         rows = sorted((r for r in rows if r["ok"]), key=lambda r: not r["ready"])[:12]
+        for v in (v for r in rows for v in r["prices"].values() if v.get("note")):
+            v["note"] = plain(v["note"])
         if not rows:
             print("no page:", p["repo"])
             continue

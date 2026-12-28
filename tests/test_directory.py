@@ -92,6 +92,18 @@ def test_pages(tmp_path):
     assert "/projects/owner/bot/</loc>" in sitemap and "any/project" not in sitemap
 
 
+def test_warnings_are_said_plainly():
+    """The real checker's wording, so a change there that pages.py no longer recognises fails here."""
+    plain = _script("pages").plain
+    thin = cq.Workplane().box(40, 40, 0.9).val()
+    note = next(f"{i['message']} {i['fix']}" for i in checker.check(thin, "fdm")["issues"] if i["code"] == "THIN_WALL")
+    assert plain(note).startswith("the thinnest wall is 0.9") and "usual 1.2 mm" in plain(note)
+    edge = cq.Workplane().box(40, 40, 5).faces(">Z").workplane().center(16.1, 0).hole(6).val()
+    note = next(f"{i['message']} {i['fix']}" for i in checker.check(edge, "fdm")["issues"] if i["code"] == "HOLE_NEAR_EDGE")
+    assert plain(note).startswith("there is only 0.9") and "usual 1.2 mm" in plain(note)
+    assert plain("Something else.") == "Something else."
+
+
 def test_every_listed_project_is_complete():
     rows = json.loads((HERE / "projects.json").read_text())
     assert len({r["repo"].lower() for r in rows}) == len(rows)
