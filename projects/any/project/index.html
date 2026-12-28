@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Any GitHub project: get its parts made | FabRouter</title>
+<meta name="description" content="See, check and price the parts of a public GitHub project.">
+<meta name="robots" content="noindex">
+<meta property="og:title" content="Any GitHub project: get its parts made | FabRouter">
+<meta property="og:description" content="See, check and price the parts of a public GitHub project.">
+<meta property="og:image" content="https://fabrouter.github.io/fabrouter/jet.png">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="https://fabrouter.github.io/fabrouter/icon.png">
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the parts</a>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="https://fabrouter.vbottechnologies.com/app?ref=projects"><i aria-hidden="true"></i>FabRouter</a>
+    <nav aria-label="Main"><a href="../../">Projects</a><a href="https://fabrouter.vbottechnologies.com/app?ref=projects">Check a part</a></nav>
+  </header>
+  <main id="main">
+    <p class="crumb"><a href="../../">Projects</a> / <a id="source" href="https://github.com">GitHub</a></p>
+    <h1>Any GitHub project</h1>
+    <p class="lede">See the parts in a public project, check them and price them for your country.</p>
+    <form class="any" data-any="./">
+      <label for="url" style="flex-basis:100%">Any other public GitHub project with STEP, STL or 3MF files</label>
+      <input id="url" name="url" placeholder="github.com/owner/project" autocomplete="off" spellcheck="false">
+      <button class="btn">Show its parts</button>
+    </form>
+    <p class="say" role="status"></p>
+    <p id="any"><button class="btn" id="check" hidden></button></p>
+    <div class="bar"><p>Your browser reads the list of parts from GitHub. A part is checked only when you ask for it.</p><label>Prices for<br><select id="country"><option value="US">United States</option><option value="IN">India</option><option value="GB">United Kingdom</option><option value="DE">Germany</option><option value="FR">France</option><option value="NL">Netherlands</option><option value="CA">Canada</option><option value="AU">Australia</option></select></label></div>
+    <ul class="parts"></ul>
+  </main>
+  <footer>Checks and prices are estimates from <a href="https://github.com/FabRouter/fabrouter">FabRouter</a>, free and open source. They are not quotes. <a href="https://fabrouter.github.io/fabrouter/privacy.html">Privacy</a></footer>
+</div>
+<script src="../../projects.js" defer></script>
+</body>
+</html>
