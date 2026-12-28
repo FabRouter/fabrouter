@@ -39,6 +39,7 @@ llms-install.md                    install steps for Cline and other agents
 gemini-extension.json              Gemini CLI extension (hosted server + context)
 plugins/fabrouter/                 the plugin: manifests, .mcp.json, skills/, assets/
 docs/agent-setup.md                setup guide written for agents
+scripts/directory/                 the public project directory: projects.json -> measure.py -> pages.py -> gh-pages/projects
 action.yml, scripts/action/        GitHub Action: runs `fabrouter ci` on pull requests (docs/github-action.md)
 ```
 

@@ -1057,7 +1057,20 @@ def _import_step(path: str, allow_mesh: bool = False) -> tuple[cq.Shape | None, 
         if solid is None:
             return None, {"error": "the STEP file contains no solid", "fix": "export the part as a solid body"}
         return solid, None
+    shapes = [sh for sh in map(_without_empty_groups, shapes) if sh is not None]
     return (shapes[0] if len(shapes) == 1 else cq.Compound.makeCompound(shapes)), None
+
+
+def _without_empty_groups(shape: cq.Shape) -> cq.Shape | None:
+    """The shape without the empty groups some CAD exports put beside the part (Autodesk ones do): measuring a group
+    whose first child is empty fails. A shape without any is returned as it is."""
+    if shape.ShapeType() != "Compound":
+        return shape
+    children = list(shape)
+    kept = [k for k in map(_without_empty_groups, children) if k is not None]
+    if len(kept) == len(children) and all(a is b for a, b in zip(kept, children)):
+        return shape if children else None
+    return None if not kept else kept[0] if len(kept) == 1 else cq.Compound.makeCompound(kept)
 
 
 def _safe_name(name: str | None) -> str:
@@ -3068,7 +3081,8 @@ _CRAWLER_FILES: dict[str, tuple[str, str]] = {
     # Glama checks this file on the server itself to link the connector to its maintainers.
     "/.well-known/glama.json": ("application/json", json.dumps(
         {"$schema": "https://glama.ai/mcp/schemas/server.json", "maintainers": ["viratkota316"]})),
-    "/robots.txt": ("text/plain", "User-agent: *\nAllow: /\nDisallow: /files/\n"),
+    "/robots.txt": ("text/plain", "User-agent: *\nAllow: /\nDisallow: /files/\n\n"
+                    "Sitemap: https://fabrouter.vbottechnologies.com/sitemap.xml\n"),
     "/llms.txt": ("text/plain", (
         "# FabRouter\n\n> MCP server that makes AI-designed parts shop-ready: manufacturability checks, STEP/STL, "
         "PDF shop drawings, price estimates, assembly fit, makers and quote packs.\n\n"

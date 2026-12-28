@@ -226,6 +226,11 @@ button from under the result. Or write it yourself:
 Leave out everything after `OWNER/REPO` to list every STEP file in the project. Files up to 3 MB, public
 repositories only. The visitor's browser reads the file from GitHub, so there is nothing to upload or keep in step.
 
+Some projects already have a page with their parts checked and priced:
+[fabrouter.vbottechnologies.com/projects](https://fabrouter.vbottechnologies.com/projects/). Any other public project
+works there too: put `owner/repo` after `/projects/`. To add yours to the list, add it to
+[projects.json](scripts/directory/projects.json).
+
 ## Check parts on every pull request
 
 Keep your designs on GitHub? Add the FabRouter action, and every pull request that changes a part gets a comment:
