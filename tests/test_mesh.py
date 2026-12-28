@@ -183,3 +183,48 @@ def test_garbage_is_not_a_mesh(tmp_path):
     p = tmp_path / "x.stl"
     p.write_bytes(bytes(84) + struct.pack("<I", 1))
     assert mesh.sniff(str(p)) == "unknown"
+
+
+@pytest.mark.parametrize("kind", ["stl", "3mf"])
+def test_a_plan_takes_a_mesh_and_gives_back_no_step_or_drawing(tmp_path, kind):
+    path = _stl(tmp_path, BOX)
+    if kind == "3mf":
+        path = _3mf(tmp_path, mesh._read_stl(str(path)))
+    data = base64.b64encode(path.read_bytes()).decode()
+    r = server.plan_project([{"name": "box", "quantity": 5, "step_base64": data}], "US", out_dir=str(tmp_path / "o"))
+    part = r["parts"][0]
+    assert part["status"] == "ok" and part["process"] in ("fdm", "sls_mjf") and part["estimate"]["total"]
+    assert sorted(part["files"]) == ["preview_png", "stl"]
+    assert part["process_ranking"]["cnc_milling"]["errors"] == ["MESH_NEEDS_STEP"]
+    again = server.plan_project(project_file=r["project_file"], out_dir=str(tmp_path / "again"))
+    assert again["parts"][0]["estimate"]["total"] == part["estimate"]["total"]
+
+
+def test_a_hosted_project_file_keeps_the_mesh_itself(tmp_path):
+    shape, _ = mesh.load(str(_stl(tmp_path, BOX)))
+    server.HOSTED["on"] = True
+    try:
+        part = server._project_part("box", {"quantity": 1, "step_url": "x"}, shape, tmp_path)
+    finally:
+        server.HOSTED["on"] = False
+    kept, err = server._load_step(None, part["step_base64"], allow_mesh=True)
+    assert err is None and kept.Volume() == pytest.approx(BOX.val().Volume(), rel=1e-4)
+
+
+def test_a_mesh_cannot_take_cad_features(tmp_path):
+    hole = [{"type": "hole", "dia": 5, "at": [0, 0]}]
+    r = server.plan_project([{"name": "box", "step_path": str(_stl(tmp_path, BOX)), "features": hole}], "US",
+                            out_dir=str(tmp_path / "o"))
+    assert "export the part as STEP" in r["parts"][0]["error"]
+
+
+def test_a_mesh_picture_outlines_edges_not_triangles(tmp_path):
+    from fabrouter import preview
+
+    ball = cq.Workplane().sphere(20)
+    shape, _ = mesh.load(str(_stl(tmp_path, ball, tolerance=0.05, angularTolerance=0.1)))
+    dark = (preview.render(shape) == preview.EDGE).all(axis=2).sum()
+    assert 0 < dark < 3000  # the outline of the ball only; drawing every triangle's edges gives far more
+    box, _ = mesh.load(str(_stl(tmp_path, BOX)))
+    exact = (preview.render(BOX.val()) == preview.EDGE).all(axis=2).sum()
+    assert (preview.render(box) == preview.EDGE).all(axis=2).sum() == pytest.approx(exact, rel=0.05)

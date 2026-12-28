@@ -76,12 +76,13 @@ TEMPLATES = {
 CALLOUTS_EG = ('[{"hole_dia": 2.5, "thread": "M3x0.5"}, {"hole_dia": 22, "fit": "H7"}, '
                '{"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]')
 StepPath = Annotated[str | None, Field(description="Path to a STEP file on this machine (local server only). "
-                                                   "Give this or step_base64. check_part, compare_processes and "
-                                                   "estimate_cost also take an STL or 3MF mesh (3D printing only).")]
+                                                   "Give this or step_base64. plan_project, check_part, "
+                                                   "compare_processes and estimate_cost also take an STL or 3MF "
+                                                   "mesh (3D printing only).")]
 StepBase64 = Annotated[str | None, Field(description="The STEP file's bytes, base64-encoded (max 3 MB). Use this "
-                                                     "on a hosted server, or instead of step_path. check_part, "
-                                                     "compare_processes and estimate_cost also take an STL or 3MF "
-                                                     "mesh (3D printing only).")]
+                                                     "on a hosted server, or instead of step_path. plan_project, "
+                                                     "check_part, compare_processes and estimate_cost also take an "
+                                                     "STL or 3MF mesh (3D printing only).")]
 StepUrl = Annotated[str | None, Field(description="A link to the part instead of its bytes: a file in a public GitHub "
                                                   "repository (github.com/owner/repo/blob/branch/part.step, max "
                                                   "3 MB), or, on the hosted server, a STEP URL it returned earlier "
@@ -918,8 +919,12 @@ def _project_part(name: str, given: dict, shape: cq.Shape | None, out: pathlib.P
         return part
     for k in ("step_path", "step_url", "step_base64"):
         part.pop(k, None)
-    step = out / f"{name}_source.step"
-    cq.exporters.export(cq.Workplane().add(shape), str(step))
+    m = getattr(shape, "_fr_mesh", None)
+    step = out / f"{name}_source.{'step' if m is None else 'stl'}"
+    if m is None:
+        cq.exporters.export(cq.Workplane().add(shape), str(step))
+    else:  # the triangles as given: a STEP of a mesh is only a bigger copy of them
+        m.write_stl(str(step))
     if HOSTED["on"]:
         part["step_base64"] = base64.b64encode(step.read_bytes()).decode()
         step.unlink()
@@ -1011,7 +1016,7 @@ def _quantity(q: Any) -> tuple[int, dict | None]:
     return int(q), None
 
 
-MESH_TOOLS = "check_part, compare_processes and estimate_cost"
+MESH_TOOLS = "plan_project, check_part, compare_processes and estimate_cost"
 
 
 def _solid_from_closed_shells(shapes: list[cq.Shape]) -> cq.Shape | None:
@@ -1052,7 +1057,20 @@ def _import_step(path: str, allow_mesh: bool = False) -> tuple[cq.Shape | None, 
         if solid is None:
             return None, {"error": "the STEP file contains no solid", "fix": "export the part as a solid body"}
         return solid, None
+    shapes = [sh for sh in map(_without_empty_groups, shapes) if sh is not None]
     return (shapes[0] if len(shapes) == 1 else cq.Compound.makeCompound(shapes)), None
+
+
+def _without_empty_groups(shape: cq.Shape) -> cq.Shape | None:
+    """The shape without the empty groups some CAD exports put beside the part (Autodesk ones do): measuring a group
+    whose first child is empty fails. A shape without any is returned as it is."""
+    if shape.ShapeType() != "Compound":
+        return shape
+    children = list(shape)
+    kept = [k for k in map(_without_empty_groups, children) if k is not None]
+    if len(kept) == len(children) and all(a is b for a, b in zip(kept, children)):
+        return shape if children else None
+    return None if not kept else kept[0] if len(kept) == 1 else cq.Compound.makeCompound(kept)
 
 
 def _safe_name(name: str | None) -> str:
@@ -1210,6 +1228,10 @@ CAPABILITY = {"THIN_WALL", "HOLE_NEAR_EDGE", "UNDERCUT", "INTERNAL_VOID", "SHARP
               "FEATURE_TOO_SMALL", "FIT_NOT_HELD", "THREAD_IN_PRINT", "FEATURE_TOLERANCE_TIGHT",
               "SHEET_THICK", "FEATURE_TOO_NARROW", "INTERNAL_FLAT"}  # (off-axis features on a lathe are normal: priced as a second operation)
 
+# ...unless avoiding it costs this many times more and the warning is only a spot somewhat under the guideline (much
+# thinner is an error): nobody mills a 3D-printed robot arm because one wall is 0.96 mm instead of 1.
+SPOT_WARNINGS, WORTH_A_SPOT = {"THIN_WALL", "HOLE_NEAR_EDGE"}, 3
+
 
 def _tolerance_gap(process: str, tolerance_mm: float | None) -> float:
     """How many times tighter than the process's typical tolerance the request is (1 = fine)."""
@@ -1253,13 +1275,22 @@ def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: f
             m.add("TOLERANCE_TIGHT")
         return sorted(m)
 
-    best = min(viable, key=lambda p: (bool(misfit(p)), _tolerance_gap(p, tolerance_mm) > 1, cost(p),
+    clean = min((cost(p) for p in viable if not misfit(p)), default=float("inf"))
+
+    def far_cheaper(p: str) -> bool:
+        return set(misfit(p)) <= SPOT_WARNINGS and clean < float("inf") and cost(p) * WORTH_A_SPOT <= clean
+
+    best = min(viable, key=lambda p: (bool(misfit(p)) and not far_cheaper(p), _tolerance_gap(p, tolerance_mm) > 1, cost(p),
                                       len(table[p]["warnings"]), PROCESS_PREFERENCE.index(p)), default=None)
     why = None
     if best:
         cheaper = [p for p in viable if cost(p) < cost(best)]
         why = f"{best}: the cheapest process the part passes"
-        if cheaper:
+        if misfit(best) and far_cheaper(best):
+            tidy = min((p for p in viable if not misfit(p)), key=cost)
+            why = (f"{best}: far cheaper than {tidy}, the cheapest process without a warning, but it warns "
+                   f"{misfit(best)}: thicken those spots, or pick {tidy} if they carry load")
+        elif cheaper:
             why = (f"{best}: the cheapest process the part passes without capability warnings "
                    f"({', '.join(f'{p} is cheaper but warns {misfit(p)}' for p in cheaper)})")
         if not material and not material_class and best in ("fdm", "sls_mjf"):
@@ -1277,12 +1308,17 @@ def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, mate
             quantity: int = 1, tolerance_mm: float | None = None, thickness_mm: float | None = None,
             expects_hollow: bool = False, finish: str = "-", report: dict | None = None,
             callouts: list[dict] | None = None) -> tuple[dict, dict]:
-    """Export STEP/STL and a PDF drawing for any shape and run the check. Returns (files, check report)."""
+    """Export STEP/STL and a PDF drawing for any shape and run the check. Returns (files, check report). A mesh
+    comes back as its STL and a preview: its triangles have no holes or edges to dimension, or a STEP to give."""
     files: dict[str, str] = {}
-    for ext in ("step", "stl"):
+    mesh_part = getattr(shape, "_fr_mesh", None)
+    for ext in ("step", "stl") if mesh_part is None else ("stl",):
         p = out / f"{name}.{ext}"
         if not p.exists():
-            exporters.export(shape, str(p))
+            if mesh_part is None:
+                exporters.export(shape, str(p))
+            else:
+                mesh_part.write_stl(str(p))
         files[ext] = str(p)
     if report is None:
         report = checker.check(shape, process, tolerance_mm, expects_hollow, thickness_mm, callouts=callouts,
@@ -1297,11 +1333,12 @@ def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, mate
     pdf = out / f"{name}.pdf"
     t = (thickness_mm or report["facts"].get("sheet_thickness_mm")) if process == "laser_cut_bend" else None
     try:
-        s = make_pdf(shape, str(pdf), DrawingInfo(name, material, finish, quantity, tolerance_mm, process,
-                                                  callouts=callouts or [], thickness_mm=t))
-        files["drawing_pdf"] = str(pdf)
-        if s.get("sheet"):
-            report["facts"]["sheet"] = s["sheet"]
+        if mesh_part is None:
+            s = make_pdf(shape, str(pdf), DrawingInfo(name, material, finish, quantity, tolerance_mm, process,
+                                                      callouts=callouts or [], thickness_mm=t))
+            files["drawing_pdf"] = str(pdf)
+            if s.get("sheet"):
+                report["facts"]["sheet"] = s["sheet"]
     except Exception as e:  # one bad part must not sink a whole plan; say so instead
         report["facts"]["drawing_error"] = f"{type(e).__name__}: {e}"
     png = out / f"{name}_preview.png"
@@ -2605,7 +2642,8 @@ def plan_project(
     request_quotes with the same parts to get the quote pack.
     Plan a multi-part build in one call. Each part is a dict with a name, quantity and ONE source:
     template (+ parameters), spec (a custom_part spec), step_path, step_base64, step_url, or code
-    (CadQuery/build123d setting `result`, local only).
+    (CadQuery/build123d setting `result`, local only). An STL or 3MF works as a step source too: checked and
+    priced for 3D printing, without a STEP or drawing.
     Optional per part: process (default: auto), material, material_class, tolerance_mm, thickness_mm.
     For every part: builds it, picks or checks the process, exports STEP/STL/PDF, and lists located issues.
     For the whole order: which parts block it, a rough price per part and in total (estimated_cost, in the
@@ -2715,9 +2753,12 @@ def plan_project(
                     raise ValueError("spec step(s) could not be built: " + "; ".join(
                         f"{e['where']}: {e['reason']}" for e in skipped_steps[:5]))
             else:
-                shape, err = _load_step(spec.get("step_path"), spec.get("step_base64"), spec.get("step_url"))
+                shape, err = _load_step(spec.get("step_path"), spec.get("step_base64"), spec.get("step_url"),
+                                        allow_mesh=True)
                 if err:
                     raise ValueError(f"{err['error']}; {err['fix']}" if err.get("fix") else err["error"])
+                if getattr(shape, "_fr_mesh", None) is not None and spec.get("features"):
+                    raise ValueError("features need exact geometry, and this is a mesh; export the part as STEP")
                 from_step = shape
             conflict = _material_conflict(spec["material"], proc)
             if conflict:
@@ -3053,7 +3094,8 @@ _CRAWLER_FILES: dict[str, tuple[str, str]] = {
     # Glama checks this file on the server itself to link the connector to its maintainers.
     "/.well-known/glama.json": ("application/json", json.dumps(
         {"$schema": "https://glama.ai/mcp/schemas/server.json", "maintainers": ["viratkota316"]})),
-    "/robots.txt": ("text/plain", "User-agent: *\nAllow: /\nDisallow: /files/\n"),
+    "/robots.txt": ("text/plain", "User-agent: *\nAllow: /\nDisallow: /files/\n\n"
+                    "Sitemap: https://fabrouter.vbottechnologies.com/sitemap.xml\n"),
     "/llms.txt": ("text/plain", (
         "# FabRouter\n\n> MCP server that makes AI-designed parts shop-ready: manufacturability checks, STEP/STL, "
         "PDF shop drawings, price estimates, assembly fit, makers and quote packs.\n\n"
