@@ -189,6 +189,10 @@ class Mesh:
         self.n = cr / ln[:, None]
         self.area = ln / 2
         self._tris = None
+        self._walls: dict = {}
+
+    def write_stl(self, path: str) -> None:
+        _write_stl(self.v, path)
 
     def tris(self):
         from fabrouter.dfm import Tri
@@ -214,6 +218,9 @@ class Mesh:
 
         if not tris:
             return []
+        key = (n, len(tris), tris is self._tris)
+        if key[2] and key in self._walls:  # every printing process asks for the same rays
+            return self._walls[key]
         picks = sample_points(tris, n, seed=0)
         v0, e1, e2 = self.v[:, 0], self.v[:, 1] - self.v[:, 0], self.v[:, 2] - self.v[:, 0]
         # Moller-Trumbore with the ray direction d factored out: every cross product with d becomes a sum of
@@ -223,24 +230,30 @@ class Mesh:
         b = np.stack([np.cross(axes[k], e1) for k in range(3)], axis=1)  # (M, 3, 3): e_k x e1
         det_k = np.einsum("mj,mkj->mk", e1, a)
         a0, b0 = np.einsum("mj,mkj->mk", v0, a), np.einsum("mj,mkj->mk", v0, b)
+        a9, b9 = a.reshape(-1, 9), b.reshape(-1, 9)
         nrm = np.cross(e1, e2)
         n0 = np.einsum("mj,mj->m", v0, nrm)
         eps = 1e-3
         out = []
-        for t in picks:
-            d = -np.asarray(t.n)
-            o = np.asarray(t.c) + d * eps
+        for k in range(0, len(picks), 64):  # a block of rays at a time: one matrix product instead of 64
+            block = picks[k : k + 64]
+            d = -np.array([t.n for t in block]).T  # (3, R)
+            o = np.array([t.c for t in block]).T + d * eps
+            do = np.einsum("kr,jr->kjr", d, o).reshape(9, -1)
             det = det_k @ d
             ok = np.abs(det) > 1e-12
             inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
-            u = ((a @ o) - a0) @ d * inv
-            w = -(((b @ o) - b0) @ d) * inv
-            dist = (nrm @ o - n0) * inv
+            u = (a9 @ do - a0 @ d) * inv
+            w = -(b9 @ do - b0 @ d) * inv
+            dist = (nrm @ o - n0[:, None]) * inv
             cos = self.n @ -d
             hit = ok & (u >= 0) & (w >= 0) & (u + w <= 1) & (dist > 1e-4) & (cos < -0.5)
-            if hit.any():
-                i = np.where(hit, dist, np.inf).argmin()
-                out.append((float(dist[i]) + eps, replace(t, facing=float(cos[i]))))
+            near = np.where(hit, dist, np.inf)
+            for r, i in enumerate(near.argmin(axis=0)):
+                if hit[i, r]:
+                    out.append((float(dist[i, r]) + eps, replace(block[r], facing=float(cos[i, r]))))
+        if key[2]:
+            self._walls[key] = out
         return out
 
 
@@ -294,7 +307,22 @@ def load(path: str) -> tuple[cq.Shape | None, dict | None]:
     if _signed_volume(m.v) < 0:  # inward-facing triangles: flip so normals point out
         m = Mesh(m.v[:, ::-1], kind, open_edges)
     solid._fr_mesh = m
+    _remember(solid, "Volume", "Area", "Center")
     return solid, None
+
+
+def _remember(shape: cq.Shape, *names: str) -> None:
+    """Keep the first answer of these measurements: each walks every triangle, and a check asks many times."""
+    for name in names:
+        measure, kept = getattr(shape, name), {}
+
+        def once(*args, _measure=measure, _kept=kept, **kwargs):
+            key = (args, tuple(sorted(kwargs.items())))
+            if key not in _kept:
+                _kept[key] = _measure(*args, **kwargs)
+            return _kept[key]
+
+        setattr(shape, name, once)
 
 
 def _solid_from_shells(shells: list) -> cq.Shape:

@@ -19,6 +19,7 @@ BG = np.array([247, 247, 245], dtype=np.float64)
 BODY = np.array([120, 150, 185], dtype=np.float64)
 EDGE = np.array([40, 48, 60], dtype=np.float64)
 MAX_TRIANGLES = 60_000
+CREASE = np.cos(np.radians(30))  # mesh triangles meeting at more than 30 degrees get an outline
 
 
 CUT = np.array([194, 65, 12], dtype=np.float64)  # section faces, in the brand accent
@@ -75,13 +76,17 @@ def render(shape: cq.Shape, width: int = WIDTH, height: int = HEIGHT, view: str 
            ghost: set[int] | None = None) -> np.ndarray:
     """An (height, width, 3) uint8 image of `shape` seen from `view` (a key of VIEWS). Faces whose 1-based index
     is in `highlight` are drawn in the section colour, those in `colors` in their own, those in `ghost` in red."""
-    verts, tris, fids = _mesh(shape)
-    if (
-        len(tris) > MAX_TRIANGLES
-    ):  # keep hosted calls fast: draw the largest triangles first
+    right, up, toward = _view_basis(view)
+    stl = getattr(shape, "_fr_mesh", None)
+    if stl is None:
+        verts, tris, fids = _mesh(shape)
+    else:  # an STL/3MF part: its own triangles, only those facing the camera when the surface is closed
+        seen = stl.v if stl.open_edges else stl.v[stl.n @ toward > 0]
+        verts, tris = seen.reshape(-1, 3), np.arange(3 * len(seen)).reshape(-1, 3)
+        fids = np.arange(1, len(seen) + 1, dtype=np.int32)
+    if len(tris) > MAX_TRIANGLES:  # keep hosted calls fast: draw the largest triangles first
         keep = np.argsort(-_areas(verts, tris))[:MAX_TRIANGLES]
         tris, fids = tris[keep], fids[keep]
-    right, up, toward = _view_basis(view)
     sx, sy, depth = verts @ right, verts @ up, verts @ toward
     span = max(sx.max() - sx.min(), sy.max() - sy.min(), 1e-9)
     scale = (
@@ -99,6 +104,9 @@ def render(shape: cq.Shape, width: int = WIDTH, height: int = HEIGHT, view: str 
     a, b, c = verts[tris[:, 0]], verts[tris[:, 1]], verts[tris[:, 2]]
     normals = np.cross(b - a, c - a)
     normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    if stl is not None:
+        seen_n = np.zeros((int(fids.max(initial=0)) + 1, 3))
+        seen_n[fids] = normals
     light = 0.55 * toward + 0.45 * np.array([0.35, -0.55, 0.76]) / np.linalg.norm([0.35, -0.55, 0.76])
     light /= np.linalg.norm(light)
     shade = 0.38 + 0.62 * np.abs(normals @ light)
@@ -157,6 +165,9 @@ def render(shape: cq.Shape, width: int = WIDTH, height: int = HEIGHT, view: str 
     for dy, dx in ((0, 1), (1, 0)):
         f1, f2 = fbuf[: height - dy, : width - dx], fbuf[dy:, dx:]
         diff = (f1 != f2) & ((f1 > 0) | (f2 > 0))
+        if stl is not None:  # neighbouring triangles are one smooth surface unless they meet at an angle
+            both = diff & (f1 > 0) & (f2 > 0)
+            diff[both] = np.einsum("ij,ij->i", seen_n[f1[both]], seen_n[f2[both]]) < CREASE
         edge[: height - dy, : width - dx] |= diff
     img[edge] = EDGE
     return np.clip(img, 0, 255).astype(np.uint8)

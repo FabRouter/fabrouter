@@ -163,6 +163,21 @@ def test_the_page_reads_the_links_people_copy():
 
 
 @needs_node
+def test_a_project_lists_each_part_once():
+    # an STL next to the STEP of the same part is a copy; an STL on its own is a part
+    files = [{"path": f} for f in ("cad/Arm Left.STEP", "stl/arm_left.stl", "stl/knob.STL", "print/plate.3mf", "a.sldprt",
+                                   "README.md")]
+    got = _js("  function ghParse(", "  // end of the GitHub link code", f"ghParts({json.dumps(files)})")
+    assert [f["path"] for f in got] == ["cad/Arm Left.STEP", "stl/knob.STL", "print/plate.3mf"]
+
+
+@needs_node
+def test_an_stl_link_opens_as_a_file():
+    call = "ghLink(ghParse('https://github.com/acme/arm/blob/main/stl/knob.STL'))"
+    assert _js("  function ghParse(", "  // end of the GitHub link code", call) == "#github/acme/arm/blob/main/stl/knob.STL"
+
+
+@needs_node
 def test_the_readme_button_opens_the_same_part():
     # through Markdown and back: the address in the button leads to the part it was made for
     code = _js("  function ghParse(", "  // end of the GitHub link code", f"readmeCode(ghParse({json.dumps(LINK)}))")

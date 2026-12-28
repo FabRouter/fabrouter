@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FabRouter: check, draw and price a part for free</title>
-<meta name="description" content="Drop a STEP file and get manufacturability checks, a shop drawing, a price range, tolerance advice, the hardware list and shops that ship to you. Free, no sign-up, open source.">
+<meta name="description" content="Drop a STEP, STL or 3MF file and get manufacturability checks, a shop drawing, a price range, tolerance advice, the hardware list and shops that ship to you. Free, no sign-up, open source.">
 <meta property="og:title" content="FabRouter: will your part get made?">
-<meta property="og:description" content="Drop a STEP file: manufacturability checks, a PDF shop drawing, a price range and shops that ship to you. Free, no sign-up.">
+<meta property="og:description" content="Drop a STEP, STL or 3MF file: manufacturability checks, a PDF shop drawing, a price range and shops that ship to you. Free, no sign-up.">
 <meta property="og:image" content="https://fabrouter.github.io/fabrouter/jet.png">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
@@ -284,12 +284,12 @@
       <div class="intro">
         <div class="label" style="color:var(--accent)">Free · no sign-up · open source</div>
         <h1>Will your part <em>get made?</em></h1>
-        <p class="lede">Drop the STEP file from any CAD tool. In about a minute you get what a shop would tell you after a week of emails, before you send anything to anyone.</p>
+        <p class="lede">Drop a STEP file from any CAD tool, or the STL of a 3D print. In about a minute you get what a shop would tell you after a week of emails, before you send anything to anyone.</p>
       </div>
         <ul class="gets">
           <li><span>01</span>Manufacturability checks, each with a fix</li>
           <li><span>02</span>The cheapest process it passes</li>
-          <li><span>03</span>A dimensioned PDF shop drawing</li>
+          <li><span>03</span>A dimensioned PDF shop drawing (STEP)</li>
           <li><span>04</span>A price range and lead time</li>
           <li><span>05</span>Which tolerances actually matter</li>
           <li><span>06</span>Screws, inserts and bearings it needs</li>
@@ -300,14 +300,14 @@
       <form class="panel" id="form" novalidate>
         <div class="panel-head label"><div>Part</div><div>Sheet 1 / 1</div></div>
         <div class="drop" id="drop" tabindex="0" role="button" aria-describedby="drop-help">
-          <strong>Drop a STEP file here</strong>
-          <p id="drop-help">or click to choose one · .step or .stp, up to 3 MB · a single part or a whole assembly · or a saved project file</p>
+          <strong>Drop a STEP, STL or 3MF file here</strong>
+          <p id="drop-help">or click to choose one · up to 3 MB · STEP can be a single part or a whole assembly · or a saved project file</p>
           <div class="file" id="fname" aria-live="polite"></div>
-          <input type="file" id="file" accept=".step,.stp,.STEP,.STP,.json" hidden>
+          <input type="file" id="file" accept=".step,.stp,.stl,.3mf,.STEP,.STP,.STL,.3MF,.json" hidden>
         </div>
         <div class="gh" id="gh">
           <label class="label" for="gh-url">Or open it from GitHub</label>
-          <div class="gh-row"><input id="gh-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Link to a project or a STEP file" aria-describedby="gh-say">
+          <div class="gh-row"><input id="gh-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Link to a project or a part file" aria-describedby="gh-say">
             <button type="button" id="gh-open">Open</button></div>
           <div id="gh-say" role="status"></div>
           <ul class="gh-list" id="gh-list"></ul>
@@ -398,7 +398,8 @@
   "use strict";
   const $ = (s) => document.querySelector(s);
   const MAX = 3 * 1024 * 1024;
-  let stepB64 = null, fileName = null, project = null, busy = false, rpcId = 0;
+  const PART = /\.(step|stp|stl|3mf)$/i, MESH = /\.(stl|3mf)$/i;
+  let stepB64 = null, isMesh = false, fileName = null, project = null, busy = false, rpcId = 0;
   let target = null;   // the entry a picked file is a new version of
   let source = null;   // where on GitHub the loaded file came from
   let current = null;  // the saved entry on screen: checking a changed version of it shows what changed
@@ -475,11 +476,11 @@
     if (!from) ghClear();
     stepB64 = null; project = null; go.disabled = true;
     if (/\.json$/i.test(f.name)) { loadProject(f); return; }
-    if (!/\.(step|stp)$/i.test(f.name)) { $("#fname").textContent = "That is not a STEP or project file. Export STEP from your CAD tool."; return; }
+    if (!PART.test(f.name)) { $("#fname").textContent = "That is not a STEP, STL, 3MF or project file. Export STEP from your CAD tool, or STL for a 3D print."; return; }
     if (f.size > MAX) { $("#fname").textContent = `${(f.size / 1048576).toFixed(1)} MB is over the 3 MB limit. For bigger files run FabRouter locally (pip install fabrouter).`; return; }
     const rd = new FileReader();
     rd.onload = () => {
-      stepB64 = String(rd.result).split(",")[1]; fileName = f.name.replace(/\.(step|stp)$/i, "");
+      stepB64 = String(rd.result).split(",")[1]; isMesh = MESH.test(f.name); fileName = f.name.replace(PART, "");
       $("#fname").textContent = `${f.name} · ${(f.size / 1024).toFixed(0)} KB`;
       go.disabled = false;
       if ((of || from) && !busy) { target = of || null; source = from || null; $("#form").requestSubmit(); }  // no second click needed
@@ -526,7 +527,7 @@
     if (project) { runProject(project, fileName); return; }
     if (!stepB64) return;
     const o = opts(), from = source;
-    run([{name: safeName(fileName), quantity: o.quantity, step_base64: stepB64, ...(o.material && {material: o.material})}], o, true, {src: from ? "github" : "file"},
+    run([{name: safeName(fileName), quantity: o.quantity, step_base64: stepB64, ...(o.material && {material: o.material})}], o, !isMesh, {src: from ? "github" : "file"},
       {key: "file:" + (from ? ghKey(from) : fileName).toLowerCase(), title: fileName, ...(target && {id: target.id})}, from);
   });
   function runProject(doc, title, id) {
@@ -550,8 +551,14 @@
     return {owner, repo, ref: rest[0] || "HEAD", path: rest.slice(1).join("/")};
   }
   const ghEnc = (s) => s.split("/").map((x) => encodeURIComponent(x).replace(/[()'!*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase())).join("/");
-  const ghLink = (g) => `#github/${g.owner}/${g.repo}` + (g.path || g.ref !== "HEAD" ? `/${/\.(step|stp)$/i.test(g.path) ? "blob" : "tree"}/${ghEnc(g.ref)}${g.path ? "/" + ghEnc(g.path) : ""}` : "");
+  const ghLink = (g) => `#github/${g.owner}/${g.repo}` + (g.path || g.ref !== "HEAD" ? `/${/\.(step|stp|stl|3mf)$/i.test(g.path) ? "blob" : "tree"}/${ghEnc(g.ref)}${g.path ? "/" + ghEnc(g.path) : ""}` : "");
   const ghKey = (g) => `github.com/${g.owner}/${g.repo}/${g.path}`;
+  // the part files, without the STL or 3MF copy of a part that is also there as STEP (exact, so it gets a drawing)
+  const ghParts = (files) => {
+    const stem = (p) => p.split("/").pop().replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+    const exact = new Set(files.filter((f) => /\.(step|stp)$/i.test(f.path)).map((f) => stem(f.path)));
+    return files.filter((f) => /\.(step|stp)$/i.test(f.path) || (/\.(stl|3mf)$/i.test(f.path) && !exact.has(stem(f.path))));
+  };
   const readmeCode = (g) => `[![Get this made](https://img.shields.io/badge/Get_this_made-FabRouter-C2410C)](https://fabrouter.vbottechnologies.com/app?ref=readme${ghLink(g)})`;
   // end of the GitHub link code
   const ghSay = (t) => { $("#gh-say").textContent = t; };
@@ -564,8 +571,8 @@
     if (!g) { ghSay("That is not a GitHub link. It looks like github.com/owner/project."); return; }
     ghSay("Asking GitHub…");
     try {
-      if (/\.(step|stp)$/i.test(g.path)) await ghFile(g);
-      else if (/\.[a-z0-9]{2,6}$/i.test(g.path) && /\/(blob|raw)\/|raw\.githubusercontent/i.test(text)) ghSay("That file is not a STEP file. Link to an exported .step file, or to the project to see the ones it has.");
+      if (PART.test(g.path)) await ghFile(g);
+      else if (/\.[a-z0-9]{2,6}$/i.test(g.path) && /\/(blob|raw)\/|raw\.githubusercontent/i.test(text)) ghSay("That file is not a STEP, STL or 3MF file. Link to an exported part, or to the project to see the ones it has.");
       else await ghProject(g);
     } catch (err) { ghSay(err instanceof TypeError ? "Could not reach GitHub. Try again in a moment." : err.message); }
   }
@@ -589,17 +596,17 @@
 
   async function ghProject(g) {
     const res = await fetch(`https://api.github.com/repos/${g.owner}/${g.repo}/git/trees/${encodeURIComponent(g.ref)}?recursive=1`);
-    if (res.status === 403 || res.status === 429) throw new Error("GitHub is limiting how often your network may look inside projects. Paste the link to the STEP file itself, or wait an hour.");
+    if (res.status === 403 || res.status === 429) throw new Error("GitHub is limiting how often your network may look inside projects. Paste the link to the part file itself, or wait an hour.");
     if (res.status === 404 || res.status === 409) throw new Error("GitHub has no such public project. Check the link; private projects can't be opened here.");
     if (!res.ok) throw new Error(`GitHub answered ${res.status}. Try again in a moment.`);
     const tree = await res.json(), under = g.path ? g.path.replace(/\/$/, "") + "/" : "";
-    const files = (tree.tree || []).filter((f) => f.type === "blob" && /\.(step|stp)$/i.test(f.path) && f.path.startsWith(under));
-    if (!files.length) throw new Error("No STEP files in there. FabRouter reads .step and .stp files, not native CAD or STL.");
+    const files = ghParts((tree.tree || []).filter((f) => f.type === "blob" && f.path.startsWith(under)));
+    if (!files.length) throw new Error("No STEP, STL or 3MF files in there. FabRouter doesn't read native CAD files.");
     const fits = (f) => f.size <= MAX;
     files.sort((a, b) => fits(b) - fits(a) || a.path.localeCompare(b.path, "en", {numeric: true}));
     const shown = files.slice(0, 200);
     history.replaceState(null, "", location.pathname + location.search + ghLink(g));
-    ghSay(`${files.length}${tree.truncated ? "+" : ""} STEP file${files.length > 1 ? "s" : ""} in ${g.owner}/${g.repo}. Pick one to check it.` + (files.length > shown.length ? ` Showing the first ${shown.length}: link to a folder to narrow it down.` : ""));
+    ghSay(`${files.length}${tree.truncated ? "+" : ""} part file${files.length > 1 ? "s" : ""} in ${g.owner}/${g.repo}. Pick one to check it.` + (files.length > shown.length ? ` Showing the first ${shown.length}: link to a folder to narrow it down.` : ""));
     $("#gh-list").innerHTML = shown.map((f, i) => { const cut = f.path.lastIndexOf("/") + 1;
       return `<li><button type="button" data-i="${i}"${fits(f) ? "" : " disabled"}><span>${esc(f.path.slice(cut))}<small>${esc(f.path.slice(0, cut))}</small></span><span>${fits(f) ? `${Math.max(1, Math.round(f.size / 1024))} KB` : "over 3 MB"}</span></button></li>`; }).join("");
     $("#gh-list").onclick = (ev) => {
@@ -821,6 +828,7 @@
   })();
   const newest = async () => { try { return (await store.all()).sort((a, b) => b.at - a.at); } catch { return []; } };
   const day = (t) => new Date(t).toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"});
+  const isMeshPart = (p) => !!(p && p.check && p.check.facts && p.check.facts.mesh);
   // what the part is, without how many: the same design checked again is not a change
   const design = (parts) => JSON.stringify(parts.map(({quantity, material, ...p}) => p));
 
@@ -832,14 +840,14 @@
     const ec = plan.estimated_cost || {};
     const entry = {
       id: was ? was.id : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, key: keep.key, title: keep.title,
-      at: Date.now(), parts, how, cfg: keep.cfg || null, assembly: !!split,
+      at: Date.now(), parts, how, cfg: keep.cfg || null, assembly: !!split, mesh: isMeshPart(plan.parts[0]),
       opts: {quantity: o.quantity, country: o.country, material: o.material, city: o.city, material_class: o.material_class, project: !!o.project},
       result: {ready: plan.parts.filter((p) => p.status === "ok").length, count: plan.parts.length, total: ec.total || null,
                currency: ec.currency || null, process: plan.parts.length === 1 ? plan.parts[0].process : null},
     };
     current = entry;
     if (was && !was.assembly && !split && was.parts.length === 1 && parts.length === 1 && design(was.parts) !== design(parts)) {
-      whatChanged(was, plan.parts[0], o);
+      whatChanged(was, plan.parts[0], o, parts[0].step_base64);
     }
     try {
       await store.put(entry);
@@ -898,9 +906,9 @@
     }
     if (e.opts.project) { runProject({...e.opts, parts: e.parts}, e.title, e.id); return; }
     if (/^file:/.test(e.key)) {  // as if the same file had been picked again; an assembly is split from it again
-      stepB64 = e.parts[0].step_base64; fileName = e.title; project = null; target = null; $("#fname").textContent = e.title;
+      stepB64 = e.parts[0].step_base64; isMesh = !!e.mesh; fileName = e.title; project = null; target = null; $("#fname").textContent = e.title;
     }
-    run(e.parts, {...e.opts}, /^file:/.test(e.key), e.how, {key: e.key, title: e.title, cfg: e.cfg, id: e.id});
+    run(e.parts, {...e.opts}, /^file:/.test(e.key) && !e.mesh, e.how, {key: e.key, title: e.title, cfg: e.cfg, id: e.id});
   });
   let sure = 0;
   $("#mine-clear").addEventListener("click", async (ev) => {
@@ -914,13 +922,13 @@
   });
 
   // ---- what changed since the last check of the same part
-  async function whatChanged(was, now, o) {
+  async function whatChanged(was, now, o, file) {
     const box = document.createElement("section");
     box.className = "diff"; box.setAttribute("aria-live", "polite");
     box.innerHTML = `<div class="diff-wait">Comparing with your version from ${esc(day(was.at))}…</div>`;
     $("#results .order").after(box);
     try {
-      if (!(now.files && now.files.step)) throw new Error("The new version could not be built, so there is nothing to compare.");
+      if (!file && !(now.files && now.files.step)) throw new Error("The new version could not be built, so there is nothing to compare.");
       const old = was.parts[0];
       let before = {before_step_base64: old.step_base64};
       if (!old.step_base64) {
@@ -929,7 +937,7 @@
         if (!f || !f.step) throw new Error("The earlier version could not be rebuilt.");
         before = {before_step_url: f.step};
       }
-      const c = await rpc("compare_versions", {...before, after_step_url: now.files.step, process: now.process || "auto",
+      const c = await rpc("compare_versions", {...before, ...(file ? {after_step_base64: file} : {after_step_url: now.files.step}), process: now.process || "auto",
         quantity: now.quantity || 1, country: o.country, name: now.name, ...(o.material && {material: o.material})});
       if (c.error) throw new Error(c.error);
       showDiff(box, c, was);
@@ -990,6 +998,7 @@
           return `<div>${esc(m)}<small>${d.cross_border ? "ships from abroad" : "local"}${d.min_order_value ? " · min order " + (typeof d.min_order_value === "object" ? money(d.min_order_value.amount, d.min_order_value.currency) : esc(d.min_order_value)) : ""}${d.capability_note ? " · " + esc(d.capability_note) : ""}</small></div>`; }).join("") +
         `</div>`;
     }
+    const sends = parts.every(isMeshPart) ? "the STL" : "the STEP and the PDF drawing";
     const orderable = parts.filter((p) => p.status === "ok" && p.files && p.files.step);
     if (ORDERS && o.country === "IN" && orderable.length && orderable.length === parts.length) {
       h += `<form class="buy" id="order" novalidate>
@@ -1009,9 +1018,9 @@
         <div class="order-out" role="status" aria-live="polite"></div>
       </form>`;
     } else if (!ORDERS) {
-      h += `<p class="note">Upload the STEP and the PDF drawing on a shop's own site to get a real quote. ${esc(ec.note || "")}</p>`;
+      h += `<p class="note">Upload ${sends} on a shop's own site to get a real quote. ${esc(ec.note || "")}</p>`;
     } else if (o.country !== "IN") {
-      h += `<p class="note">Ordering through FabRouter is India only for now. Upload the STEP and the PDF drawing on a shop's own site to get a real quote. ${esc(ec.note || "")}</p>`;
+      h += `<p class="note">Ordering through FabRouter is India only for now. Upload ${sends} on a shop's own site to get a real quote. ${esc(ec.note || "")}</p>`;
     } else {
       h += `<p class="note">Fix the issues above and check again to order through FabRouter. ${esc(ec.note || "")}</p>`;
     }
@@ -1113,6 +1122,7 @@
             ${files.stl ? `<a href="${esc(files.stl)}" download>STL</a>` : ""}
             ${files.flat_dxf ? `<a href="${esc(files.flat_dxf)}" download>Flat pattern (DXF)</a>` : ""}
           </div>
+          ${f.mesh ? `<p class="small muted" style="margin:0">Checked as a ${esc(String(f.mesh.format).toUpperCase())} mesh, so for 3D printing only. For a drawing, or for metal and sheet parts, drop the STEP file.</p>` : ""}
           ${files.step ? `<button type="button" class="views-btn" data-step="${esc(files.step)}" data-name="${esc(p.name)}">All views and a cross-section</button><div class="views-out"></div>` : ""}
           <dl class="facts">
             <dt>Size</dt><dd class="mono">${esc(bb)}</dd>
