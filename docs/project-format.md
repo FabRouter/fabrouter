@@ -62,7 +62,7 @@ Each part has a `name` and exactly one source:
 | `spec` | A [`custom_part`](../llms.txt) spec: a profile extruded or revolved, plus bosses, fillets and chamfers, as plain numbers. |
 | `step_path` | A STEP file, relative to the project file. Local server only. |
 | `code` | CadQuery/build123d code that sets `result`. Local server only. |
-| `step_url` | A STEP URL the hosted server returned. These expire, so prefer `step_path` in a file you keep. |
+| `step_url` | A link to a STEP file in a public GitHub repository, or a STEP URL the hosted server returned (those expire, so don't keep them in a file). |
 | `step_base64` | A STEP file's bytes (at most 3 MB). Works, but makes the file hard to read and review. |
 
 And optionally:

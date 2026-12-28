@@ -358,7 +358,8 @@ def _geometry(
     tris = dfm.triangles(shape)
     samples = dfm.wall_samples(shape, tris)
     if samples:
-        facts["min_wall_mm"] = round(min(s for s, _ in samples), 2)
+        facts["min_wall_mm"] = round(min(s for s, _ in dfm.walls(samples) or samples), 2)
+    surface = sum(t.area for t in tris)
     run("voids", lambda: dfm.internal_voids(shape, process))
     if process == "laser_cut_bend":
         run("sheet", lambda: dfm.sheet_uniformity(shape, samples, thickness))
@@ -379,9 +380,9 @@ def _geometry(
         if printer:
             nozzle = printer["nozzle_mm"]
             wall_lim = dict(warn=round(2 * nozzle, 3), error=nozzle)
-            run("walls", lambda: dfm.thin_walls(samples, process, wall_lim, f"a {nozzle:g} mm nozzle"))
+            run("walls", lambda: dfm.thin_walls(samples, process, wall_lim, f"a {nozzle:g} mm nozzle", surface))
         else:
-            run("walls", lambda: dfm.thin_walls(samples, process))
+            run("walls", lambda: dfm.thin_walls(samples, process, area=surface))
     if process == "cnc_milling":
         run("corners", lambda: dfm.cnc_corners(shape))
         run("access", lambda: dfm.tool_access(shape, tris))

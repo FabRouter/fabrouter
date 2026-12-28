@@ -72,6 +72,7 @@ class Tri:
     area: float
     face: int  # index into shape.Faces()
     v: tuple[Vec, Vec, Vec] = ((0.0, 0.0, 0.0),) * 3  # corners
+    facing: float = -1.0  # wall samples: cosine between this normal and the opposing one (-1 = parallel faces)
 
 
 def sample_points(tris: list[Tri], k: int, seed: int) -> list[Tri]:
@@ -174,7 +175,7 @@ def wall_samples(
         inter.Perform(gp_Lin(o, gp_Dir(-t.n[0], -t.n[1], -t.n[2])), 0.0, 1e6)
         if not inter.IsDone():
             continue
-        best = None
+        best, facing = None, -1.0
         for k in range(1, inter.NbPnt() + 1):
             w = inter.WParameter(k)
             if w < 1e-4:
@@ -186,37 +187,55 @@ def wall_samples(
             if nv.Magnitude() < 1e-12:
                 continue
             nv.Normalize()
-            if nv.X() * t.n[0] + nv.Y() * t.n[1] + nv.Z() * t.n[2] < -0.5 and (
-                best is None or w < best
-            ):
-                best = w
+            cos = nv.X() * t.n[0] + nv.Y() * t.n[1] + nv.Z() * t.n[2]
+            if cos < -0.5 and (best is None or w < best):
+                best, facing = w, cos
         if best is not None:
-            out.append((best + eps, t))
+            out.append((best + eps, replace(t, facing=facing)))
     return out
 
 
+PARALLEL = -0.966  # cos 165 deg: faces within 15 deg of parallel bound a wall; steeper ones meet in an edge
+SPOT_MM2, SPOT_SHARE, SPOT_SAMPLES = 50.0, 0.02, 3  # a thin patch smaller than this can't fail the part by itself
+
+
+def walls(samples: list[tuple[float, Tri]]) -> list[tuple[float, Tri]]:
+    """The samples taken through a wall. Towards any sharp edge (a dovetail, a chamfer, a gear tooth) the distance
+    between the two faces falls to zero, which says nothing about wall thickness."""
+    return [s for s in samples if s[1].facing <= PARALLEL]
+
+
 def thin_walls(
-    samples: list[tuple[float, Tri]], process: str, limits: dict | None = None, needs: str | None = None
+    samples: list[tuple[float, Tri]], process: str, limits: dict | None = None, needs: str | None = None,
+    area: float | None = None,
 ) -> list[dict]:
     """Thinnest sampled wall against the process limits, or against ``limits`` (``warn``/``error``) from a
-    specific printer, in which case ``needs`` names what sets them (e.g. "a 0.4 mm nozzle")."""
+    specific printer, in which case ``needs`` names what sets them (e.g. "a 0.4 mm nozzle"). ``area`` is the part's
+    surface in mm2: a speck of thin material is a warning, a wall is an error."""
     lim = limits or WALL_LIMITS.get(process)
+    total = len(samples)
+    samples = walls(samples)
     if not lim or not samples:
         return []
     th, t = min(samples, key=lambda s: s[0])
     if th >= lim["warn"]:
         return []
-    share = sum(1 for s, _ in samples if s < lim["warn"]) / len(samples)
-    sev = "error" if th < lim["error"] else "warning"
+    share = sum(1 for s, _ in samples if s < lim["warn"]) / total
+    under = sum(1 for s, _ in samples if s < lim["error"])
+    thin_area = under / total * area if area else None
+    spot = under > 0 and under / total < SPOT_SHARE and (
+        under < SPOT_SAMPLES or (thin_area is not None and thin_area < SPOT_MM2))
+    sev = "error" if under and not spot else "warning"
     return [
         dict(
             code="THIN_WALL",
             severity=sev,
             value_mm=round(th, 2),
             location_mm=_r(t.c),
-            message=f"Wall is {th:.2f} mm thick here (~{share:.0%} of sampled surface is under "
+            message=f"Wall is {th:.2f} mm thick here ({f'~{share:.0%}' if share >= 0.01 else 'under 1%'} of sampled surface is under "
             f"{lim['warn']:g} mm); {needs or process} needs >= {lim['warn']:g} mm"
-            + (" (two extrusion lines; under one line width the slicer drops the wall)." if needs else "."),
+            + (" (two extrusion lines; under one line width the slicer drops the wall)." if needs else ".")
+            + (" It is a small spot, so the part can still be made; that detail may not come out." if spot else ""),
             fix=f"Thicken this wall to >= {lim['warn']:g} mm, or "
             + ("use a smaller nozzle." if needs else "choose a process that allows thinner walls."),
         )

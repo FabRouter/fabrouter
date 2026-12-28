@@ -40,7 +40,7 @@ from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 
-from fabrouter import __version__, checker, features
+from fabrouter import __version__, checker, features, github
 
 logging.getLogger("ezdxf").setLevel(logging.WARNING)  # it logs ~13 INFO lines per DXF it writes
 from fabrouter.drawing import DrawingInfo, make_pdf
@@ -82,9 +82,10 @@ StepBase64 = Annotated[str | None, Field(description="The STEP file's bytes, bas
                                                      "on a hosted server, or instead of step_path. check_part, "
                                                      "compare_processes and estimate_cost also take an STL or 3MF "
                                                      "mesh (3D printing only).")]
-StepUrl = Annotated[str | None, Field(description="A STEP file URL that this server returned earlier (files.step "
-                                                  "from design_part, build_part or plan_project). Hosted server "
-                                                  "only; saves re-sending the file.")]
+StepUrl = Annotated[str | None, Field(description="A link to the part instead of its bytes: a file in a public GitHub "
+                                                  "repository (github.com/owner/repo/blob/branch/part.step, max "
+                                                  "3 MB), or, on the hosted server, a STEP URL it returned earlier "
+                                                  "(files.step from design_part, build_part or plan_project).")]
 Process = Annotated[str, Field(description="Manufacturing process: cnc_milling, cnc_turning, laser_cut_bend, "
                                            "sls_mjf, fdm or injection_moulding.")]
 ProcessAuto = Annotated[str, Field(description='Manufacturing process: cnc_milling, cnc_turning, laser_cut_bend, '
@@ -189,7 +190,8 @@ HOSTED_INSTRUCTIONS = (
     "way to make it', or 'A case with a lid for my Raspberry Pi 5, priced for 5'. This server does NOT run code: make new parts with design_part from "
     "a template (call list_templates first and read each template's limitations); for a part no template covers, "
     "describe it with custom_part (a profile extruded or revolved, bosses, fillets, then features: plain numbers, "
-    "no code); or send a STEP file the user has (step_base64, max 3 MB). To add a hole, slot or rectangular cutout/pocket a template does not have "
+    "no code); or send a STEP file the user has (step_base64, max 3 MB, or step_url for a file in a public GitHub "
+    "repository). To add a hole, slot or rectangular cutout/pocket a template does not have "
     "(e.g. a slot in a plate), use design_part's/plan_project's `features` argument (a `mount` feature places the "
     "real holes of a motor, fan, bearing, extrusion or Raspberry Pi: list_standard_parts), or call edit_part on a "
     "STEP -- no code runs either way. Files come back as URLs; pass a returned STEP URL back as step_url. For "
@@ -325,7 +327,7 @@ def start_here() -> dict:
         server="hosted: runs no code; files come back as URLs (pass files.step back as step_url)" if hosted
         else "local: reads files by path and can run CadQuery/build123d code (build_part)",
         start_with={
-            "the user has a STEP file": "compare_processes (cheapest way to make it), or check_part for one process",
+            "the user has a STEP file, or a link to one on GitHub (pass it as step_url)": "compare_processes (cheapest way to make it), or check_part for one process",
             "the user wants a new part": make_new,
             "the part mounts a motor, fan, bearing, extrusion or board": "list_standard_parts, then a `mount` "
                                                                          "feature: real hole patterns, not guesses",
@@ -796,8 +798,17 @@ NO_CODE_FIX = ("the hosted server does not run code: use a template (list_templa
 def _load_step(step_path: str | None, step_base64: str | None,
                step_url: str | None = None, allow_mesh: bool = False) -> tuple[cq.Shape | None, dict | None]:
     """The part as a shape. With allow_mesh, an STL or 3MF file is read too (for the 3D-printing checks)."""
-    if HOSTED["on"] and not step_url and step_path and step_path.startswith(("http://", "https://")):
-        step_url = step_path  # agents often pass a returned URL as step_path
+    if not step_url and step_path and (github.is_github(step_path) or
+                                       HOSTED["on"] and step_path.startswith(("http://", "https://"))):
+        step_url = step_path  # agents often pass a URL as step_path
+    if step_url and github.is_github(step_url):
+        data, err = github.fetch(step_url, MAX_STEP_BYTES)
+        if data is None:
+            return None, err
+        with tempfile.TemporaryDirectory() as td:
+            p = pathlib.Path(td) / "github.step"
+            p.write_bytes(data)
+            return _import_step(str(p), allow_mesh)
     if step_url:
         return _load_step_url(step_url)
     if step_base64:
@@ -816,19 +827,20 @@ def _load_step(step_path: str | None, step_base64: str | None,
     if HOSTED["on"]:
         return None, {"error": "the hosted server cannot read local paths" if step_path else "no STEP file given",
                       "fix": "send the file as step_base64 (base64 of the .step bytes, max 3 MB), or step_url for a "
-                             "STEP URL this server returned"}
+                             "STEP URL this server returned or a file in a public GitHub repository"}
     return None, {"error": "no STEP file given",
                   "fix": "pass step_path (a .step file on this machine) or step_base64"}
 
 
 def _load_step_url(url: str) -> tuple[cq.Shape | None, dict | None]:
-    """Only this server's own file URLs: nothing is fetched from elsewhere."""
-    fix = "use files.step from an earlier result of this server, or send step_base64"
+    """This server's own file URLs. Anything else is refused unread (GitHub links are handled before this)."""
+    fix = "use files.step from an earlier result of this server, a public GitHub file link, or send step_base64"
     if not HOSTED["on"]:
-        return None, {"error": "step_url works on the hosted server only", "fix": "pass step_path"}
+        return None, {"error": "step_url takes a public GitHub file link here; this server's own file URLs work on "
+                               "the hosted server only", "fix": "pass step_path"}
     base = HOSTED["public_url"].rstrip("/") + "/files/"
     if not isinstance(url, str) or not url.startswith(base):
-        return None, {"error": "step_url must be a file URL returned by this server", "fix": fix}
+        return None, {"error": "step_url must be a file URL returned by this server or a public GitHub file link", "fix": fix}
     file_id, _, name = url[len(base):].partition("/")
     if not (_FILE_ID.match(file_id) and _FILE_NAME.match(name) and name.endswith(".step")):
         return None, {"error": "step_url is not a STEP file from this server", "fix": fix}
@@ -2378,7 +2390,14 @@ def split_assembly(
     are marked `bought` and listed in `bought_parts` instead; check that list, since names can mislead."""
     from fabrouter import split
 
-    if step_url or (HOSTED["on"] and step_path and step_path.startswith(("http://", "https://"))):
+    link = step_url or step_path
+    if github.is_github(link):  # the file as it is, so the assembly's part names survive
+        data, err = github.fetch(str(link), MAX_STEP_BYTES)
+        if data is None:
+            return err or {"error": "could not read that file"}
+        src = str(pathlib.Path(tempfile.mkdtemp()) / "assembly.step")
+        pathlib.Path(src).write_bytes(data)
+    elif step_url or (HOSTED["on"] and step_path and step_path.startswith(("http://", "https://"))):
         shape, err = _load_step(step_path, step_base64, step_url)
         if err:
             return err
@@ -2912,6 +2931,8 @@ def _build_fix(error: str) -> str:
         return 'give the part exactly one source: "template", "step_path", "step_base64", "step_url", "spec" or "code"'
     if "spec keys" in e or "base." in e or "spec must" in e:
         return "correct the part's spec as the message says; custom_part describes it"
+    if "GitHub" in e:
+        return "check the link: it must be one file in a public repository (github.com/owner/repo/blob/branch/part.step)"
     if "STEP" in e or "solid" in e or "base64" in e or "step_url" in e:
         return "export the part again as a solid STEP (AP214/AP242) and resend it as step_base64"
     if "Traceback" in e or "result" in e or "timed out" in e or "Error" in e:
@@ -2965,7 +2986,7 @@ async def web_app(request: Request) -> Response:
 _HIT_KINDS = {"view", "build", "share", "order", "useful", "compare", "keep"}
 # why a result was not useful: a fixed list, never free text, so nothing a visitor writes reaches the log
 _HIT_WHY = {"price", "check", "missing", "confusing", "other"}
-_HIT_SOURCES = {"file", "sample", "make", "project"}
+_HIT_SOURCES = {"file", "sample", "make", "project", "github"}
 _HIT_WORD = re.compile(r"[a-z0-9_]{1,24}")
 _HIT_REF = re.compile(r"[A-Za-z0-9_.-]{1,40}")
 _HIT_HOST = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")

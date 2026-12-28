@@ -15,6 +15,7 @@ import struct
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+from dataclasses import replace
 
 import cadquery as cq
 import numpy as np
@@ -235,9 +236,11 @@ class Mesh:
             u = ((a @ o) - a0) @ d * inv
             w = -(((b @ o) - b0) @ d) * inv
             dist = (nrm @ o - n0) * inv
-            hit = ok & (u >= 0) & (w >= 0) & (u + w <= 1) & (dist > 1e-4) & ((self.n @ -d) < -0.5)
+            cos = self.n @ -d
+            hit = ok & (u >= 0) & (w >= 0) & (u + w <= 1) & (dist > 1e-4) & (cos < -0.5)
             if hit.any():
-                out.append((float(dist[hit].min()) + eps, t))
+                i = np.where(hit, dist, np.inf).argmin()
+                out.append((float(dist[i]) + eps, replace(t, facing=float(cos[i]))))
         return out
 
 

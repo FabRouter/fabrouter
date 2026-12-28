@@ -1,7 +1,9 @@
 """Each geometric check must fire on a part that has the defect, point at it, and stay quiet on good parts."""
+import math
+
 import cadquery as cq
 import pytest
-from fabrouter import checker, server
+from fabrouter import checker, dfm, server
 
 
 def codes(shape, process, **kw):
@@ -104,3 +106,47 @@ def test_mass_estimate(tmp_path):
     r = server.build_part("import cadquery as cq\nresult = cq.Workplane().box(100, 50, 10)", material="Aluminium 6061",
                           process="cnc_milling", out_dir=str(tmp_path))
     assert r["check"]["facts"]["mass_g"] == pytest.approx(135.0, abs=0.1)  # 50 cm3 x 2.70 g/cm3
+
+
+# ---- walls against edges and specks (found on real parts from public hardware projects, Dec 2026)
+
+def _wedge(degrees: float):
+    """A long solid wedge: two faces that meet at an angle, with no thin wall anywhere."""
+    h = 40 * math.tan(math.radians(degrees))
+    return cq.Workplane("XZ").polyline([(0, 0), (40, 0), (40, h)]).close().extrude(60)
+
+
+@pytest.mark.parametrize("degrees", [20, 30, 45])
+def test_a_sharp_edge_is_not_a_thin_wall(degrees):
+    issues, r = codes(_wedge(degrees).val(), "fdm")
+    assert "THIN_WALL" not in issues and r["ok"], r["issues"]
+
+
+def test_a_sharp_edge_on_a_mesh_is_not_a_thin_wall(tmp_path):
+    from fabrouter import mesh
+
+    cq.exporters.export(_wedge(30), str(tmp_path / "w.stl"))
+    shape, _ = mesh.load(str(tmp_path / "w.stl"))
+    assert "THIN_WALL" not in codes(shape, "fdm")[0]
+
+
+def test_a_dovetail_still_passes_and_a_thin_fin_beside_it_does_not():
+    base = cq.Workplane().box(60, 60, 10)
+    rail = cq.Workplane("XZ", origin=(0, 30, 5)).polyline([(-8, 0), (8, 0), (14, 8), (-14, 8)]).close().extrude(60)
+    assert "THIN_WALL" not in codes(base.union(rail).val(), "fdm")[0]
+    fin = cq.Workplane().box(0.5, 50, 20).translate((25, 0, 14))
+    issues, r = codes(base.union(rail).union(fin).val(), "fdm")
+    assert issues["THIN_WALL"]["severity"] == "error" and not r["ok"]
+
+
+def test_a_speck_of_thin_material_warns_but_does_not_fail_the_part():
+    part = cq.Workplane().box(30, 30, 20).val()
+    walls = [(0.5, t) for t in _specks(part, 2)] + [(20.0, t) for t in _specks(part, 1198)]
+    found = dfm.thin_walls(walls, "fdm", area=6000.0)[0]
+    assert found["severity"] == "warning" and "small spot" in found["message"]
+    walls = [(0.5, t) for t in _specks(part, 60)] + [(20.0, t) for t in _specks(part, 1140)]
+    assert dfm.thin_walls(walls, "fdm", area=6000.0)[0]["severity"] == "error"
+
+
+def _specks(part, n):
+    return dfm.sample_points(dfm.triangles(part), n, seed=1)

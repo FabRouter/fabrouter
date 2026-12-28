@@ -77,6 +77,25 @@
   .samples { padding:12px 18px 16px; border-top:1px solid var(--line); font-size:14px; color:var(--mute); }
   .samples button { font:500 13px/1 var(--sans); background:transparent; border:1px solid var(--line); color:var(--ink); padding:8px 11px; margin:6px 6px 0 0; cursor:pointer; min-height:34px; transition:border-color .2s var(--ease), transform .2s var(--ease); }
   .samples button:hover { border-color:var(--accent); transform:translateX(2px); }
+  .gh { padding:0 18px 16px; }
+  .gh-row { display:flex; border:1.5px solid var(--ink); }
+  .gh-row input { flex:1; min-width:0; border:0; background:transparent; padding:0 12px; min-height:44px; font:500 14px/1.3 var(--sans); color:var(--ink); }
+  .gh-row button { border:0; border-left:1.5px solid var(--ink); background:transparent; color:var(--ink); padding:0 16px; min-height:44px; font:600 13px/1 var(--mono); cursor:pointer; transition:background .2s var(--ease-snap); }
+  .gh-row button:hover { background:var(--ink); color:var(--paper); }
+  .gh label { display:block; margin:0 0 6px; }
+  #gh-say { font-size:14px; margin:8px 0 0; }
+  #gh-say:empty { display:none; }
+  .gh-list { list-style:none; margin:10px 0 0; padding:0; max-height:264px; overflow:auto; border-top:1px solid var(--line); }
+  .gh-list:empty { display:none; }
+  .gh-list button { display:flex; justify-content:space-between; gap:14px; width:100%; text-align:left; background:transparent; border:0; border-bottom:1px solid var(--line); padding:10px 4px; min-height:44px; font:500 14px/1.3 var(--sans); color:var(--ink); cursor:pointer; }
+  .gh-list button:hover:not(:disabled) { color:var(--accent); }
+  .gh-list button:disabled { color:var(--mute); cursor:not-allowed; }
+  .gh-list span:first-child { overflow-wrap:anywhere; }
+  .gh-list small { color:var(--mute); display:block; font-size:12.5px; }
+  .gh-list span:last-child { white-space:nowrap; font:500 12.5px/1.5 var(--mono); }
+  .readme { border:1.5px solid var(--ink); background:var(--sheet); padding:16px; margin:24px 0 30px; }
+  .readme h2 { margin:0 0 4px; font-size:19px; font-weight:600; letter-spacing:-.01em; }
+  .readme pre { margin:12px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
   .privacy { font-size:12.5px; color:var(--mute); margin:22px 2px 0; }
 
   #status { min-height:24px; }
@@ -286,6 +305,13 @@
           <div class="file" id="fname" aria-live="polite"></div>
           <input type="file" id="file" accept=".step,.stp,.STEP,.STP,.json" hidden>
         </div>
+        <div class="gh" id="gh">
+          <label class="label" for="gh-url">Or open it from GitHub</label>
+          <div class="gh-row"><input id="gh-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Link to a project or a STEP file" aria-describedby="gh-say">
+            <button type="button" id="gh-open">Open</button></div>
+          <div id="gh-say" role="status"></div>
+          <ul class="gh-list" id="gh-list"></ul>
+        </div>
         <div class="fields">
           <label><span class="label">Quantity</span>
             <input id="qty" type="number" min="1" max="100000" step="1" value="10" inputmode="numeric"></label>
@@ -374,6 +400,7 @@
   const MAX = 3 * 1024 * 1024;
   let stepB64 = null, fileName = null, project = null, busy = false, rpcId = 0;
   let target = null;   // the entry a picked file is a new version of
+  let source = null;   // where on GitHub the loaded file came from
   let current = null;  // the saved entry on screen: checking a changed version of it shows what changed
 
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -443,8 +470,9 @@
   });
   input.addEventListener("cancel", () => { versionOf = null; });
 
-  function load(f, of) {
-    target = null;
+  function load(f, of, from) {
+    target = null; source = null;
+    if (!from) ghClear();
     stepB64 = null; project = null; go.disabled = true;
     if (/\.json$/i.test(f.name)) { loadProject(f); return; }
     if (!/\.(step|stp)$/i.test(f.name)) { $("#fname").textContent = "That is not a STEP or project file. Export STEP from your CAD tool."; return; }
@@ -454,7 +482,7 @@
       stepB64 = String(rd.result).split(",")[1]; fileName = f.name.replace(/\.(step|stp)$/i, "");
       $("#fname").textContent = `${f.name} · ${(f.size / 1024).toFixed(0)} KB`;
       go.disabled = false;
-      if (of && !busy) { target = of; $("#form").requestSubmit(); }  // "Check a new version" needs no second click
+      if ((of || from) && !busy) { target = of || null; source = from || null; $("#form").requestSubmit(); }  // no second click needed
     };
     rd.readAsDataURL(f);
   }
@@ -476,6 +504,15 @@
     go.disabled = false;
   }
 
+  function homeCountry(zone, language) {
+    const zones = {"Asia/Kolkata": "IN", "Asia/Calcutta": "IN", "Europe/London": "GB", "Europe/Berlin": "DE", "Europe/Paris": "FR", "Europe/Amsterdam": "NL"};
+    if (zones[zone]) return zones[zone];
+    if (/^Australia\//.test(zone || "")) return "AU";
+    if (/^America\/(Toronto|Vancouver|Edmonton|Winnipeg|Halifax|Regina|St_Johns|Montreal)$/.test(zone || "")) return "CA";
+    const region = (String(language || "").match(/-([A-Z]{2})$/) || [])[1];
+    return ["IN", "GB", "DE", "FR", "NL", "CA", "AU"].includes(region) ? region : "US";
+  }
+  // end of homeCountry
   const safeName = (s) => (s || "part").replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40) || "part";
   const opts = () => {
     const q = Math.max(1, Math.min(100000, parseInt($("#qty").value, 10) || 1));
@@ -488,14 +525,103 @@
     if (busy) return;
     if (project) { runProject(project, fileName); return; }
     if (!stepB64) return;
-    const o = opts();
-    run([{name: safeName(fileName), quantity: o.quantity, step_base64: stepB64, ...(o.material && {material: o.material})}], o, true, {src: "file"},
-      {key: "file:" + fileName.toLowerCase(), title: fileName, ...(target && {id: target.id})});
+    const o = opts(), from = source;
+    run([{name: safeName(fileName), quantity: o.quantity, step_base64: stepB64, ...(o.material && {material: o.material})}], o, true, {src: from ? "github" : "file"},
+      {key: "file:" + (from ? ghKey(from) : fileName).toLowerCase(), title: fileName, ...(target && {id: target.id})}, from);
   });
   function runProject(doc, title, id) {
     const o = {quantity: 1, material: null, country: String(doc.country || "US").toUpperCase(), project: true,
                ...(doc.city && {city: doc.city}), ...(doc.material_class && {material_class: doc.material_class})};
     return run(doc.parts, o, false, {src: "project"}, {key: "project:" + title.toLowerCase(), title, id});
+  }
+
+  // ---- open from GitHub: the browser reads the public file straight from GitHub, then checks it like a dropped one.
+  function ghParse(text) {
+    let s = String(text || "").trim(), raw = false;
+    const m = s.match(/^(?:https?:\/\/)?(raw\.githubusercontent|(?:www\.)?github)\.com\/(.+)$/i);
+    if (m) { raw = /^raw/i.test(m[1]); s = m[2]; }
+    else if (/^[a-z]+:|^[^/]+\.(com|org|net|io)\//i.test(s)) return null;
+    let seg;
+    try { seg = s.split(/[?#]/)[0].split("/").filter(Boolean).map(decodeURIComponent); } catch { return null; }
+    const [owner, name, ...rest] = seg, repo = (name || "").replace(/\.git$/i, "");
+    if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(owner || "") || !/^[\w.-]{1,100}$/.test(repo) || seg.some((x) => x === "." || x === "..")) return null;
+    if (!raw && rest.length && !/^(blob|raw|tree)$/.test(rest.shift())) return {owner, repo, ref: "HEAD", path: ""};
+    if (rest[0] === "refs" && rest.length > 2) rest.splice(0, 2);
+    return {owner, repo, ref: rest[0] || "HEAD", path: rest.slice(1).join("/")};
+  }
+  const ghEnc = (s) => s.split("/").map((x) => encodeURIComponent(x).replace(/[()'!*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase())).join("/");
+  const ghLink = (g) => `#github/${g.owner}/${g.repo}` + (g.path || g.ref !== "HEAD" ? `/${/\.(step|stp)$/i.test(g.path) ? "blob" : "tree"}/${ghEnc(g.ref)}${g.path ? "/" + ghEnc(g.path) : ""}` : "");
+  const ghKey = (g) => `github.com/${g.owner}/${g.repo}/${g.path}`;
+  const readmeCode = (g) => `[![Get this made](https://img.shields.io/badge/Get_this_made-FabRouter-C2410C)](https://fabrouter.vbottechnologies.com/app?ref=readme${ghLink(g)})`;
+  // end of the GitHub link code
+  const ghSay = (t) => { $("#gh-say").textContent = t; };
+  function ghClear() { ghSay(""); $("#gh-list").innerHTML = ""; $("#gh-url").value = ""; }
+
+  async function ghOpen(text) {
+    if (busy) return;
+    const g = ghParse(text);
+    $("#gh-list").innerHTML = "";
+    if (!g) { ghSay("That is not a GitHub link. It looks like github.com/owner/project."); return; }
+    ghSay("Asking GitHub…");
+    try {
+      if (/\.(step|stp)$/i.test(g.path)) await ghFile(g);
+      else if (/\.[a-z0-9]{2,6}$/i.test(g.path) && /\/(blob|raw)\/|raw\.githubusercontent/i.test(text)) ghSay("That file is not a STEP file. Link to an exported .step file, or to the project to see the ones it has.");
+      else await ghProject(g);
+    } catch (err) { ghSay(err instanceof TypeError ? "Could not reach GitHub. Try again in a moment." : err.message); }
+  }
+
+  async function ghFile(g) {
+    const at = `${g.owner}/${g.repo}/${ghEnc(g.ref)}/${ghEnc(g.path)}`;
+    const get = async (base) => {
+      const res = await fetch(base + at);
+      if (res.status === 404) throw new Error("GitHub has no such public file. Check the link; private projects can't be opened here, so drop the file instead.");
+      if (!res.ok) throw new Error(`GitHub answered ${res.status}. Try again in a moment.`);
+      if (Number(res.headers.get("content-length")) > 4 * MAX) throw new Error("That file is over the 3 MB limit. For bigger files run FabRouter locally (pip install fabrouter).");
+      return res.blob();
+    };
+    let blob = await get("https://raw.githubusercontent.com/");
+    if (blob.size < 1024 && (await blob.text()).startsWith("version https://git-lfs")) blob = await get("https://media.githubusercontent.com/media/");
+    if (blob.size > MAX) throw new Error(`That file is ${(blob.size / 1048576).toFixed(1)} MB, over the 3 MB limit. For bigger files run FabRouter locally (pip install fabrouter).`);
+    ghSay(`From github.com/${g.owner}/${g.repo}`);
+    history.replaceState(null, "", location.pathname + location.search + ghLink(g));
+    load(new File([blob], g.path.split("/").pop()), null, g);
+  }
+
+  async function ghProject(g) {
+    const res = await fetch(`https://api.github.com/repos/${g.owner}/${g.repo}/git/trees/${encodeURIComponent(g.ref)}?recursive=1`);
+    if (res.status === 403 || res.status === 429) throw new Error("GitHub is limiting how often your network may look inside projects. Paste the link to the STEP file itself, or wait an hour.");
+    if (res.status === 404 || res.status === 409) throw new Error("GitHub has no such public project. Check the link; private projects can't be opened here.");
+    if (!res.ok) throw new Error(`GitHub answered ${res.status}. Try again in a moment.`);
+    const tree = await res.json(), under = g.path ? g.path.replace(/\/$/, "") + "/" : "";
+    const files = (tree.tree || []).filter((f) => f.type === "blob" && /\.(step|stp)$/i.test(f.path) && f.path.startsWith(under));
+    if (!files.length) throw new Error("No STEP files in there. FabRouter reads .step and .stp files, not native CAD or STL.");
+    const fits = (f) => f.size <= MAX;
+    files.sort((a, b) => fits(b) - fits(a) || a.path.localeCompare(b.path, "en", {numeric: true}));
+    const shown = files.slice(0, 200);
+    history.replaceState(null, "", location.pathname + location.search + ghLink(g));
+    ghSay(`${files.length}${tree.truncated ? "+" : ""} STEP file${files.length > 1 ? "s" : ""} in ${g.owner}/${g.repo}. Pick one to check it.` + (files.length > shown.length ? ` Showing the first ${shown.length}: link to a folder to narrow it down.` : ""));
+    $("#gh-list").innerHTML = shown.map((f, i) => { const cut = f.path.lastIndexOf("/") + 1;
+      return `<li><button type="button" data-i="${i}"${fits(f) ? "" : " disabled"}><span>${esc(f.path.slice(cut))}<small>${esc(f.path.slice(0, cut))}</small></span><span>${fits(f) ? `${Math.max(1, Math.round(f.size / 1024))} KB` : "over 3 MB"}</span></button></li>`; }).join("");
+    $("#gh-list").onclick = (ev) => {
+      const b = ev.target.closest("button[data-i]");
+      if (b && !busy) ghFile({...g, path: shown[b.dataset.i].path}).catch((err) => ghSay(err instanceof TypeError ? "Could not reach GitHub. Try again in a moment." : err.message));
+    };
+  }
+  $("#gh-open").addEventListener("click", () => ghOpen($("#gh-url").value));
+  $("#gh-url").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ghOpen(e.target.value); } });
+
+  function readmeButton(g) {
+    $("#useful").insertAdjacentHTML("beforebegin", `<section class="readme" id="readme"><h2>Is this your project?</h2>
+      <p class="muted" style="margin:0">Put a "Get this made" button in its README. Anyone who clicks it gets this page for this part: checks, a price for their country and shops that ship to them.</p>
+      <pre></pre><button type="button" class="link-btn">Copy the button</button></section>`);
+    const box = $("#readme"), btn = box.querySelector("button");
+    box.querySelector("pre").textContent = readmeCode(g);
+    btn.addEventListener("click", async () => {
+      hit("share", {part: "readme"});
+      try { await navigator.clipboard.writeText(readmeCode(g)); btn.textContent = "Copied"; }
+      catch { btn.textContent = "Select the text above to copy it"; }
+      setTimeout(() => { btn.textContent = "Copy the button"; }, 2200);
+    });
   }
 
   const SAMPLES = {
@@ -609,6 +735,12 @@
       {key: "make:" + cfgKey, title: m.title, cfg: {key: cfgKey, vals: shown}});
   });
   function fromHash() {
+    if (location.hash.startsWith("#github/")) {
+      const link = "https://github.com/" + location.hash.slice(8);
+      $("#gh-url").value = decodeURI(link.replace(/%(?![0-9a-f]{2})/gi, "%25"));
+      ghOpen(link);
+      return;
+    }
     const mt = location.hash.match(/^#make\/([a-z_]+)(?:\?(.*))?$/);
     if (!mt || !MAKE[mt[1]]) return;
     const vals = Object.fromEntries([...new URLSearchParams(mt[2] || "")].filter(([k]) => k in MAKE[mt[1]].fields).map(([k, v]) => [k, Number(v)]));
@@ -625,7 +757,7 @@
     return {set: (t) => { const w = $("#wtext"); if (w) w.textContent = t; }, done: () => { clearInterval(iv); $("#status").innerHTML = ""; }};
   }
 
-  async function run(parts, o, mayBeAssembly, how, keep) {
+  async function run(parts, o, mayBeAssembly, how, keep, from) {
     busy = true; go.disabled = true;
     $("#results").innerHTML = "";
     const w = working("Checking every process, drawing and pricing…");
@@ -655,6 +787,7 @@
       }));
       w.done();
       render(plan, extras, split, o);
+      if (from) readmeButton(from);
       if (keep) await remember(keep, parts, plan, split, o, how);
       hit("build", {...how, ok: (plan.parts || []).some((p) => p.status === "ok")});
     } catch (err) {
@@ -1021,6 +1154,8 @@
   }
 
   // ---- start: last, so everything above exists
+  // Start on the visitor's own country when it is in the list, read from the browser's time zone and language.
+  $("#country").value = homeCountry(Intl.DateTimeFormat().resolvedOptions().timeZone, navigator.language);
   listMine().then((n) => hit("view", {part: (location.hash.match(/^#make\/([a-z_]+)/) || [])[1] || "", saved: n > 0}));
   fromHash();
 })();

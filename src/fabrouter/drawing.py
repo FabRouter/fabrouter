@@ -16,9 +16,10 @@ from fabrouter.circles import wire_circle
 from OCP.Bnd import Bnd_Box
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepGProp import BRepGProp_Face
 from OCP.BRepLib import BRepLib
 from OCP.GCPnts import GCPnts_QuasiUniformDeflection
-from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Vec
 from OCP.HLRAlgo import HLRAlgo_Projector
 from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
 from reportlab.lib.pagesizes import A3, landscape
@@ -369,8 +370,9 @@ def _is_concave(f: cq.Face) -> bool:
     """True when the cylinder's material is outside it (a hole), false for a boss or shaft."""
     cyl = BRepAdaptor_Surface(f.wrapped).Cylinder()
     u0, u1, v0, v1 = f._uvBounds()
-    p = f.positionAt(0.5, 0.5)
-    nrm = f.normalAt(p)
+    pnt, vec = gp_Pnt(), gp_Vec()  # read at the middle of the face: projecting a point back on can fail
+    BRepGProp_Face(f.wrapped).Normal((u0 + u1) / 2, (v0 + v1) / 2, pnt, vec)
+    p, nrm = cq.Vector(pnt), cq.Vector(vec)
     ax = cyl.Axis()
     o, dvec = ax.Location(), ax.Direction()
     dv = cq.Vector(dvec.X(), dvec.Y(), dvec.Z())
