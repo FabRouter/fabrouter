@@ -38,6 +38,7 @@ select, input { font:16px/1.3 var(--sans); color:var(--ink); background:var(--sh
 .ok { color:var(--ok); font-weight:600; }
 .warn { color:var(--warn); font-weight:600; }
 .price { font:500 17px/1.4 var(--mono); }
+.body .note:empty { display:none; }
 .body .btn { margin-top:auto; align-self:flex-start; }
 .projects a { text-decoration:none; }
 .projects a:hover h3 { color:var(--accent); }

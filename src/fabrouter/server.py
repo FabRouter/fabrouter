@@ -1228,6 +1228,10 @@ CAPABILITY = {"THIN_WALL", "HOLE_NEAR_EDGE", "UNDERCUT", "INTERNAL_VOID", "SHARP
               "FEATURE_TOO_SMALL", "FIT_NOT_HELD", "THREAD_IN_PRINT", "FEATURE_TOLERANCE_TIGHT",
               "SHEET_THICK", "FEATURE_TOO_NARROW", "INTERNAL_FLAT"}  # (off-axis features on a lathe are normal: priced as a second operation)
 
+# ...unless avoiding it costs this many times more and the warning is only a spot somewhat under the guideline (much
+# thinner is an error): nobody mills a 3D-printed robot arm because one wall is 0.96 mm instead of 1.
+SPOT_WARNINGS, WORTH_A_SPOT = {"THIN_WALL", "HOLE_NEAR_EDGE"}, 3
+
 
 def _tolerance_gap(process: str, tolerance_mm: float | None) -> float:
     """How many times tighter than the process's typical tolerance the request is (1 = fine)."""
@@ -1271,13 +1275,22 @@ def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: f
             m.add("TOLERANCE_TIGHT")
         return sorted(m)
 
-    best = min(viable, key=lambda p: (bool(misfit(p)), _tolerance_gap(p, tolerance_mm) > 1, cost(p),
+    clean = min((cost(p) for p in viable if not misfit(p)), default=float("inf"))
+
+    def far_cheaper(p: str) -> bool:
+        return set(misfit(p)) <= SPOT_WARNINGS and clean < float("inf") and cost(p) * WORTH_A_SPOT <= clean
+
+    best = min(viable, key=lambda p: (bool(misfit(p)) and not far_cheaper(p), _tolerance_gap(p, tolerance_mm) > 1, cost(p),
                                       len(table[p]["warnings"]), PROCESS_PREFERENCE.index(p)), default=None)
     why = None
     if best:
         cheaper = [p for p in viable if cost(p) < cost(best)]
         why = f"{best}: the cheapest process the part passes"
-        if cheaper:
+        if misfit(best) and far_cheaper(best):
+            tidy = min((p for p in viable if not misfit(p)), key=cost)
+            why = (f"{best}: far cheaper than {tidy}, the cheapest process without a warning, but it warns "
+                   f"{misfit(best)}: thicken those spots, or pick {tidy} if they carry load")
+        elif cheaper:
             why = (f"{best}: the cheapest process the part passes without capability warnings "
                    f"({', '.join(f'{p} is cheaper but warns {misfit(p)}' for p in cheaper)})")
         if not material and not material_class and best in ("fdm", "sls_mjf"):

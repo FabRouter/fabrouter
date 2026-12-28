@@ -35,7 +35,9 @@
     document.querySelectorAll("[data-prices]").forEach((el) => {
       const p = JSON.parse(el.dataset.prices)[country.value];
       if (!p) return;
-      el.closest("li").querySelector(".way").textContent = PROC[p.process];
+      const li = el.closest("li");
+      li.querySelector(".way").textContent = PROC[p.process];
+      li.querySelector(".note").textContent = p.note ? "Worth knowing: " + p.note : "";
       el.innerHTML = `${range(p["1"], p.currency)} for one` + (p["10"] ? `<br><span class="muted">${range(p["10"], p.currency)} each for 10</span>` : "");
     });
   }

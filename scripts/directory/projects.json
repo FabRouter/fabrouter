@@ -18,11 +18,9 @@
  {"repo": "OpenDrone-hw/OpenFrame-3F", "title": "OpenFrame 3-inch FPV frame", "about": "CNC-cut carbon fibre freestyle drone frame with printed mounts.", "licence": "CERN-OHL-S-2.0", "only": "^releases/rev2\\.3/"},
  {"repo": "OpenDrone-hw/OpenFrame-5F", "title": "OpenFrame 5-inch FPV frame", "about": "CNC-cut carbon fibre freestyle drone frame with printed mounts.", "licence": "CERN-OHL-S-2.0", "only": "^releases/rev2\\.3/"},
  {"repo": "agamrossen/VolAnti", "title": "VolAnti drone listener", "about": "Case for a device that hears drone propellers.", "licence": "CERN-OHL-W-2.0"},
- {"repo": "vonkonow/LeetAI", "title": "Leet AI synthesizer", "about": "Cases and panels for a set of wireless synthesizers.", "licence": "MIT"},
  {"repo": "Keycapsss/Plaid-Pad", "title": "Plaid-Pad macro pad", "about": "Case and plates for a mechanical macro pad with rotary encoders.", "licence": "MIT"},
  {"repo": "tulp-foundation/v100-sxm2-fan-shroud", "title": "V100 SXM2 fan shroud", "about": "3D-printable push-pull fan duct for a carrier board with four V100 GPUs.", "licence": "CERN-OHL-P-2.0"},
  {"repo": "Salman-660/3d-printable-silicone-cast-dshaft-wheels", "title": "Silicone wheels for N20 motors", "about": "Printed wheel hubs and the moulds to cast their silicone tyres.", "licence": "CC0-1.0"},
  {"repo": "shivam5594/Vrikxa-3D-model-Nanoleaf-Rhythm", "title": "Vrikxa light panel", "about": "3D-printed take on hexagon and triangle wall light panels.", "licence": "GPL-3.0"},
- {"repo": "ilyakorni/rectangular-waveguide-4.2ghz", "title": "4.2 GHz rectangular waveguide", "about": "Microwave waveguide with its design calculations.", "licence": "CERN-OHL-P-2.0"},
  {"repo": "akvo/akvo-caddisfly-colorimetry-hardware", "title": "Akvo Caddisfly colorimetry box", "about": "Hardware for testing water quality with a phone.", "licence": "AGPL-3.0"}
 ]

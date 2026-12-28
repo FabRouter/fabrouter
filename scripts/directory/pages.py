@@ -120,9 +120,10 @@ def part_card(p: dict, r: dict, picture: bool) -> str:
     us = r["prices"].get("US")
     cost = (f'<p class="price" data-prices="{esc(json.dumps(r["prices"], separators=(",", ":")))}">{price(us, "1")} for one'
             f'<br><span class="muted">{price(us, "10")} each for 10</span></p>') if us else ""
+    note = f'<p class="muted note">{"Worth knowing: " + esc(us["note"]) if us and us.get("note") else ""}</p>' if r["ready"] else ""
     printer = '<p class="muted">Fits a home 3D printer (220 mm bed)</p>' if home_printer(r) else ""
     return f"""      <li>{img}<div class="body"><h3>{esc(name)}</h3>{state}
-        <p><span class="way">{PROCESS[r["process"]]}</span><br><span class="muted">{size} mm</span></p>{printer}{cost}
+        <p><span class="way">{PROCESS[r["process"]]}</span><br><span class="muted">{size} mm</span></p>{printer}{cost}{note}
         <a class="btn plain" href="{esc(link(p["repo"], r["path"]))}">{"Drawing and shops" if r["ready"] and not r["mesh"] else "Shops and full check" if r["ready"] else "See the full check"}</a></div></li>"""
 
 

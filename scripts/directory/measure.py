@@ -94,6 +94,9 @@ def best_ways(shape) -> tuple[dict, dict[str, dict]]:
         if all(est.values()):
             prices[c] = {"process": proc, "currency": est[1]["currency"]} | {
                 str(q): [round(x, 2) for x in e["unit_price"]] for q, e in est.items()}
+            note = next((i for i in reports[proc]["issues"] if i["severity"] == "warning" and i["code"] in server.CAPABILITY), None)
+            if note:
+                prices[c]["note"] = f"{note['message']} {note['fix']}"
     return ranked["US"], prices
 
 
