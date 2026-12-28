@@ -77,7 +77,7 @@ For other MCP clients, run `fabrouter` (stdio) or `fabrouter --http` (streamable
 https://fabrouter.vbottechnologies.com/mcp
 ```
 
-It has every tool except running your CadQuery/build123d code: on the hosted server, build parts from templates or send a STEP file (`step_base64`). To re-check, price or draw a file the server just made, pass its URL as `step_url`. Run FabRouter locally for code-built parts and for more than 60 requests a minute.
+It has every tool except running your CadQuery/build123d code: on the hosted server, build parts from templates or send a STEP file (`step_base64`). To re-check, price or draw a file the server just made, pass its URL as `step_url`; a link to a STEP file in a public GitHub repository works there too. Run FabRouter locally for code-built parts and for more than 60 requests a minute.
 
 Docs and a worked example (a six-part desk model, designed, checked, priced and packed for quotes): [fabrouter.github.io/fabrouter](https://fabrouter.github.io/fabrouter/).
 
@@ -208,6 +208,23 @@ with the exact tool calls and what fails and why:
 
 See the `fabrouter-cad-handoff` skill for the general pattern (pick the format, export, hand off,
 never edit the model) when the other server isn't one of these two.
+
+## A "Get this made" button for your project
+
+Publish STEP files on GitHub? Put a button in your README, and people who want the part get it checked, priced for
+their country and matched with shops that ship to them:
+
+[![Get this made](https://img.shields.io/badge/Get_this_made-FabRouter-C2410C)](https://fabrouter.vbottechnologies.com/app)
+
+Paste your project's link into the [web app](https://fabrouter.vbottechnologies.com/app), pick a part, and copy the
+button from under the result. Or write it yourself:
+
+```markdown
+[![Get this made](https://img.shields.io/badge/Get_this_made-FabRouter-C2410C)](https://fabrouter.vbottechnologies.com/app?ref=readme#github/OWNER/REPO/blob/main/path/to/part.step)
+```
+
+Leave out everything after `OWNER/REPO` to list every STEP file in the project. Files up to 3 MB, public
+repositories only. The visitor's browser reads the file from GitHub, so there is nothing to upload or keep in step.
 
 ## Check parts on every pull request
 

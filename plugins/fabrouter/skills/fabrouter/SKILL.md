@@ -42,7 +42,7 @@ https://github.com/FabRouter/fabrouter/blob/main/docs/agent-setup.md
 |---|---|
 | An idea for a common part | `list_templates`, then `design_part` with the closest template |
 | A template/STEP missing a hole, slot or pocket | `design_part`'s/`plan_project`'s `features`, or `edit_part` on a STEP -- no code needed, works hosted |
-| Their own STEP file | `check_part` (send `step_base64`; pass a STEP link FabRouter returned as `step_url`) |
+| Their own STEP file | `check_part` (send `step_base64`; pass a STEP link FabRouter returned, or a public GitHub file link, as `step_url`) |
 | Custom geometry and a local install | `build_part` with CadQuery/build123d code that assigns `result` (see the `fabrouter-dfm` skill) |
 | Two or more parts, or a whole build | `plan_project` once with every part, not `check_part` on each |
 | A `.fabrouter.json` file from an earlier visit | `plan_project` with the file's contents as `project_file` |

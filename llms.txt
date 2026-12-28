@@ -37,7 +37,7 @@ All dimensions are millimetres. Every result starts with a one-line `summary` yo
 
 `callouts` (all of the above that take it): `[{"hole_dia": 2.5, "thread": "M3x0.5", "depth_mm"?: 6}, {"hole_dia": 22, "fit": "H7"}, {"hole_dia": 4.0, "insert": "M3"}, {"feature": "pocket depth 1.0", "tolerance_mm": 0.05}]`. Model a tapped hole at its tap-drill size (a hole at or above the screw's own diameter is a clearance hole, not a tap) and a heat-set/threaded insert at its install diameter. They go on the drawing, are checked against the holes and the process, and are priced (tapping, reaming, inspection). Logs one anonymous demand line (no files or personal data).
 
-When hosted, `build_part` and `code` parts are refused (no code execution), paths are ignored (send `step_base64`, max 3 MB, or `step_url` for a STEP URL the server returned earlier) and files come back as download URLs that expire after 24 hours. `features` works the same hosted or local: it is never code, only enumerated names and numbers.
+When hosted, `build_part` and `code` parts are refused (no code execution), paths are ignored (send `step_base64`, max 3 MB, or `step_url` for a STEP URL the server returned earlier or a file in a public GitHub repository, e.g. `https://github.com/owner/repo/blob/main/part.step`) and files come back as download URLs that expire after 24 hours. `features` works the same hosted or local: it is never code, only enumerated names and numbers.
 
 ## Features
 
