@@ -26,7 +26,7 @@ FabRouter gives AI agents (Claude Code, Grok Build (formerly Cursor), Codex, Cha
 - **Whole projects in one call**: give it every part of a build (templates, STEP files or code); it checks and prices each, makes the drawings, says what blocks the order, and lists makers that can make all of it and ship to you.
 - **Part templates** that encode manufacturing rules, so agents design parts a shop can actually make.
 - **Dimensioned PDF shop drawings**: third-angle views, overall dimensions, a hole table with depths, notes and a title block.
-- **A makers directory**: global services plus 19 verified Indian shops (Hyderabad, Mumbai, Bengaluru, Pune, Delhi NCR, Chennai, Ahmedabad and online), your city first.
+- **A makers directory**: global services plus 29 Indian shops checked on their own websites (Hyderabad, Mumbai, Bengaluru, Pune, Delhi NCR, Chennai, Ahmedabad, Vadodara and online), your city first.
 - **Quote packs**: one zip with every STEP, drawing and an RFQ sheet, plus a ready-to-paste message for each maker. Nothing is ever sent for you.
 
 It's open source (Apache-2.0) and free, and it runs locally as an MCP server.

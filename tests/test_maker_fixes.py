@@ -101,3 +101,18 @@ def test_request_quotes_exposes_cross_border_and_capability_fields_per_maker(tmp
     for m in r["makers"]:
         assert "cross_border" in m and "capability_note" in m and "min_order_value" in m
     assert not any(m["name"] == "Regal Profile" for m in r["makers"])
+
+
+def test_india_has_enough_domestic_shops_for_one_stainless_turned_part():
+    r = server.find_makers("cnc_turning", "IN", quantity=1, material="stainless steel 303")
+    domestic = [m for m in r["makers"] if not m["cross_border"]]
+    assert len(domestic) >= 10, [m["name"] for m in domestic]
+    assert r["makers"][: len(domestic)] == domestic  # overseas services come after every Indian shop
+
+
+def test_makers_entries_are_complete_and_unique():
+    makers = server.MAKERS["makers"]
+    assert len({m["name"] for m in makers}) == len(makers)
+    for m in makers:
+        assert m["url"].startswith("https://") and m["processes"] and m["notes"], m["name"]
+        assert m["kind"] in {"local_shop", "online_quote", "online_instant_quote", "marketplace"}, m["name"]
