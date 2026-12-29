@@ -369,14 +369,17 @@
     "cnc_milling",
     "cnc_turning"
    ],
-   "ships_to": [],
+   "ships_to": [
+    "IN"
+   ],
    "city": "Pune",
    "kind": "local_shop",
-   "notes": "Katraj, Pune. Quote form for STEP/IGES/PDF/DXF, reply within 24 h. No MOQ (small setup charge for 1-10 pieces). 5-axis milling, turning, mill-turn.",
+   "notes": "Katraj, Pune. Quote form for STEP/IGES/PDF/DXF, reply within 24 h. No MOQ (small setup charge for 1-10 pieces). 5-axis milling, turning, mill-turn. Lists stainless 304 and 316L. Courier across India.",
    "capabilities": {
     "min_quantity": 1
    },
-   "country": "IN"
+   "country": "IN",
+   "last_checked": "2026-12-29"
   },
   {
    "name": "Steelshift Technologies",
@@ -477,15 +480,21 @@
    "url": "https://printlay.in/get-a-quote",
    "processes": [
     "fdm",
-    "sls_mjf"
+    "sls_mjf",
+    "cnc_milling",
+    "cnc_turning"
    ],
    "ships_to": [
     "IN"
    ],
    "city": "Chennai",
    "kind": "online_quote",
-   "notes": "Engineer-prepared quote within about 1 business day; upload STL/STEP (5 MB each). FDM, SLA, SLS, DMLS.",
-   "country": "IN"
+   "notes": "Engineer-prepared quote within about 1 business day; upload STL/STEP (5 MB each). FDM, SLA, SLS, DMLS. CNC milling, turning and mill-turn from a single part, stainless steel included, in about a week; send STEP plus a dimensioned drawing. Courier across India.",
+   "country": "IN",
+   "last_checked": "2026-12-29",
+   "capabilities": {
+    "min_quantity": 1
+   }
   },
   {
    "name": "Sanjay Industries",
@@ -501,6 +510,205 @@
     "bending": true
    },
    "country": "IN"
+  },
+  {
+   "name": "Milltech Innovations",
+   "url": "https://milltechinnovations.com/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Bengaluru",
+   "kind": "local_shop",
+   "notes": "Bengaluru 560058. Prototype specialist: one CNC turning centre (up to 365 mm diameter, 500 mm long) and 3- and 4-axis milling. Lists stainless 304, 316 and 17-4PH. Min 1 piece. Email or WhatsApp a STEP, DXF, DWG or PDF; quote in 1-2 days, dispatched across India 3-5 days after drawing approval (its site also says 24-48 hours). States ISO 9001:2015.",
+   "capabilities": {
+    "min_quantity": 1
+   },
+   "country": "IN",
+   "last_checked": "2026-12-29"
+  },
+  {
+   "name": "Technotools",
+   "url": "https://www.technotoolsindia.com/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning"
+   ],
+   "ships_to": [],
+   "city": "Bengaluru",
+   "kind": "local_shop",
+   "notes": "Abbigere, Bengaluru. CNC turning 3-500 mm diameter and 3- to 5-axis milling, single prototypes upward, no minimum order. Lists steel, aluminium, titanium, brass and plastics; stainless is not named, so ask. Send a drawing or STEP; reply within about 24 h. Delivery within India not stated. States ISO 9001:2015.",
+   "capabilities": {
+    "min_quantity": 1
+   },
+   "country": "IN",
+   "last_checked": "2026-12-29"
+  },
+  {
+   "name": "Chennai Precision (Sri Engineering Works)",
+   "url": "https://chennaiprecision.com/cnc-turning-components-india/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Chennai",
+   "kind": "local_shop",
+   "notes": "Ambattur, Chennai. Bar-fed CNC turning, 3- to 5-axis milling and grinding. Lists stainless 303, 304, 316 and duplex. No fixed minimum for most machined parts; prototypes welcome. Quote form takes PDF, STEP or IGES. Courier or transporter across India. States ISO 9001:2015.",
+   "capabilities": {
+    "min_quantity": 1
+   },
+   "country": "IN",
+   "last_checked": "2026-12-29"
+  },
+  {
+   "name": "Zetford",
+   "url": "https://www.zetford.com/en_IN/cnc-turning-cnc-turn-mill-vtl-machining",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning"
+   ],
+   "ships_to": [],
+   "city": "Chennai",
+   "kind": "online_quote",
+   "notes": "Padi, Chennai. Own turning, turn-mill and milling, plus a network of 100+ partner shops: ask which one makes the part. Lists stainless 304 and 316. Single prototypes to production. Send a drawing or STEP; states a cost quote within 2 hours. Delivery terms not stated.",
+   "capabilities": {
+    "min_quantity": 1
+   },
+   "country": "IN",
+   "last_checked": "2026-12-29"
+  },
+  {
+   "name": "Amuse3D",
+   "url": "https://www.amuse3d.in/cnc-machining-services",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning",
+    "sls_mjf"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Chennai",
+   "kind": "online_quote",
+   "notes": "Factory near Sriperumbudur, Chennai. CNC turning, 3- to 5-axis milling and MJF printing, from 1 part. Lists stainless steel (grade not stated). Upload the 3D file; CNC price and feedback within 24 h. States 3-7 days within India and ISO 9001:2015.",
+   "capabilities": {
+    "min_quantity": 1
+   },
+   "country": "IN",
+   "last_checked": "2026-12-29"
+  },
+  {
+   "name": "Shree Laxmi Engineering",
+   "url": "https://shreelaxmiengg.in/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Thane (Mumbai)",
+   "kind": "local_shop",
+   "notes": "Mankoli, Bhiwandi, Thane. CNC turning, lathe work and 3/4-axis milling in its own workshop; names SS304. Quote form takes STEP, DWG, DXF or PDF up to 5 MB; states a reply in 2-4 working hours. Delivers across India. Minimum quantity not stated. GST-registered.",
+   "country": "IN",
+   "last_checked": "2026-12-29"
+  },
+  {
+   "name": "Cyclotron Industries",
+   "url": "https://cyclotronindustries.com/cnc-machining-services-in-pune/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Pune",
+   "kind": "local_shop",
+   "notes": "Talawade, Pune. CNC turning and milling alongside its fabrication and laser-cutting business; works from drawings or STEP. Lists stainless steel (grade not stated). Prototypes and small batches; minimum quantity for turning not stated. Delivers across India.",
+   "country": "IN",
+   "last_checked": "2026-12-29"
+  },
+  {
+   "name": "S.S. Engineering",
+   "url": "https://cncmachiningserviceindia.com/cnc-turning/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Vadodara",
+   "kind": "local_shop",
+   "notes": "GIDC Makarpura, Vadodara. 2-axis CNC turning and 3- to 5-axis milling for prototype and production runs. Lists stainless steel (grade not stated); material certificates offered. Takes PDF, DWG, STEP or IGES. Pan-India delivery, typically 1-3 weeks. GST billing. Minimum quantity not stated.",
+   "country": "IN",
+   "last_checked": "2026-12-29"
+  },
+  {
+   "name": "Alpha Grade Industries",
+   "url": "https://alphagradeindustries.com/precision-turned-components/",
+   "processes": [
+    "cnc_turning"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "city": "Delhi",
+   "kind": "local_shop",
+   "notes": "Mundka, Delhi. Turned parts 2-100 mm diameter, up to 300 mm long. Lists stainless 304, 316 and 410. Minimum depends on the part and material; some have none. Send a drawing by form or WhatsApp. Ships anywhere in India; GST billing, 50% advance.",
+   "country": "IN",
+   "last_checked": "2026-12-29"
+  },
+  {
+   "name": "Partwork",
+   "url": "https://www.partwork.in/",
+   "processes": [
+    "cnc_milling",
+    "cnc_turning",
+    "laser_cut_bend",
+    "fdm",
+    "sls_mjf"
+   ],
+   "ships_to": [
+    "IN"
+   ],
+   "kind": "marketplace",
+   "notes": "Indian marketplace with 50+ partner shops, which make the part. Instant CNC price from STEP; sheet metal (laser, bending) is quoted by an engineer within one business day; also FDM, SLA and SLS printing. Lists SS304 and SS316. No minimum order. 7-15 working days for CNC. Prices in rupees, GST invoice, delivery across India.",
+   "capabilities": {
+    "min_quantity": 1,
+    "bending": true,
+    "lead_time_business_days": {
+     "cnc_milling": {
+      "min": 7,
+      "max": 15
+     },
+     "cnc_turning": {
+      "min": 7,
+      "max": 15
+     },
+     "laser_cut_bend": {
+      "min": 7,
+      "max": 12
+     },
+     "fdm": {
+      "min": 3,
+      "max": 7
+     },
+     "sls_mjf": {
+      "min": 3,
+      "max": 7
+     }
+    }
+   },
+   "country": "IN",
+   "last_checked": "2026-12-29"
   },
   {
    "name": "247TailorSteel",
