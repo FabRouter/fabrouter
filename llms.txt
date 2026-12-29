@@ -1,6 +1,6 @@
 # FabRouter
 
-> Open-source MCP server (Apache-2.0) that lets AI agents design manufacturable parts from templates, check them for manufacturability, produce STEP/STL/PDF shop drawings (plus flat DXF for sheet metal) and a shaded preview image (`preview_png` in every part's files: look at it to confirm the shape before pricing or ordering), check that parts fit together, find services that make the process and reach the buyer (19 verified Indian shops plus global services, city first), and prepare quote packs. It never contacts a maker itself; in India, `request_order` hands the pack to the FabRouter order desk, which sends it to partner shops only after the buyer confirms by email.
+> Open-source MCP server (Apache-2.0) that lets AI agents design manufacturable parts from templates, check them for manufacturability, produce STEP/STL/PDF shop drawings (plus flat DXF for sheet metal) and a shaded preview image (`preview_png` in every part's files: look at it to confirm the shape before pricing or ordering), check that parts fit together, find services that make the process and reach the buyer (29 Indian shops checked on their own websites plus global services, city first), and prepare quote packs. It never contacts a maker itself; in India, `request_order` hands the pack to the FabRouter order desk, which sends it to partner shops only after the buyer confirms by email.
 
 Install: `pip install fabrouter`, then `claude mcp add fabrouter -- fabrouter` (stdio). Hosted mode: `fabrouter --http` serves streamable HTTP at `/mcp`.
 
