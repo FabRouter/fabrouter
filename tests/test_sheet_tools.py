@@ -10,6 +10,12 @@ def _step(shape, path):
     return str(path)
 
 
+def test_holes_touching_the_flange_edge_are_flagged():
+    # a hole that touches the edge is stored with its wall in pieces, and used to pass
+    r = checker.check(u_bracket(60, 30, 40, 2.0, 2.0, holes=True, gap=0).val(), "laser_cut_bend")
+    assert not r["ok"] and "HOLE_NEAR_EDGE" in {i["code"] for i in r["issues"] if i["severity"] == "error"}
+
+
 def test_custom_u_bracket_gets_a_flat_dxf_with_bend_lines(tmp_path):
     u = u_bracket(60, 30, 40, 2.0, 2.0, holes=True)
     shape = u.val() if hasattr(u, "val") else u
