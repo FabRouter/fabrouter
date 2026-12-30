@@ -3,7 +3,8 @@ were the wrong answers they got."""
 import cadquery as cq
 import pytest
 
-from fabrouter import checker, server
+from fabrouter import checker, dfm, server
+from fabrouter.parts import shelf_bracket
 
 HUB = ("import cadquery as cq\nresult = cq.Workplane('XY').circle(7.5).extrude(12).faces('>Z').workplane().hole(10)"
        ".cut(cq.Workplane('YZ').circle(1.5).extrude(10).translate((0, 0, 6)))")
@@ -134,3 +135,13 @@ def test_a_part_cut_away_to_nothing_is_blocked_not_a_crash(tmp_path):
     assert rows[0]["status"] == "ok"
     assert rows[1]["status"] == "blocked" and "drawing_pdf" not in rows[1]["files"]
     assert any(i["code"] == "NO_SOLID" for i in rows[1]["check"]["issues"])
+
+
+def test_a_face_the_kernel_cannot_grow_back_is_not_too_narrow():
+    """The CAD kernel fails to grow some shrunk outlines back; that read as "all of this face is too narrow"."""
+    bracket = shelf_bracket.make(**shelf_bracket.DEFAULTS)
+    for t in (1.5, 2, 3):
+        assert dfm.narrow_features(bracket.val(), t) == [], t
+    # still found: a 2 mm wide tab on 4 mm sheet
+    tab = cq.Workplane().rect(60, 40).extrude(4).union(cq.Workplane().center(40, 0).rect(30, 2).extrude(4))
+    assert "FEATURE_TOO_NARROW" in {i["code"] for i in dfm.narrow_features(tab.val(), 4)}

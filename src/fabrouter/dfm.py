@@ -983,13 +983,31 @@ def _opened_area(wire: cq.Wire, r: float) -> tuple[float, list[cq.Face]]:
         inner = wire.offset2D(-r, "arc")
     except Exception:
         return 0.0, []
-    faces = []
+    faces, unseen = [], 0.0
     for w in inner:
-        try:
-            faces += [cq.Face.makeFromWires(w2) for w2 in w.offset2D(r, "arc")]
-        except Exception:
-            pass
-    return sum(f.Area() for f in faces), faces
+        for again in (_redrawn, lambda x: x):
+            try:
+                faces += [cq.Face.makeFromWires(w2) for w2 in again(w).offset2D(r, "arc")]
+                break
+            except Exception:
+                continue
+        else:  # the kernel could not grow it back: the area it would have had, so nothing counts as lost
+            unseen += cq.Face.makeFromWires(w).Area() + r * w.Length() + math.pi * r * r
+    return unseen + sum(f.Area() for f in faces), faces
+
+
+def _redrawn(wire: cq.Wire) -> cq.Wire:
+    """The same outline with its lines and arcs drawn afresh. The kernel often fails to offset an outline that is
+    itself an offset, when the first one's coordinates are a hair off round numbers."""
+    edges = []
+    for e in wire.Edges():
+        a, b = e.startPoint(), e.endPoint()
+        if e.geomType() == "LINE":
+            e = cq.Edge.makeLine(a, b)
+        elif e.geomType() == "CIRCLE" and (a - b).Length > 1e-6:
+            e = cq.Edge.makeThreePointArc(a, e.positionAt(0.5), b)
+        edges.append(e)
+    return cq.Wire.assembleEdges(edges)
 
 
 def narrow_features(shape: cq.Shape, t: float | None) -> list[dict]:
