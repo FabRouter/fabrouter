@@ -105,8 +105,9 @@ def sharp_l_bracket(leg1, leg2, width, t, beta_deg=90.0):
     return box1.union(box2)
 
 
-def u_bracket(base_len, side_len, width, t, r, holes=False):
-    """A U-channel: two rounded 90-degree bends, a base web and two side flanges."""
+def u_bracket(base_len, side_len, width, t, r, holes=False, gap=4.0):
+    """A U-channel: two rounded 90-degree bends, a base web and two side flanges. `holes` puts a 4 mm hole in
+    each, the flange ones `gap` mm below the top edge."""
     inner_len = base_len - 2 * (r + t)
     web = (
         cq.Workplane("XY")
@@ -142,13 +143,13 @@ def u_bracket(base_len, side_len, width, t, r, holes=False):
         body = (
             body.faces("<X")
             .workplane(centerOption="CenterOfBoundBox")
-            .pushPoints([(0, side_len / 2 - 2)])
+            .pushPoints([(0, side_len / 2 - 2 - gap)])
             .hole(4.0)
         )
         body = (
             body.faces(">X")
             .workplane(centerOption="CenterOfBoundBox")
-            .pushPoints([(0, side_len / 2 - 2)])
+            .pushPoints([(0, side_len / 2 - 2 - gap)])
             .hole(4.0)
         )
     return body

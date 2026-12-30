@@ -11,6 +11,9 @@ from __future__ import annotations
 import math
 
 import cadquery as cq
+from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.BRepGProp import BRepGProp_Face
+from OCP.gp import gp_Pnt, gp_Vec
 
 Circle = tuple[tuple[float, float, float], float]  # (centre, radius)
 
@@ -55,3 +58,46 @@ def wire_circle(w: cq.Wire) -> Circle | None:
         return None
     found = full_circles(es)
     return found[0] if len(found) == 1 else None
+
+
+def round_walls(shape: cq.Shape) -> list[list[cq.Face]]:
+    """Every cylindrical wall that goes all the way round (a hole, bore, boss or shaft), as the faces it is made
+    of: one face, or the halves or quarters many CAD exporters split it into. Faces belong together when they are
+    on the same cylinder, face the same way and lie side by side; fillets, bends and slot ends never go all the
+    way round, so they are left out."""
+    groups: list[tuple] = []  # (faces inward, radius, axis direction, axis foot, pieces)
+    for f in shape.Faces():
+        if f.geomType() != "CYLINDER":
+            continue
+        cyl = BRepAdaptor_Surface(f.wrapped).Cylinder()
+        o, d = cq.Vector(cyl.Axis().Location()), cq.Vector(cyl.Axis().Direction())
+        if max(d.toTuple(), key=abs) < 0:  # an axis and its reverse are the same line
+            d = d * -1
+        foot = o - d * o.dot(d)  # where the axis passes closest to the origin: the same for every piece
+        u0, u1, v0, v1 = f._uvBounds()
+        p, n = gp_Pnt(), gp_Vec()
+        BRepGProp_Face(f.wrapped).Normal((u0 + u1) / 2, (v0 + v1) / 2, p, n)
+        out = cq.Vector(p) - foot
+        inward = cq.Vector(n).dot(out - d * out.dot(d)) < 0
+        same = cq.Vector(cyl.Axis().Direction()).dot(d)
+        lo, hi = sorted(o.dot(d) + same * v for v in (v0, v1))
+        for side, r, axis, at, pieces in groups:
+            if side == inward and abs(r - cyl.Radius()) < 1e-3 and axis.dot(d) > 1 - 1e-8 and (at - foot).Length < 1e-3:
+                break
+        else:
+            pieces = []
+            groups.append((inward, cyl.Radius(), d, foot, pieces))
+        pieces.append((lo, hi, u1 - u0, f))
+    walls = []
+    for *_, pieces in groups:
+        run: list = []
+        top = -math.inf
+        for piece in [*sorted(pieces, key=lambda x: x[:2]), None]:
+            if piece is None or piece[0] >= top - 1e-3:  # a gap along the axis: the next hole starts here
+                if sum(x[2] for x in run) >= 1.9 * math.pi:
+                    walls.append([x[3] for x in run])
+                run, top = [], -math.inf
+            if piece:
+                run.append(piece)
+                top = max(top, piece[1])
+    return walls
