@@ -25,7 +25,7 @@ src/fabrouter/
   drawing.py       A3 PDF shop drawings
   assembly.py      collisions and clearances
   callouts.py      threads, fits, single-feature tolerances
-  circles.py       full circles, whole or split into arcs (holes from other CAD kernels)
+  circles.py       full circles and hole walls, whole or split into pieces (holes from other CAD kernels)
   mesh.py          STL/3MF meshes as solids for the 3D-printing checks (numpy wall rays)
   parts/           templates: DEFAULTS, META, make(), rule checks
   makers.json      makers directory (public, sourced info only)

@@ -17,7 +17,7 @@ import random
 from dataclasses import dataclass, replace
 
 import cadquery as cq
-from fabrouter.circles import wire_circle
+from fabrouter.circles import round_walls, wire_circle
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepGProp import BRepGProp_Face
@@ -376,6 +376,7 @@ def cnc_corners(shape: cq.Shape) -> list[dict]:
             )
         )
     small: list[tuple[float, list[float]]] = []
+    drilled = {f.hashCode() for wall in round_walls(shape) for f in wall}
     for f in shape.Faces():
         if f.geomType() != "CYLINDER":
             continue
@@ -384,8 +385,7 @@ def cnc_corners(shape: cq.Shape) -> list[dict]:
         if abs(ax.Z()) < 0.99:
             continue
         r = cyl.Radius()
-        umin, umax, _, _ = f._uvBounds()
-        if umax - umin > 1.9 * math.pi or r >= MIN_MILL_RADIUS:
+        if f.hashCode() in drilled or r >= MIN_MILL_RADIUS:
             continue  # full holes are drilled; generous radii are fine
         c = f.Center()
         loc = cyl.Axis().Location()
@@ -794,20 +794,18 @@ def hole_webs(
     inter = IntCurvesFace_ShapeIntersector()
     inter.Load(shape.wrapped, 1e-6)
     found: list[tuple[float, Vec, float]] = []  # (web, where, hole diameter)
-    for f in shape.Faces():
-        if f.geomType() != "CYLINDER":
-            continue
-        u0, u1, v0, v1 = f._uvBounds()
-        if abs(u1 - u0) < math.pi * 1.9:
-            continue
-        cyl = BRepAdaptor_Surface(f.wrapped).Cylinder()
+    for wall in round_walls(shape):  # a hole's wall may be one face or several
+        cyl = BRepAdaptor_Surface(wall[0].wrapped).Cylinder()
         ax = cyl.Axis()
         a = (ax.Direction().X(), ax.Direction().Y(), ax.Direction().Z())
         loc = (ax.Location().X(), ax.Location().Y(), ax.Location().Z())
-        vm = (v0 + v1) / 2
         best = None
-        for i in range(rays):
-            u = u0 + (u1 - u0) * i / rays
+        spots = []
+        for f in wall:
+            u0, u1, v0, v1 = f._uvBounds()
+            n = max(1, math.ceil(rays * (u1 - u0) / (2 * math.pi) - 1e-6))
+            spots += [(f, u0 + (u1 - u0) * i / n, (v0 + v1) / 2) for i in range(n)]
+        for f, u, vm in spots:
             gp, gv = gp_Pnt(), gp_Vec()
             BRepGProp_Face(f.wrapped).Normal(u, vm, gp, gv)
             if gv.Magnitude() < 1e-12:

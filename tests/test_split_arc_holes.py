@@ -1,11 +1,13 @@
 """Holes whose rim is split into arcs (CADbuildr's IronStream and many CAD exporters write them that way)
 must count the same as holes CadQuery writes as one closed circle."""
 
-import cadquery as cq
+import math
 
-from fabrouter import pricing, sheet
+import cadquery as cq
+import pytest
+from fabrouter import dfm, pricing, sheet
 from fabrouter.checker import check
-from fabrouter.circles import full_circles, wire_circle
+from fabrouter.circles import full_circles, round_walls, wire_circle
 
 
 def _plate(split: bool, d: float = 6.0) -> cq.Shape:
@@ -65,3 +67,63 @@ def test_fillet_arcs_not_holes():
     rounded = cq.Workplane().box(40, 30, 5).edges("|Z").fillet(4).val()
     assert full_circles(rounded.Edges()) == []
     assert check(rounded, "cnc_milling")["facts"]["circle_diameters_mm"] == []
+
+
+def _hole_at(split: bool, y: float, d: float, turn: float = 0) -> cq.Shape:
+    """60 x 40 x 10 plate with one hole at (0, y), its wall whole or in two halves (seam turned by `turn` degrees)."""
+    box = cq.Workplane().box(60, 40, 10)
+    if not split:
+        return box.cut(cq.Workplane().cylinder(20, d / 2).translate((0, y, 0))).val()
+    V, r = cq.Vector, d / 2
+    p = [V(r * math.cos(math.radians(turn + a)), y + r * math.sin(math.radians(turn + a)), 0) for a in (0, 90, 180, 270)]
+    rim = cq.Wire.assembleEdges([cq.Edge.makeThreePointArc(p[0], p[1], p[2]), cq.Edge.makeThreePointArc(p[2], p[3], p[0])])
+    outer = cq.Wire.makePolygon([V(-30, -20, 0), V(30, -20, 0), V(30, 20, 0), V(-30, 20, 0)], close=True)
+    return cq.Solid.extrudeLinear(cq.Face.makeFromWires(outer, [rim]), V(0, 0, 10))
+
+
+def _issue(part, code, process="cnc_milling"):
+    return next((i for i in check(part, process)["issues"] if i["code"] == code), None)
+
+
+@pytest.mark.parametrize("turn", [0, 45, 90])
+@pytest.mark.parametrize("web,severity", [(0.4, "error"), (0.7, "warning")])
+def test_split_hole_too_close_to_an_edge(web, severity, turn):
+    whole, split = (_issue(_hole_at(s, 20 - 3 - web, 6, turn), "HOLE_NEAR_EDGE") for s in (False, True))
+    assert whole and split, "missed"
+    assert split["severity"] == whole["severity"] == severity
+    assert split["value_mm"] == pytest.approx(web, abs=0.02)
+
+
+def test_split_hole_with_room_is_fine():
+    assert _issue(_hole_at(True, 10, 6), "HOLE_NEAR_EDGE") is None
+
+
+def test_small_split_hole_is_not_an_internal_corner():
+    for split in (False, True):
+        assert _issue(_hole_at(split, 0, 1.6), "SMALL_INTERNAL_RADIUS") is None, split
+
+
+def test_a_real_small_corner_still_warns():
+    pocket = cq.Workplane().box(40, 40, 10).faces(">Z").workplane().rect(20, 20).extrude(-5, combine=False).edges("|Z").fillet(0.5)
+    assert _issue(cq.Workplane().box(40, 40, 10).cut(pocket).val(), "SMALL_INTERNAL_RADIUS")
+
+
+def test_round_walls():
+    assert [len(g) for g in round_walls(_hole_at(False, 0, 6))] == [1]
+    assert [len(g) for g in round_walls(_hole_at(True, 0, 6))] == [2]
+    # rounded corners, slot ends and half-round notches are not holes
+    assert round_walls(cq.Workplane().box(40, 30, 5).edges("|Z").fillet(4).val()) == []
+    assert round_walls(cq.Workplane().box(40, 30, 5).faces(">Z").workplane().slot2D(20, 6).cutThruAll().val()) == []
+    # two half-round notches on one axis, at different heights, do not make a hole between them
+    notched = cq.Workplane().box(20, 20, 30)
+    for x, z in ((1, 10), (-1, -10)):
+        half = cq.Workplane().cylinder(5, 3).intersect(cq.Workplane().box(6, 6, 5).translate((3 * x, 0, 0)))
+        notched = notched.cut(half.translate((0, 0, z)))
+    assert round_walls(notched.val()) == []
+
+
+def test_split_holes_in_two_lugs_are_two_holes():
+    lug = _hole_at(True, 0, 6)
+    both = cq.Compound.makeCompound([lug, lug.translate(cq.Vector(0, 0, 30))])
+    assert [len(g) for g in round_walls(both)] == [2, 2]
+    assert len(dfm.hole_webs(both, 100)) == 2
