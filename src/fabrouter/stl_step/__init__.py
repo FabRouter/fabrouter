@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import json
 import os
 import pathlib
 import signal
@@ -27,17 +28,36 @@ REFIT = pathlib.Path(__file__).resolve().parent.parent / "_vendor" / "refit_stl"
 KINDS = {"PLANE": "flat", "CYLINDER": "cylinder", "CONE": "cone", "SPHERE": "sphere", "TORUS": "torus"}
 
 
-def _exact(tris: np.ndarray, out: pathlib.Path, seconds: float) -> tuple[pathlib.Path | None, dict]:
-    from fabrouter.stl_step import solid
-
+def _run(cmd: list[str], work: pathlib.Path, seconds: float, env: dict) -> tuple[int | None, str]:
+    """(exit code, or None when stopped for time, and what it printed). A crash there costs only that process."""
+    p = subprocess.Popen(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, encoding="utf-8", errors="replace", start_new_session=os.name != "nt")
+    if sys.platform == "linux":  # short of memory, the system ends this process and not the server
+        with contextlib.suppress(OSError):
+            pathlib.Path(f"/proc/{p.pid}/oom_score_adj").write_text("1000")
     try:
-        shape, info = solid.convert(tris, seconds)
-    except Exception as e:  # noqa: BLE001 - any failure here means "try the other converter"
-        return None, {"refused": str(e)[:120] or type(e).__name__}
-    if shape is None:
-        return None, info
-    cq.exporters.export(cq.Workplane(obj=shape), str(out))
-    return out, info
+        log, _ = p.communicate(timeout=max(1.0, seconds))
+        return p.returncode, log or ""
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            p.kill()
+        else:
+            os.killpg(p.pid, signal.SIGKILL)
+        p.communicate()
+        return None, ""
+
+
+def _exact(tris: np.ndarray, out: pathlib.Path, seconds: float) -> tuple[pathlib.Path | None, dict]:
+    src = out.parent / "in.npy"
+    np.save(src, tris)
+    env = {**os.environ, "PYTHONPATH": str(pathlib.Path(__file__).resolve().parents[2]), "PYTHONUTF8": "1"}
+    cmd = [sys.executable, "-m", "fabrouter.stl_step.solid", str(src), str(out), str(seconds)]
+    code, log = _run(cmd, out.parent, 1.4 * seconds + 5, env)  # its search has the time given, its building the rest
+    if code is None:
+        return None, {"refused": "ran out of time"}
+    said = [line[7:] for line in log.splitlines() if line.startswith("RESULT ")]
+    info = json.loads(said[-1]) if said else {"refused": "ran out of memory" if code == -9 else "stopped"}
+    return (out, info) if out.is_file() and "refused" not in info else (None, info)
 
 
 def _refit(tris: np.ndarray, out: pathlib.Path, seconds: float) -> tuple[pathlib.Path | None, dict]:
@@ -48,27 +68,15 @@ def _refit(tris: np.ndarray, out: pathlib.Path, seconds: float) -> tuple[pathlib
     env = {**os.environ, "REFIT_CACHE": str(work / "cache"), "TMPDIR": str(work), "PYTHONUTF8": "1"}
     env.pop("PYTHONPATH", None)
     workers = max(1, min(4, (os.cpu_count() or 2) - 2))
-    p = subprocess.Popen([sys.executable, str(REFIT), str(stl), "-o", str(out), "-j", str(workers)], cwd=work, env=env,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                         encoding="utf-8", errors="replace", start_new_session=os.name != "nt")
-    if sys.platform == "linux":  # short of memory, the system ends this process and not the server
-        with contextlib.suppress(OSError):
-            pathlib.Path(f"/proc/{p.pid}/oom_score_adj").write_text("1000")
-    try:
-        log, _ = p.communicate(timeout=max(1.0, seconds))
-    except subprocess.TimeoutExpired:
-        if os.name == "nt":
-            p.kill()
-        else:
-            os.killpg(p.pid, signal.SIGKILL)
-        p.communicate()
+    code, log = _run([sys.executable, str(REFIT), str(stl), "-o", str(out), "-j", str(workers)], work, seconds, env)
+    if code is None:
         first = work / "temp" / f"{out.stem}_pass1.step"  # its first full result, kept while it looks for a better one
         return (first, {"stopped": True}) if first.is_file() else (None, {"refused": "ran out of time"})
     if out.is_file():
         return out, {}
-    if p.returncode == -9:
+    if code == -9:
         return None, {"refused": "ran out of memory"}
-    last = [line.strip() for line in (log or "").splitlines() if line.strip()]
+    last = [line.strip() for line in log.splitlines() if line.strip()]
     return None, {"refused": f"stopped: {last[-1][:120]}" if last else "stopped"}
 
 
@@ -106,9 +114,9 @@ def convert(path: str, units: str = "mm", seconds: float = LOCAL_SECONDS) -> tup
                       "fix": "an STL file does not say its units: pass units, \"m\" if it was drawn in metres"}
     if _signed(tris) < 0:
         tris = tris[:, ::-1]
-    tried, left = [], lambda: seconds - (time.monotonic() - start)
+    spare, tried, left = None, [], lambda: seconds - (time.monotonic() - start)
     with tempfile.TemporaryDirectory(prefix="fabrouter_stl_") as td:
-        for name, run, share in (("exact", _exact, min(40.0, seconds / 6)), ("refit", _refit, None)):
+        for name, run, share in (("exact", _exact, min(150.0, 0.6 * seconds)), ("refit", _refit, None)):
             t, work = time.monotonic(), pathlib.Path(td) / name
             work.mkdir()
             made, info = run(tris, work / "out.step", share or left() - 5)
@@ -116,7 +124,7 @@ def convert(path: str, units: str = "mm", seconds: float = LOCAL_SECONDS) -> tup
             if made:
                 try:
                     shape = _read(made)
-                    fit, why = _measure(shape, tris)
+                    fit, why = _measure(shape, tris, info.get("sag", (0.0, 0.0)))
                 except Exception as e:  # noqa: BLE001 - an unreadable result is no result
                     why = f"the result could not be read back ({type(e).__name__})"
             tried.append({"converter": name, "result": why or "converted", "seconds": round(time.monotonic() - t, 1)})
@@ -128,7 +136,16 @@ def convert(path: str, units: str = "mm", seconds: float = LOCAL_SECONDS) -> tup
                       "tried": tried, "seconds": round(time.monotonic() - start, 1)}
             if info.get("maybe_round"):
                 report["maybe_round"] = info["maybe_round"]
+            if info.get("sag"):
+                report["mesh_cuts_mm"] = round(info["sag"][0], 2)
+            if info.get("faceted", 0) > 0.005:  # part of it is still the mesh's own flats: a last resort, and said so
+                report["faceted_pct"] = round(100 * info["faceted"], 1)
+                spare = shape, report
+                continue
             return shape, report
+    if spare:
+        spare[1]["seconds"] = round(time.monotonic() - start, 1)
+        return spare
     slow = info.get("stopped") or tried[-1]["result"] in ("ran out of time", "ran out of memory")
     return None, {"error": "this mesh could not be turned into a STEP file that matches it", "tried": tried,
                   "fix": "it needs more than this server allows: run it on your computer with `pip install fabrouter`, then "
@@ -143,8 +160,14 @@ def summary(report: dict) -> str:
     many = {"cylinder": "cylinders", "cone": "cones", "sphere": "spheres", "torus": "ring-shaped"}
     kinds = ", ".join(f"{k} {many.get(name, name) if k > 1 or name == 'torus' else name}" for name, k in report["faces"].items())
     off = max(report["fit"]["corners_mm"], 0.001)
+    rest = report.get("faceted_pct")
+    note = f" About {rest:g}% of the surface could not be recovered and keeps the mesh's own flats." if rest else ""
+    cuts = report.get("mesh_cuts_mm")
+    if cuts:
+        note += (f" The mesh is coarse: between its corners it cuts across the curved faces by up to {cuts:g} mm. The STEP "
+                 "follows the curves, so its volume differs a little from the mesh's.")
     return (f"{report['triangles']} triangles became {n} CAD faces ({kinds}). The corners of the mesh lie within {off:.3f} mm of the "
-            f"new surface, checked at up to {_samples()} points.")
+            f"new surface, checked at up to {_samples()} points.{note}")
 
 
 def _samples() -> int:
@@ -185,7 +208,7 @@ def _signed(tris: np.ndarray) -> float:
     return float(np.einsum("ij,ij->i", tris[:, 0], np.cross(tris[:, 1], tris[:, 2])).sum())
 
 
-def _measure(shape: cq.Shape | None, tris: np.ndarray) -> tuple[dict, str | None]:
+def _measure(shape: cq.Shape | None, tris: np.ndarray, sag: tuple = (0.0, 0.0)) -> tuple[dict, str | None]:
     from fabrouter.stl_step import fit
 
-    return fit.measure(shape, tris) if shape is not None else ({}, "the result is not closed")
+    return fit.measure(shape, tris, sag) if shape is not None else ({}, "the result is not closed")

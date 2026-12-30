@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from fabrouter import cli, mesh, server, stl_step
-from fabrouter.stl_step import fit, solid
+from fabrouter.stl_step import fit, ruled, solid, surfaces
 
 
 def plate():
@@ -58,7 +58,19 @@ def test_the_result_gets_the_same_answers_as_the_original(tmp_path):
     assert a["recommended"] == b["recommended"] and a["processes"] == b["processes"]
 
 
-def test_free_form_goes_to_the_second_converter(tmp_path):
+@pytest.fixture
+def exact_gives_up(monkeypatch):
+    monkeypatch.setattr(stl_step, "_exact", lambda tris, out, seconds: (None, {"refused": "too much free form"}))
+
+
+def test_a_wavy_side_comes_back_as_one_face(tmp_path):
+    part = wavy()
+    shape, r = stl_step.convert(str(stl(tmp_path, part, tol=0.01)), seconds=60)
+    assert r["converter"] == "exact" and len(shape.Faces()) == len(part.val().Faces())
+    assert shape.Volume() == pytest.approx(part.val().Volume(), rel=3e-4)
+
+
+def test_what_the_first_refuses_goes_to_the_second_converter(tmp_path, exact_gives_up):
     part = wavy()
     shape, r = stl_step.convert(str(stl(tmp_path, part, tol=0.01)), seconds=300)
     assert shape is not None, r
@@ -67,13 +79,13 @@ def test_free_form_goes_to_the_second_converter(tmp_path):
     assert r["fit"]["corners_mm"] < 0.05
 
 
-def test_out_of_time_says_what_to_do(tmp_path, monkeypatch):
+def test_out_of_time_says_what_to_do(tmp_path, monkeypatch, exact_gives_up):
     monkeypatch.setattr(stl_step, "_refit", lambda tris, out, seconds: (None, {"refused": "ran out of time"}))
     shape, r = stl_step.convert(str(stl(tmp_path, wavy())), seconds=60)
     assert shape is None and "stl-to-step" in r["fix"] and r["tried"][-1]["result"] == "ran out of time"
 
 
-def test_a_rough_draft_kept_at_the_time_limit_gets_the_same_advice(tmp_path, monkeypatch):
+def test_a_rough_draft_kept_at_the_time_limit_gets_the_same_advice(tmp_path, monkeypatch, exact_gives_up):
     def draft(tris, out, seconds):
         cq.exporters.export(cq.Workplane().box(30, 12, 9), str(out))
         return out, {"stopped": True}
@@ -170,10 +182,11 @@ def test_the_copy_of_refit_never_installs_anything():
     subprocess.run([sys.executable, "-c", code, str(stl_step.REFIT.parent)], check=True, timeout=120)
 
 
-def test_exact_converter_says_no_to_free_form(tmp_path):
-    tris, _ = mesh.read_triangles(str(stl(tmp_path, wavy())))
-    shape, info = solid.convert(np.asarray(tris, float))
-    assert shape is None and "free-form" in info["refused"]
+def test_exact_converter_says_no_to_free_form():
+    x, y = np.meshgrid(np.linspace(0, 40, 12), np.linspace(0, 30, 9), indexing="ij")
+    bumps = np.random.default_rng(1).uniform(-1.2, 1.2, x.shape)  # a rock: nothing goes through these corners
+    shape, info = solid.convert(closed_under(np.stack([x, y, 12 + bumps], -1), 0.0), 30)
+    assert shape is None and "refused" in info
 
 
 def test_converter_page_opens_on_the_converter():
@@ -185,3 +198,280 @@ def test_converter_page_opens_on_the_converter():
     assert "Will your part <em>" not in page.text and "Will your part <em>" in app
     for old, _ in server._STL_PAGE:
         assert old in app, old  # every replacement still finds its text
+
+
+def test_sizes_come_back_exact_not_nearly():
+    """A radius of 5 is 5, not 4.9996: the fit uses the corners at the precision of the file."""
+    from fabrouter.stl_step import surfaces
+
+    rng = np.random.default_rng(3)
+    a = surfaces.unit(np.array([0.3, -0.8, 0.5]))
+    u = surfaces.perp(a)
+    v = np.cross(a, u)
+    t, z = rng.uniform(0, 1.2, 30), rng.uniform(2, 12, 30)
+    ring = np.cos(t)[:, None] * u + np.sin(t)[:, None] * v
+    near = a + np.array([2e-3, 1e-3, 0])
+    c = surfaces.Cylinder([0.02, 0.01, 0], near, 5.01).fit(z[:, None] * a + 5 * ring)
+    assert c.r == pytest.approx(5, abs=1e-6) and abs(c.a @ a) == pytest.approx(1, abs=1e-10)
+    k = surfaces.Cone([0.02, 0.01, 0], near, 0.41).fit(z[:, None] * (a + np.tan(0.4) * ring))
+    assert k.h == pytest.approx(0.4, abs=1e-6) and np.abs(k.p).max() < 1e-5
+
+
+def test_two_nearly_equal_rounds_stay_two(tmp_path):
+    """Rounds whose sizes differ by less than the welding tolerance are not blended into one that fits neither."""
+    part = cq.Workplane().box(40, 40, 6).faces(">Z").workplane().circle(8).extrude(5).faces(">Z").workplane()
+    part = part.circle(7.9996).extrude(5)
+    shape, _ = solid.convert(np.asarray(mesh.read_triangles(str(stl(tmp_path, part, tol=0.001)))[0], float))
+    assert shape is not None
+    r = sorted({round(f._geomAdaptor().Cylinder().Radius(), 4) for f in cq.Shape.cast(shape.wrapped).Faces()
+                if f.geomType() == "CYLINDER"})
+    assert r == [7.9996, 8.0]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the process")
+def test_a_crash_in_the_exact_step_does_not_reach_the_server(tmp_path, monkeypatch):
+    fake = tmp_path / "crashes"
+    fake.write_text("#!/bin/sh\nkill -11 $$\n")
+    fake.chmod(0o755)
+    (tmp_path / "w").mkdir()
+    monkeypatch.setattr(stl_step.sys, "executable", str(fake))
+    made, info = stl_step._exact(np.zeros((4, 3, 3)), tmp_path / "w" / "out.step", 5)
+    assert made is None and info["refused"] == "stopped"
+
+
+def test_a_partly_flat_result_is_the_last_resort_and_says_so(tmp_path, monkeypatch):
+    box = cq.Workplane().box(60, 40, 8)
+
+    def partly(tris, out, seconds):
+        cq.exporters.export(box, str(out))
+        return out, {"faceted": 0.031}
+
+    def whole(tris, out, seconds):
+        cq.exporters.export(box, str(out))
+        return out, {}
+
+    p = str(stl(tmp_path, box))
+    monkeypatch.setattr(stl_step, "_exact", partly)
+    monkeypatch.setattr(stl_step, "_refit", whole)
+    assert stl_step.convert(p)[1]["converter"] == "refit"
+    monkeypatch.setattr(stl_step, "_refit", lambda tris, out, seconds: (None, {"refused": "ran out of time"}))
+    shape, r = stl_step.convert(p)
+    assert shape is not None and r["faceted_pct"] == 3.1 and "3.1%" in stl_step.summary(r)
+
+
+def closed_under(P, base):
+    """Triangles of a grid of points P[i, j], closed off by straight walls down to z = base."""
+    Q = P.copy()
+    Q[:, :, 2] = base
+    n, k = P.shape[:2]
+    out = []
+    for i in range(n - 1):
+        for j in range(k - 1):
+            a, b, c, d = (i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)
+            out += [(P[a], P[b], P[c]), (P[a], P[c], P[d]), (Q[a], Q[c], Q[b]), (Q[a], Q[d], Q[c])]
+    edge = [(i, 0) for i in range(n)] + [(n - 1, j) for j in range(1, k)]
+    edge += [(i, k - 1) for i in range(n - 2, -1, -1)] + [(0, j) for j in range(k - 2, 0, -1)]
+    for a, b in zip(edge, edge[1:] + edge[:1]):
+        out += [(Q[a], Q[b], P[b]), (Q[a], P[b], P[a])]
+    return np.array(out)
+
+
+def blade(u, v):
+    """Straight lines between two curves of degree 3, one twisted against the other."""
+    a = np.stack([60 * u, 6 * u * (1 - u) + 4 * u**3, 20 + 9 * u * (1 - u)], -1)
+    b = np.stack([5 + 50 * u, 30 + 8 * u**2, 26 - 7 * u**2 + 12 * u**3], -1)
+    return a * (1 - v[..., None]) + b * v[..., None]
+
+
+def test_a_lofted_face_is_found_from_a_coarse_mesh():
+    u, v = np.meshgrid(np.linspace(0, 1, 11), np.linspace(0, 1, 6), indexing="ij")
+    m = surfaces.Welded(closed_under(blade(u, v), 0.0))
+    up = m.N[:, 2] > 0.3
+    found = ruled.find(m, up, 1e-5, lambda: True)
+    assert len(found) == 1 and set(found[0][0]) == set(np.where(up)[0])
+    w, z = np.random.default_rng(1).random((2, 200))
+    assert found[0][1].dist(blade(w, z)).max() < 1e-3  # between the corners too, where the mesh is far off
+    assert found[0][1].geom() is not None
+
+
+def test_a_row_of_triangles_between_two_arcs_is_one_face():
+    def arcs(u, v):
+        t = 1.5 * u
+        a = np.stack([40 * np.cos(t), 40 * np.sin(t), 30 + 0 * t], -1)
+        b = np.stack([8 * np.cos(t), 8 * np.sin(t) * 0.8, 60 + 8 * np.sin(t) * 0.6], -1)
+        return a * (1 - v[..., None]) + b * v[..., None]
+
+    grid = np.meshgrid(np.linspace(0, 1, 12), [0.0, 1.0], indexing="ij")
+    P = arcs(*grid)
+    m = surfaces.Welded(closed_under(P, 0.0))
+    top = np.where(np.isin(m.F, [np.abs(m.V - p).sum(1).argmin() for p in P.reshape(-1, 3)]).all(1))[0]
+    sf, _ = ruled.strip(m, top)
+    w, z = np.random.default_rng(1).random((2, 200))
+    assert sf.dist(arcs(w, z)).max() < 1e-4
+    P[4, 1] += [0, 0, 0.05]  # one corner off its arc: no longer that face
+    m = surfaces.Welded(closed_under(P, 0.0))
+    assert ruled.strip(m, top) is None
+
+
+def test_a_coarse_mesh_is_excused_only_as_far_as_it_is_explained():
+    ball = cq.Workplane().sphere(20).val()
+    v, t = ball.tessellate(1.5, 0.6)
+    tris = np.array([p.toTuple() for p in v])[np.array(t)]
+    ball = cq.Workplane().sphere(20).val()  # a new one, not drawn coarsely yet
+    got, why = fit.measure(ball, tris)
+    assert "mm off the mesh" in why or "volume differs" in why
+    assert got["corners_mm"] < 0.011  # the corners are on the ball itself
+    missing = ball.Volume() - abs(fit._volume(tris))
+    assert fit.measure(ball, tris, (got["surface_mm"], missing))[1] is None
+    assert fit.measure(ball, tris, (got["surface_mm"], -missing))[1] is not None
+
+
+def true_volume(shape):
+    """From a fine mesh: the CAD kernel's own figure is off by up to 0.3% for a wall along a closed spline."""
+    v, t = cq.Shape.cast(shape.copy().wrapped).tessellate(0.002, 0.03)
+    x = np.array([p.toTuple() for p in v])[np.array(t)]
+    return np.einsum("ij,ij->i", x[:, 0], np.cross(x[:, 1], x[:, 2])).sum() / 6
+
+
+def rebuilt(shape, tol=0.02):
+    """(the solid made from its mesh, the solid itself)."""
+    s = shape.val() if hasattr(shape, "val") else shape
+    s = cq.Shape.cast(s.copy().wrapped)
+    v, t = s.tessellate(tol, 0.2)
+    got, info = solid.convert(np.array([p.toTuple() for p in v])[np.array(t)], 60)
+    assert got is not None, info
+    return got, s
+
+
+def test_a_wall_along_a_curve_and_its_rounded_edge():
+    part = (
+        cq.Workplane()
+        .moveTo(0, 0)
+        .spline([(15, 6), (32, 2), (50, 9)], includeCurrent=True)
+        .lineTo(50, 40)
+        .lineTo(0, 40)
+        .close()
+        .extrude(12)
+        .faces(">Z")
+        .edges("%BSPLINE")
+        .fillet(2)
+    )
+    got, s = rebuilt(part)
+    assert len(got.Faces()) <= len(s.Faces()) + 4  # not one flat for every triangle
+    assert abs(true_volume(got) / true_volume(s) - 1) < 2e-4
+
+
+@pytest.mark.parametrize("top", ["fillet", "chamfer"])
+def test_what_runs_round_a_closed_outline(top):
+    a = np.linspace(0, 2 * np.pi, 17)[:-1]
+    r = 20 + 2.5 * np.cos(3 * a)
+    part = cq.Workplane().spline([(x * np.cos(t), y) for x, t, y in zip(r, a, r * np.sin(a))], periodic=True).close()
+    part = getattr(part.extrude(10).faces(">Z").edges(), top)(1.5)
+    got, s = rebuilt(part)
+    assert len(got.Faces()) <= 10
+    assert abs(true_volume(got) / true_volume(s) - 1) < 1e-3  # the mesh is 0.55% off: it skips long stretches
+
+
+def test_a_ring_finds_its_own_axis():
+    t, p = np.meshgrid(np.linspace(0, 2, 12), np.linspace(0, 1.5, 7))
+    true = surfaces.Torus([1, 2, 3], [0, 0, 1], 12, 2)
+    rho = 12 + 2 * np.cos(p.ravel())
+    x = np.c_[1 + rho * np.cos(t.ravel()), 2 + rho * np.sin(t.ravel()), 3 + 2 * np.sin(p.ravel())]
+    assert np.abs(true.dist(x)).max() < 1e-9
+    got = surfaces.Torus([1.004, 1.997, 3.002], [0.001, 0, 1], 12.01, 1.99).free_fit(x)
+    assert np.abs(got.dist(x)).max() < 1e-7
+    assert abs(got.R - 12) < 1e-5 and abs(got.r - 2) < 1e-5
+
+
+def test_a_border_does_not_swing_out_where_corners_are_far_apart():
+    """The mesh of a spline wall leaves out corners where it runs nearly straight."""
+    a = np.linspace(0, 2 * np.pi, 17)[:-1]
+    r = 20 + 2.5 * np.cos(3 * a)
+    part = cq.Workplane().spline([(x * np.cos(t), y) for x, t, y in zip(r, a, r * np.sin(a))], periodic=True).close()
+    got, s = rebuilt(part.extrude(10).faces(">Z").edges().fillet(1.5))
+    side = [f for f in s.Faces() if f.geomType() != "PLANE"]
+    for e in got.Edges():
+        for p in e.positions(np.linspace(0.01, 0.99, 40)):
+            if p.z < 0.01:
+                assert min(f.distance(cq.Vertex.makeVertex(*p.toTuple())) for f in side) < 0.02
+
+
+def test_a_long_straight_border_with_tiny_steps_at_its_ends_stays_straight():
+    """A round along an edge: a curve through its few corners swung a millimetre out and took the volume along."""
+    flat = ("plane", np.array([0, 0, 1.0]), np.array([0, 0, 1.0]))
+    side = surfaces.Cylinder([0, 0, 0], [1, 0, 0], 1)
+    x, w = np.array([-0.25, -0.12, 0, 100, 100.12, 100.25]), np.array([0.012, 0.003, 0, 0, 0.003, 0.012])
+    X = np.c_[x, w, np.sqrt(1 - w**2)]
+    for Y in (X, X[2:], X[1:4]):
+        Q = solid._denser(Y, False, flat, side, 0.005)
+        e = cq.Edge.makeSpline([cq.Vector(*q) for q in Q])
+        away = np.array([e.positionAt(z).toTuple() for z in np.linspace(0, 1, 200)])
+        assert np.hypot(away[:, 1], away[:, 2] - 1).max() < 0.02
+
+
+def test_a_bent_pipe_is_still_valid_once_saved(tmp_path):
+    """Its bend, one face all the way round, must not open up in the file."""
+    bend = cq.Workplane("XZ").center(7.5, 0).circle(5).revolve(90, (-7.5, 0), (-7.5, 1))
+    part = bend.union(cq.Workplane("XZ").center(7.5, 0).circle(5).extrude(12))
+    got, report = stl_step.convert(str(stl(tmp_path, part, tol=0.005)), "mm", 80)
+    assert got is not None and report["converter"] == "exact", report
+    assert solid._saved(got).isValid()
+    assert got.Volume() == pytest.approx(part.val().Volume(), rel=1e-3)
+
+
+@pytest.mark.parametrize("tol, angle", [(0.05, 0.3), (0.01, 0.15), (0.01, 0.1)])
+def test_bent_pipes_come_back_face_for_face(tol, angle):
+    """Nothing but the straight parts tells where a bend turns; its sides are one flat strip from end to end."""
+    way = cq.Workplane("XZ").lineTo(0, 20).radiusArc((10, 30), 10).lineTo(30, 30).radiusArc((40, 20), 10).lineTo(40, 5)
+    pipe = cq.Workplane().circle(4).circle(3).sweep(way)
+    elbow = cq.Workplane("XZ").center(12, 0).circle(5).circle(4).revolve(90, (-12, 0), (-12, 1))
+    for part in (pipe, elbow):
+        s = cq.Shape.cast(part.val().copy().wrapped)
+        v, t = s.tessellate(tol, angle)
+        got, info = solid.convert(np.array([p.toTuple() for p in v])[np.array(t)].astype(np.float32).astype(float), 60)
+        assert got is not None, info
+        assert sorted(f.geomType() for f in got.Faces()) == sorted(f.geomType() for f in s.Faces())
+        assert got.Volume() == pytest.approx(s.Volume(), rel=1e-4)
+
+
+def test_a_flat_across_two_diameters_stays_flat():
+    """All its corners lie on the two round faces next to it, as those of a strip of a round face do."""
+    shaft = cq.Workplane().circle(5).extrude(20).faces(">Z").workplane().circle(4).extrude(15)
+    got, s = rebuilt(shaft.cut(cq.Workplane().box(20, 20, 60).translate((13.5, 0, 20))))
+    assert len(got.Faces()) == len(s.Faces())
+
+
+def test_quick_and_slow_ways_to_a_point_on_a_patch_agree():
+    from fabrouter.stl_step import patches
+
+    rng = np.random.default_rng(3)
+    k = np.r_[[0.0] * 4, 0.3, 0.55, [1.0] * 4]
+    s = patches.Free(k, k, rng.normal(size=(6, 6, 3)), rng.random((50, 2)), np.arange(48).reshape(-1, 3))
+    uv = rng.random((40, 2))
+    for way in ((0, 0), (1, 0), (0, 1)):
+        a, b = (patches._basis(k, uv[:, i], way[i]).toarray() for i in (0, 1))
+        slow = np.einsum("ni,nj,ijk->nk", a, b, s.C)
+        assert np.abs(s._all(uv, [way])[0] - slow).max() < 1e-9
+
+
+def test_a_coarse_ball_with_flats_and_a_hole(tmp_path):
+    ball = cq.Workplane().sphere(12).intersect(cq.Workplane().box(40, 40, 16))
+    part = ball.cut(cq.Workplane().circle(4).extrude(40, both=True))
+    for tol, angle in ((0.1, 0.3), (0.01, 0.12)):  # one mesh is 1.5% short of the ball, the other fine
+        path = tmp_path / f"ball{tol}.stl"
+        cq.exporters.export(part, str(path), tolerance=tol, angularTolerance=angle)
+        got, report = stl_step.convert(str(path), "mm", 60)
+        assert got is not None, report
+        assert len(got.Faces()) == 4
+        assert abs(got.Volume() / part.val().Volume() - 1) < 1e-4
+
+
+def test_round_faces_draw_at_every_fineness(tmp_path):
+    part = cq.Workplane().circle(30).extrude(6).faces(">Z").workplane().circle(14).extrude(20)
+    part = part.faces(">Z").workplane().hole(18).faces(">Z").edges().chamfer(1)
+    got, _ = stl_step.convert(stl(tmp_path, part, tol=0.05), "mm", 60)
+    out = tmp_path / "out.step"
+    cq.exporters.export(cq.Workplane(obj=got), str(out))
+    faces = cq.importers.importStep(str(out)).faces().vals()
+    assert any(f.geomType() == "CONE" for f in faces)
+    assert all(fit.draws(f) for f in faces)

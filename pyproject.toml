@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fabrouter"
-version = "0.3.30"
+version = "0.3.31"
 description = "Check if a part can be made and roughly what it costs: CNC machining, 3D printing, sheet metal. DFM checks, STEP and STL, shop drawings, quote packs. An MCP server for AI agents."
 readme = "README.md"
 license = "Apache-2.0"
