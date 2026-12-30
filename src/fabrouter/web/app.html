@@ -102,7 +102,7 @@
   .readme pre { margin:12px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
   .privacy { font-size:12.5px; color:var(--mute); margin:22px 2px 0; }
 
-  #status { min-height:24px; }
+  #status { min-height:24px; scroll-margin-top:16px; }
   .working { display:flex; gap:14px; align-items:center; padding:22px 0; font-family:var(--mono); font-size:14px; border-top:1px solid var(--line); }
   .working .bar { flex:1; height:2px; background:var(--line); overflow:hidden; position:relative; }
   .working .bar::after { content:""; position:absolute; inset:0 auto 0 0; width:30%; background:var(--accent); animation:slide 1.3s var(--ease) infinite; }
@@ -110,7 +110,7 @@
   .err { border:1.5px solid var(--accent); background:#fff; padding:14px 16px; margin:16px 0; }
 
   /* Results: one traveller sheet per part. */
-  .results { padding-bottom:40px; }
+  .results { padding-bottom:40px; scroll-margin-top:16px; }
   .order { display:grid; grid-template-columns: repeat(4, minmax(0,1fr)); border:1.5px solid var(--ink); background:var(--sheet); margin:8px 0 30px; }
   .order > div { padding:14px 16px; }
   .order > div + div { border-left:1.5px solid var(--ink); }
@@ -762,9 +762,13 @@
   }
 
   // ---- run
+  // Progress and results sit below the form and the samples, out of sight: bring them up.
+  const bringUp = (sel) => $(sel).scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"});
+
   function working(text) {
     const t0 = Date.now();
     $("#status").innerHTML = `<div class="working"><span id="wtext">${esc(text)}</span><div class="bar"></div><span id="wsec">0 s</span></div>`;
+    bringUp("#status");
     const iv = setInterval(() => { const s = $("#wsec"); if (s) s.textContent = `${Math.round((Date.now() - t0) / 1000)} s`; }, 1000);
     return {set: (t) => { const w = $("#wtext"); if (w) w.textContent = t; }, done: () => { clearInterval(iv); $("#status").innerHTML = ""; }};
   }
@@ -822,7 +826,7 @@
     try {
       const r = await rpc("stl_to_step", {stl_base64: stepB64, name, ...(units && {units})});
       if (r.error) {
-        $("#results").innerHTML = `<div class="err"><strong>No STEP file for this one.</strong> ${esc(r.error)}. ${esc(r.fix)}.
+        $("#results").innerHTML = `<div class="err"><strong>No STEP file for this one.</strong> ${[r.error, r.fix].map((t) => esc(t[0].toUpperCase() + t.slice(1))).join(". ")}.
           ${/units/.test(r.fix) ? `<div class="files" style="margin-top:12px">${[["m", "Metres"], ["inch", "Inches"], ["cm", "Centimetres"]].map(([u, t]) => `<button type="button" data-units="${u}">${t}</button>`).join(" ")}</div>` : ""}</div>`;
         document.querySelectorAll("[data-units]").forEach((b) => b.addEventListener("click", () => convert(b.dataset.units)));
         return;
@@ -831,9 +835,10 @@
       const url = r.files.step;
       $("#results").innerHTML = `<section class="readme"><h2>Your STEP file is ready</h2>
         <p style="margin:0 0 10px">${esc(r.summary)}</p>
+        <div class="files" style="margin-bottom:14px"><a class="primary" href="${esc(url)}" download>Download STEP</a> <button type="button" id="step-check">Check, draw and price it</button></div>
         <img id="step-pic" alt="Six views of the new STEP file" hidden style="width:100%;height:auto;border:1px solid var(--line);background:#fff">
-        <p class="small muted" style="margin:10px 0 14px">${esc(r.size_mm.map((x) => Number(x).toFixed(1)).join(" × "))} mm. ${(r.notes || []).map(esc).join(" ")}</p>
-        <div class="files"><a class="primary" href="${esc(url)}" download>Download STEP</a> <button type="button" id="step-check">Check, draw and price it</button></div></section>`;
+        <p class="small muted" style="margin:10px 0 0">${esc(r.size_mm.map((x) => Number(x).toFixed(1)).join(" × "))} mm. ${(r.notes || []).map(esc).join(" ")}</p>
+        </section>`;
       rpc("render_views", {step_url: url, name}).then((v) => {  // a picture, when it comes: the file is already there
         const pic = $("#step-pic"), src = v.files && v.files.views_png;
         if (pic && src) { pic.src = src; pic.hidden = false; }
@@ -846,7 +851,7 @@
     } catch (err) {
       $("#results").innerHTML = `<div class="err"><strong>Could not convert this file.</strong> ${esc(err.message)}</div>`;
     } finally {
-      clearTimeout(slow); w.done(); hit("convert", {src: "file", ok});
+      clearTimeout(slow); w.done(); bringUp("#results"); hit("convert", {src: "file", ok});
       busy = false; go.disabled = !(stepB64 || project); toStep.disabled = false;
     }
   }
@@ -1134,7 +1139,7 @@
         out.innerHTML = `<p>${esc(err.message)}</p>`;
       }
     }));
-    $("#results").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"});
+    bringUp("#results");
   }
 
   function hwTable(items, withUsedBy) {
