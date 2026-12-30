@@ -9,7 +9,7 @@ description: >-
 license: Apache-2.0
 metadata:
   author: VBOT Technologies
-  version: "0.3.29"
+  version: "0.3.30"
 ---
 
 # Designing parts that pass FabRouter's checks
