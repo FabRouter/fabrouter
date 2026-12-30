@@ -15,7 +15,7 @@ bundles FabRouter's agent skills with the hosted server.
 ```
 src/fabrouter/
   server.py        MCP tools (FastMCP); `main()` serves stdio or --http
-  cli.py           the `fabrouter` command: add/remove -> install.py, ci -> ci.py, anything else -> server.main
+  cli.py           the `fabrouter` command: add/remove -> install.py, ci -> ci.py, stl-to-step -> stl_step, anything else -> server.main
   ci.py            `fabrouter ci`: what a change did to a repository's parts, as a report
   install.py       `fabrouter add/remove --client X`: writes agents' MCP configs (no heavy imports)
   checker.py       per-process rules (PROCESS_RULES) and the full check
@@ -27,6 +27,8 @@ src/fabrouter/
   callouts.py      threads, fits, single-feature tolerances
   circles.py       full circles, whole or split into arcs (holes from other CAD kernels)
   mesh.py          STL/3MF meshes as solids for the 3D-printing checks (numpy wall rays)
+  stl_step/        STL/3MF to STEP: surfaces.py + solid.py (exact), then vendored Refit; fit.py measures every result
+  _vendor/         third-party code, unchanged except where its README says so (Refit, MIT)
   parts/           templates: DEFAULTS, META, make(), rule checks
   makers.json      makers directory (public, sourced info only)
 tests/             pytest; tests/test_docs.py keeps README/llms.txt/server.json in step with the code

@@ -2,3 +2,6 @@ FabRouter
 Copyright 2026 Virat Kota and FabRouter contributors
 
 Licensed under the Apache License, Version 2.0.
+
+This product includes Refit (https://github.com/boromyr/STL2STEP), copyright 2026 boromyr, under the MIT
+License: see src/fabrouter/_vendor/refit_stl/LICENSE.

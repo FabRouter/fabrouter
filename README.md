@@ -12,6 +12,7 @@
 FabRouter gives AI agents (Claude Code, Grok Build (formerly Cursor), Codex, ChatGPT and others) what they need to turn a prompt into a real part:
 
 - **Build from your agent's own code**: CadQuery or build123d scripts become STEP, STL and a PDF drawing in one call.
+- **Turn an STL into real CAD**: a STEP file with flat faces, holes and fillets instead of triangles, measured against the mesh before you get it. [In the browser](https://fabrouter.vbottechnologies.com/stl-to-step), from an agent, or `fabrouter stl-to-step part.stl`.
 - **Check a quote you already have**: paste a shop's price and FabRouter says whether it is low, in range or high for that part, what explains it, and what to ask the shop.
 - **Stop paying for tolerances you don't need**: FabRouter says which holes need a fit or thread class and which a general ISO 2768 tolerance covers, and what a blanket tight tolerance adds to the price.
 - **Send the whole design**: an assembly STEP from any CAD tool is split into its parts (identical copies counted), then every part is checked and priced in one plan.
@@ -160,6 +161,7 @@ The hosted server does not run code. It makes new parts from the templates, or f
 | `make_drawing` | Dimensioned PDF shop drawing for any STEP |
 | `check_quote` | Is a shop's quote fair? Compares it with the cost model for the same part and explains the gap, with questions to ask the shop |
 | `suggest_tolerances` | Which features need a tight tolerance and which a general one covers: ISO 2768 class, thread and fit callouts per hole, and what a blanket tight tolerance adds to the price |
+| `stl_to_step` | Only have an STL or 3MF? Rebuilds a STEP solid with real flat faces, holes and fillets, measured against the mesh before you get it. Also `fabrouter stl-to-step part.stl` in a terminal, or [in the browser](https://fabrouter.vbottechnologies.com/stl-to-step). Works best on meshes exported from CAD, not scans |
 | `split_assembly` | One STEP per distinct part from an assembly or multi-body export, identical copies merged into a quantity, ready for `plan_project` |
 | `request_order` | Not on the hosted server yet. India only: send the quote pack to the FabRouter order desk. The buyer confirms by email before any shop sees it; quotes come back by email with a link to accept and pay |
 | `order_status` | Not on the hosted server yet. Where a `request_order` order stands, with any quotes received |

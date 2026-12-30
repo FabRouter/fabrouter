@@ -192,7 +192,7 @@ HOSTED_INSTRUCTIONS = (
     "a template (call list_templates first and read each template's limitations); for a part no template covers, "
     "describe it with custom_part (a profile extruded or revolved, bosses, fillets, then features: plain numbers, "
     "no code); or send a STEP file the user has (step_base64, max 3 MB, or step_url for a file in a public GitHub "
-    "repository). To add a hole, slot or rectangular cutout/pocket a template does not have "
+    "repository). If the user only has an STL, stl_to_step rebuilds a STEP from it. To add a hole, slot or rectangular cutout/pocket a template does not have "
     "(e.g. a slot in a plate), use design_part's/plan_project's `features` argument (a `mount` feature places the "
     "real holes of a motor, fan, bearing, extrusion or Raspberry Pi: list_standard_parts), or call edit_part on a "
     "STEP -- no code runs either way. Files come back as URLs; pass a returned STEP URL back as step_url. For "
@@ -248,6 +248,8 @@ _NEXT = {
                               "pack (sends nothing).",
     "make_drawing": lambda: "Send the PDF with the STEP: find_makers lists shops, request_quotes prepares the "
                             "messages (sends nothing).",
+    "stl_to_step": lambda: f"Now it can be machined, not only printed: {_file_ref()} to compare_processes for the cheapest "
+                           "way to make it, or to make_drawing for a shop drawing.",
     "find_makers": lambda: "request_quotes prepares a quote pack and a drafted message for each maker (sends "
                            "nothing). Confirm price, lead time and tolerances with the shop.",
 }
@@ -329,6 +331,8 @@ def start_here() -> dict:
         else "local: reads files by path and can run CadQuery/build123d code (build_part)",
         start_with={
             "the user has a STEP file, or a link to one on GitHub (pass it as step_url)": "compare_processes (cheapest way to make it), or check_part for one process",
+            "the user only has an STL or 3MF and needs CAD (to edit it, machine it or draw it)": "stl_to_step, then use "
+                                                                                                "the STEP it returns",
             "the user wants a new part": make_new,
             "the part mounts a motor, fan, bearing, extrusion or board": "list_standard_parts, then a `mount` "
                                                                          "feature: real hole patterns, not guesses",
@@ -1046,7 +1050,8 @@ def _import_step(path: str, allow_mesh: bool = False) -> tuple[cq.Shape | None, 
     if kind in ("stl", "3mf"):
         if not allow_mesh:
             return None, {"error": f"this tool needs a STEP file, not a {kind.upper()} mesh",
-                          "fix": f"export the part as STEP, or use {MESH_TOOLS} (they take STL/3MF for 3D printing)"}
+                          "fix": "call stl_to_step first and use the STEP it returns, or export the part as STEP; for 3D "
+                                 f"printing, {MESH_TOOLS} take the mesh as it is"}
         return mesh.load(path)
     try:
         shapes = [o for o in cq.importers.importStep(path).vals() if isinstance(o, cq.Shape)]
@@ -2479,6 +2484,73 @@ def split_assembly(
     return dict(summary=summary, parts=r["parts"], plan_project_parts=plan, bought_parts=bought)
 
 
+@server.tool(title='Turn an STL into a STEP file', annotations=_hints('Turn an STL into a STEP file', read_only=False, idempotent=True))
+@_guided
+def stl_to_step(
+    stl_path: Annotated[str | None, Field(description="Path to an STL or 3MF file on this machine (local server "
+                                                      "only). Give this, stl_base64 or stl_url.")] = None,
+    stl_base64: Annotated[str | None, Field(description="The STL or 3MF file's bytes, base64-encoded (max 3 MB).")] = None,
+    stl_url: Annotated[str | None, Field(description="A link to an STL or 3MF file in a public GitHub repository "
+                                                     "(github.com/owner/repo/blob/branch/part.stl, max 3 MB).")] = None,
+    units: Annotated[str, Field(description="Units the mesh was saved in: mm (default), cm, m or inch. An STL file "
+                                            "does not say.")] = "mm",
+    name: PartName = "part",
+    out_dir: OutDir = None,
+) -> dict:
+    """Use when the user only has a mesh (STL or 3MF) and needs CAD: to edit it, to machine it, or to get a drawing.
+    Rebuilds a STEP solid with real flat faces, cylinders, cones and fillets instead of thousands of triangles, reads
+    it back and measures it against the mesh; a result that does not match is refused, never handed over. Works best
+    on meshes exported from CAD; scans and sculpted shapes usually can't be converted. Simple parts take seconds,
+    free-form ones a minute or more. Not needed for 3D printing: check_part and plan_project take the STL as it is."""
+    from fabrouter import stl_step
+
+    n = _safe_name(name)
+    with tempfile.TemporaryDirectory(prefix="fabrouter_stl_in_") as td:
+        src = pathlib.Path(td) / "in.stl"
+        if stl_url or (stl_path and github.is_github(stl_path)):
+            link = str(stl_url or stl_path)
+            if not github.is_github(link):
+                return {"error": "stl_url must link to a file in a public GitHub repository",
+                        "fix": "send the file itself as stl_base64 (max 3 MB)"}
+            data, err = github.fetch(link, MAX_STEP_BYTES)
+            if data is None:
+                return err or {"error": "could not read that file"}
+            src.write_bytes(data)
+        elif stl_base64:
+            try:
+                data = base64.b64decode(stl_base64, validate=True)
+            except (binascii.Error, ValueError):
+                return {"error": "stl_base64 is not valid base64"}
+            if len(data) > MAX_STEP_BYTES:
+                return {"error": "STL file too large (max 3 MB)",
+                        "fix": "run it on your own computer: pip install fabrouter, then `fabrouter stl-to-step part.stl`"}
+            src.write_bytes(data)
+        elif stl_path and not HOSTED["on"]:
+            src = pathlib.Path(stl_path).expanduser()
+            if not src.is_file():
+                return {"error": f"no such file: {stl_path}"}
+        else:
+            return {"error": "the hosted server cannot read local paths" if stl_path else "no STL file given",
+                    "fix": "send the file as stl_base64 (base64 of the .stl bytes, max 3 MB), or stl_url for a file in a "
+                           "public GitHub repository"}
+        shape, r = stl_step.convert(str(src), units, stl_step.HOSTED_SECONDS if HOSTED["on"] else stl_step.LOCAL_SECONDS)
+    if shape is None:
+        return r
+    out, file_id = _out_dir(out_dir)
+    step = out / f"{n}.step"
+    exporters.export(cq.Workplane(obj=shape), str(step))
+    r["summary"] = stl_step.summary(r)
+    r["files"] = _publish({"step": str(step)}, file_id)
+    notes = ["Rebuilt from the mesh, so it has the mesh's shape but not the original's sketches, threads or tolerances."]
+    if r.get("maybe_round"):
+        notes.append(f"{r['maybe_round']} narrow flat faces sit evenly round an axis: the mesh may have flattened what was "
+                     "round. Compare them with the original part.")
+    if r["bodies"] > 1:
+        notes.append(f"The mesh holds {r['bodies']} separate bodies: split_assembly writes one STEP for each.")
+    r["notes"] = notes
+    return r
+
+
 @server.tool(title='Make a PDF shop drawing', annotations=_hints('Make a PDF shop drawing', read_only=False, idempotent=True))
 @_guided
 def make_drawing(
@@ -3013,10 +3085,37 @@ async def healthz(request: Request) -> Response:
 _WEB_APP = pathlib.Path(__file__).with_name("web") / "app.html"
 
 
+# /stl-to-step is the same page, opening on the converter
+_STL_PAGE = (
+    ("<title>FabRouter: check, draw and price a part for free</title>",
+     "<title>STL to STEP converter: free, no sign-up | FabRouter</title>"),
+    ('<meta name="description" content="Drop a STEP, STL or 3MF file and get',
+     '<meta name="description" content="Turn an STL or 3MF into a STEP file with real flat faces, holes and fillets, '
+     'measured against your mesh before you get it. Then get'),
+    ('content="FabRouter: will your part get made?"', 'content="STL to STEP converter: free, no sign-up"'),
+    ('content="Drop a STEP, STL or 3MF file: ', 'content="A STEP file with real faces, measured against your mesh. Plus '),
+    ("<h1>Will your part <em>get made?</em></h1>", "<h1>STL in, <em>real CAD out.</em></h1>"),
+    ("Drop a STEP file from any CAD tool, or the STL of a 3D print. In about a minute you get what a shop would tell you "
+     "after a week of emails, before you send anything to anyone.",
+     "Drop an STL or 3MF. You get a STEP file with real flat faces, holes and fillets that any CAD program can edit, "
+     "measured against your mesh before you download it. If it doesn't match, we say so instead."),
+    ("<strong>Drop a STEP, STL or 3MF file here</strong>", "<strong>Drop an STL or 3MF file here</strong>"),
+    ("up to 3 MB · STEP can be a single part or a whole assembly · or a saved project file",
+     "up to 3 MB · meshes exported from CAD work best, scans usually don't"),
+    # here converting is the main button and checking the other one
+    ('class="alt" id="to-step" hidden>', 'id="to-step" hidden style="order:2">'),
+    ('<button type="submit" id="go" disabled>', '<button type="submit" class="alt" id="go" disabled>'),
+)
+
+
+@server.custom_route("/stl-to-step", methods=["GET"])
 @server.custom_route("/app", methods=["GET"])
 async def web_app(request: Request) -> Response:
     """The free web app: a page that calls this server's own tools over /mcp, for people without an MCP client."""
     page = _WEB_APP.read_text(encoding="utf-8")
+    if request.scope.get("path") == "/stl-to-step":
+        for old, new in _STL_PAGE:
+            page = page.replace(old, new, 1)
     if HOSTED.get("orders"):
         page = page.replace("const ORDERS = false;", "const ORDERS = true;", 1)
     return Response(page, media_type="text/html; charset=utf-8",
@@ -3024,7 +3123,7 @@ async def web_app(request: Request) -> Response:
                              "Referrer-Policy": "strict-origin-when-cross-origin"})
 
 
-_HIT_KINDS = {"view", "build", "share", "order", "useful", "compare", "keep"}
+_HIT_KINDS = {"view", "build", "share", "order", "useful", "compare", "keep", "convert"}
 # why a result was not useful: a fixed list, never free text, so nothing a visitor writes reaches the log
 _HIT_WHY = {"price", "check", "missing", "confusing", "other"}
 _HIT_SOURCES = {"file", "sample", "make", "project", "github"}
