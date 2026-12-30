@@ -86,6 +86,7 @@ def test_tubes_and_thick_plate_are_not_laser_sheet(tmp_path):
     tube = cq.Workplane().rect(20, 20).rect(16, 16).extrude(200).val()
     assert codes(tube, "laser_cut_bend").get("CLOSED_SECTION") == "error"
     assert "SHEET_THICK" not in codes(cq.Workplane().box(100, 60, 8).val(), "laser_cut_bend")
+    assert "SHEET_THICK" not in codes(cq.Workplane().box(100, 60, 8.0000001).val(), "laser_cut_bend")
     assert codes(cq.Workplane().box(100, 60, 12).val(), "laser_cut_bend").get("SHEET_THICK") == "warning"
     assert "error" in codes(cq.Workplane().box(400, 300, 25).val(), "laser_cut_bend").values()
     for t in ("sheet_flange_plate", "motor_plate"):

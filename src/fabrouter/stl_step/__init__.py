@@ -63,7 +63,7 @@ def _refit(tris: np.ndarray, out: pathlib.Path, seconds: float) -> tuple[pathlib
             os.killpg(p.pid, signal.SIGKILL)
         p.communicate()
         first = work / "temp" / f"{out.stem}_pass1.step"  # its first full result, kept while it looks for a better one
-        return (first, {}) if first.is_file() else (None, {"refused": "ran out of time"})
+        return (first, {"stopped": True}) if first.is_file() else (None, {"refused": "ran out of time"})
     if out.is_file():
         return out, {}
     if p.returncode == -9:
@@ -129,7 +129,7 @@ def convert(path: str, units: str = "mm", seconds: float = LOCAL_SECONDS) -> tup
             if info.get("maybe_round"):
                 report["maybe_round"] = info["maybe_round"]
             return shape, report
-    slow = tried[-1]["result"] in ("ran out of time", "ran out of memory")
+    slow = info.get("stopped") or tried[-1]["result"] in ("ran out of time", "ran out of memory")
     return None, {"error": "this mesh could not be turned into a STEP file that matches it", "tried": tried,
                   "fix": "it needs more than this server allows: run it on your computer with `pip install fabrouter`, then "
                          "`fabrouter stl-to-step part.stl`" if slow and seconds < LOCAL_SECONDS else

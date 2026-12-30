@@ -73,6 +73,16 @@ def test_out_of_time_says_what_to_do(tmp_path, monkeypatch):
     assert shape is None and "stl-to-step" in r["fix"] and r["tried"][-1]["result"] == "ran out of time"
 
 
+def test_a_rough_draft_kept_at_the_time_limit_gets_the_same_advice(tmp_path, monkeypatch):
+    def draft(tris, out, seconds):
+        cq.exporters.export(cq.Workplane().box(30, 12, 9), str(out))
+        return out, {"stopped": True}
+
+    monkeypatch.setattr(stl_step, "_refit", draft)
+    shape, r = stl_step.convert(str(stl(tmp_path, wavy())), seconds=60)
+    assert shape is None and "mm off" in r["tried"][-1]["result"] and "stl-to-step" in r["fix"]
+
+
 def test_a_slow_run_is_really_stopped(tmp_path):
     out = tmp_path / "w" / "out.step"
     out.parent.mkdir()

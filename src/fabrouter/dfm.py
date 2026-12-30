@@ -949,6 +949,7 @@ def sheet_form(shape: cq.Shape, t: float | None) -> list[dict]:
             )
             break
     if t:
+        t = round(t, 3)  # an 8 mm plate can measure 8.0000001
         if t > 20:
             out.append(
                 dict(
