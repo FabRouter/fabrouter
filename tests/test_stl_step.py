@@ -441,6 +441,17 @@ def test_a_flat_across_two_diameters_stays_flat():
     assert len(got.Faces()) == len(s.Faces())
 
 
+def test_the_step_of_a_curve_fit_is_not_made_of_rounding():
+    """More points than unknowns and next to no damping: the plain equations have no answer there, only noise, which
+    differed between processors, and so did the faces found."""
+    r = np.random.default_rng(1)
+    for _ in range(20):
+        J = r.normal(size=(40, 9)) @ np.diag(np.logspace(0, -5, 9))
+        off = r.normal(size=40)
+        right = np.linalg.lstsq(J, off, rcond=None)[0]
+        assert np.abs(ruled._stepper(J, off)(1e-16) - right).max() < 1e-3 * np.abs(right).max()
+
+
 def test_quick_and_slow_ways_to_a_point_on_a_patch_agree():
     from fabrouter.stl_step import patches
 

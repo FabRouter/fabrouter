@@ -65,16 +65,22 @@ def _slopes(n, u, v, N):
     )
 
 
+def _stepper(J, r):
+    """The smallest step x with J x = r, for a damping: J' (J J' + damping)^-1 r. Taken from J itself: J J' has no inverse
+    here (many descriptions fit), and with next to no damping its answer is rounding, another one on every processor."""
+    U, s, W = np.linalg.svd(J, full_matrices=False)
+    c, k = U.T @ r, (s @ s) / len(J)
+    return lambda lam: (c * s / (s * s + lam * k + 1e-300)) @ W
+
+
 def _solve(A, B, X, u, v, steps, goal):
     """Move the control points until the surface passes through X (as little as possible: many descriptions fit)."""
     n, lam, slow = len(A) - 1, 1e-4, 0
     u, v, N, r = _foot(A, B, X, u, v)
     for _ in range(steps):
-        J = _slopes(n, u, v, N)
-        H = J @ J.T
-        k = np.trace(H) / len(H)
+        step = _stepper(_slopes(n, u, v, N), r)
         for _ in range(12):
-            st = (J.T @ np.linalg.solve(H + lam * k * np.eye(len(H)), r)).reshape(2, n + 1, 3)
+            st = step(lam).reshape(2, n + 1, 3)
             new = _foot(A + st[0], B + st[1], X, u, v)
             if new[3] @ new[3] < r @ r:
                 break
@@ -106,14 +112,16 @@ def _starts(X, uv, n=3, turns=24):
 
 
 def _fit(X, uv, goal, left, tries=4):
-    """(A, B, u, v, corners to spare) of a surface through all the corners X to within `goal`; or None."""
+    """(A, B, u, v, corners to spare) of a surface through all the corners X to within `goal`, the simplest one that any
+    of the first guesses leads to; or None."""
+    best, top = None, TOP
     if np.linalg.svd(X - X.mean(0), compute_uv=False)[2] < 0.01:
         return None  # flat
     try:
         for _, A, B, u, v in _starts(X, uv)[:tries]:
-            for n in range(len(A) - 1, TOP + 1):
+            for n in range(len(A) - 1, top + 1):
                 if not left():
-                    return None
+                    return best
                 if n > len(A) - 1:
                     A, B = _raise(A), _raise(B)
                 A, B, u, v, N, r = _solve(A, B, X, u, v, 30 if n < TOP else 60, goal)
@@ -122,13 +130,13 @@ def _fit(X, uv, goal, left, tries=4):
                     s = np.linalg.svd(_slopes(n, u, v, N), compute_uv=False)
                     spare = len(X) - int((s > 1e-5 * s[0]).sum())
                     if spare >= 14:
-                        return A, B, u, v, spare
+                        best, top = (A, B, u, v, spare), n - 1
                     break
                 if off > {3: 4e-4, 4: 2.5e-4, 5: 2e-5}.get(n, 0) * np.ptp(X, axis=0).max():
                     break
     except np.linalg.LinAlgError:
         pass
-    return None
+    return best
 
 
 class Ruled(Free):
@@ -406,11 +414,9 @@ def _curve(P, goal, top=TOP, least_spare=4):
             w, N, r, b = foot(C, u)
             lam, was = 1e-4, np.inf
             for turn in range(12 * (n - 1)):
-                J = (b[:, :, None] * N[:, None, :]).reshape(len(P), -1)
-                H = J @ J.T
-                k = np.trace(H) / len(H)
+                move = _stepper((b[:, :, None] * N[:, None, :]).reshape(len(P), -1), r)
                 for _ in range(8):
-                    new = C + (J.T @ np.linalg.solve(H + lam * k * np.eye(len(H)), r)).reshape(-1, 2)
+                    new = C + move(lam).reshape(-1, 2)
                     got = foot(new, w)
                     if got[2] @ got[2] < r @ r:
                         break

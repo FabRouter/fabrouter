@@ -51,6 +51,7 @@ def _exact(tris: np.ndarray, out: pathlib.Path, seconds: float) -> tuple[pathlib
     src = out.parent / "in.npy"
     np.save(src, tris)
     env = {**os.environ, "PYTHONPATH": str(pathlib.Path(__file__).resolve().parents[2]), "PYTHONUTF8": "1"}
+    env["OPENBLAS_NUM_THREADS"] = "1"  # its matrices are small, and every thread counts against its time
     cmd = [sys.executable, "-m", "fabrouter.stl_step.solid", str(src), str(out), str(seconds)]
     code, log = _run(cmd, out.parent, 1.4 * seconds + 5, env)  # its search has the time given, its building the rest
     if code is None:
