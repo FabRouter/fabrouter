@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "fabrouter"
-version = "0.3.28"
-description = "Your agent designs it. FabRouter makes it shop-ready. Open part templates, manufacturability checks and an MCP connector for AI agents."
+version = "0.3.29"
+description = "Check if a part can be made and roughly what it costs: CNC machining, 3D printing, sheet metal. DFM checks, STEP and STL, shop drawings, quote packs. An MCP server for AI agents."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
 authors = [{ name = "FabRouter contributors" }]
-keywords = ["mcp", "cad", "cadquery", "manufacturing", "cnc", "sheet-metal", "3d-printing", "agents"]
+keywords = ["mcp", "cad", "cadquery", "manufacturing", "cnc", "sheet-metal", "3d-printing", "agents", "dfm", "machining", "quote", "cost-estimation", "step", "stl", "injection-molding"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",

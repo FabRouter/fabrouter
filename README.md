@@ -3,7 +3,7 @@
 
 [![FabRouter MCP server](https://glama.ai/mcp/servers/FabRouter/fabrouter/badges/score.svg)](https://glama.ai/mcp/servers/FabRouter/fabrouter)
 
-**Your agent designs it. FabRouter makes it shop-ready.**
+**Your agent designs it. FabRouter makes it shop-ready.** Find out if a part can be CNC machined, 3D printed or cut from sheet metal, what to fix, roughly what it costs and who can make it.
 
 ![You ask your AI agent for 10 motor plates and 40 standoffs; FabRouter designs the plate, checks it for laser cutting, and prices the whole order](https://raw.githubusercontent.com/FabRouter/fabrouter/main/docs/images/demo.gif)
 
