@@ -232,7 +232,7 @@ def main() -> None:
     (root / "any" / "project" / "index.html").write_text(text, encoding="utf-8")
     entries = "".join(f"<url><loc>{SITE}/projects/{u}</loc><lastmod>{d or last}</lastmod></url>\n" for u, d in urls)
     (site / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-                                      f"<url><loc>{SITE}/app</loc></url>\n{entries}</urlset>\n", encoding="utf-8")
+                                      f"<url><loc>{SITE}/app</loc></url>\n<url><loc>{SITE}/stl-to-step</loc></url>\n{entries}</urlset>\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

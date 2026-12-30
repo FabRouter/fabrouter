@@ -87,7 +87,8 @@ Either FabRouter transport works with this recipe: nothing here calls `build_par
   `MESH_NOT_CLOSED` -- fix the mesh in Blender (`Select All by Trait -> Non Manifold`, then
   `Mesh -> Clean Up -> Fill Holes` or re-sculpt) and export again.
 - Only `fdm` and `sls_mjf` read a mesh at all; every other process returns `MESH_NEEDS_STEP`.
-- `make_drawing` and `check_assembly` need STEP too -- a Blender STL/3MF cannot get a shop drawing.
+- `make_drawing` and `check_assembly` need STEP too. For a mechanical shape, `stl_to_step` can rebuild one from the
+  mesh; sculpted shapes usually can't be converted.
 - Process envelopes and wall-thickness limits are the same ones any part is checked against:
   see the table in the `fabrouter-dfm` skill (`plugins/fabrouter/skills/fabrouter-dfm/SKILL.md`),
   sourced from `checker.PROCESS_RULES` and `dfm.WALL_LIMITS`.
