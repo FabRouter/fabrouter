@@ -26,6 +26,7 @@ from dataclasses import dataclass
 
 import cadquery as cq
 from fabrouter.circles import full_circles
+from fabrouter.once import per_shape, volume
 
 RATES_AS_OF = "2026-12-15"
 
@@ -388,6 +389,7 @@ def material_for(
     return MATERIALS[default_key or DEFAULT_MATERIAL[process]], True
 
 
+@per_shape
 def _bends(shape: cq.Shape, t: float) -> int:
     """A bend is a pair of coaxial partial cylinders (inner and outer) about one sheet thickness apart in radius.
     Rounded plate corners are single faces, so they are not counted."""
@@ -425,6 +427,7 @@ def _bends(shape: cq.Shape, t: float) -> int:
     return bends
 
 
+@per_shape
 def _holes(shape: cq.Shape) -> int:
     return len(full_circles(shape.Edges())) // 2
 
@@ -441,7 +444,7 @@ def _unfold_ok(shape: cq.Shape, t: float, bends: int) -> tuple[bool, str | None]
     faces = [f for f in shape.Faces() if f.geomType() == "PLANE"]
     if faces:
         f = max(faces, key=lambda x: x.Area())
-        vol = shape.Volume()
+        vol = volume(shape)
         if vol and abs(vol - f.Area() * t) <= 0.05 * vol:
             return True, None  # a single flat blank: no bend to unfold
     try:
@@ -550,7 +553,7 @@ def estimate(
     q = max(int(quantity), 1)
     bb = shape.BoundingBox()
     dims = sorted((bb.xlen, bb.ylen, bb.zlen))
-    vol = shape.Volume() / 1000  # cm3
+    vol = volume(shape) / 1000  # cm3
     area = shape.Area() / 100  # cm2
     usd = 1 / reg.per_usd
     # each component as (low, high) in local currency: setup is per order, the rest per part

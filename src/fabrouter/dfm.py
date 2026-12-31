@@ -18,6 +18,9 @@ from dataclasses import dataclass, replace
 
 import cadquery as cq
 from fabrouter.circles import round_walls, wire_circle
+from fabrouter.clock import tick
+from fabrouter.occ import items
+from fabrouter.once import per_shape
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepGProp import BRepGProp_Face
@@ -111,6 +114,7 @@ def _r(v: Vec, nd: int = 2) -> list[float]:
     return [round(x, nd) + 0.0 for x in v]
 
 
+@per_shape
 def triangles(shape: cq.Shape) -> list[Tri]:
     """Mesh the shape and return triangles with outward normals."""
     mesh = getattr(shape, "_fr_mesh", None)
@@ -171,6 +175,7 @@ def wall_samples(
     eps = 1e-3
     out: list[tuple[float, Tri]] = []
     for t in picks:
+        tick()
         o = gp_Pnt(t.c[0] - t.n[0] * eps, t.c[1] - t.n[1] * eps, t.c[2] - t.n[2] * eps)
         inter.Perform(gp_Lin(o, gp_Dir(-t.n[0], -t.n[1], -t.n[2])), 0.0, 1e6)
         if not inter.IsDone():
@@ -193,6 +198,12 @@ def wall_samples(
         if best is not None:
             out.append((best + eps, replace(t, facing=facing)))
     return out
+
+
+@per_shape
+def samples_of(shape: cq.Shape) -> list[tuple[float, Tri]]:
+    """wall_samples of the shape's own mesh, the same for every process."""
+    return wall_samples(shape, triangles(shape))
 
 
 PARALLEL = -0.966  # cos 165 deg: faces within 15 deg of parallel bound a wall; steeper ones meet in an edge
@@ -335,6 +346,7 @@ def _sheet_skin(f: cq.Face) -> bool:
     return False
 
 
+@per_shape
 def _edge_faces(shape: cq.Shape) -> TopTools_IndexedDataMapOfShapeListOfShape:
     m = TopTools_IndexedDataMapOfShapeListOfShape()
     TopExp.MapShapesAndAncestors_s(shape.wrapped, TopAbs_EDGE, TopAbs_FACE, m)
@@ -348,7 +360,7 @@ def cnc_corners(shape: cq.Shape) -> list[dict]:
     sharp: list[list[float]] = []
     for i in range(1, m.Extent() + 1):
         e = cq.Edge(TopoDS.Edge_s(m.FindKey(i)))
-        faces = list(m.FindFromIndex(i))
+        faces = items(m.FindFromIndex(i))
         if e.geomType() != "LINE" or len(faces) != 2:
             continue
         f1, f2 = cq.Face(TopoDS.Face_s(faces[0])), cq.Face(TopoDS.Face_s(faces[1]))
@@ -449,7 +461,7 @@ def deep_narrow_pockets(shape: cq.Shape) -> list[dict]:
             idx = edge_faces.FindIndex(e.wrapped)
             if not idx:
                 continue
-            for nb in edge_faces.FindFromIndex(idx):
+            for nb in items(edge_faces.FindFromIndex(idx)):
                 wf = cq.Face(TopoDS.Face_s(nb))
                 if wf.wrapped.IsSame(f.wrapped) or wf.geomType() != "PLANE":
                     continue
@@ -662,6 +674,7 @@ def _hits(
     inter: IntCurvesFace_ShapeIntersector, o: Vec, d: Vec
 ) -> list[tuple[float, Vec]]:
     """All intersections of the ray o + w*d (w > 0) with the shape: (distance, outward normal there)."""
+    tick()
     inter.Perform(gp_Lin(gp_Pnt(*o), gp_Dir(*d)), 0.0, 1e6)
     out = []
     if not inter.IsDone():

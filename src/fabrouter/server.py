@@ -40,7 +40,7 @@ from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 
-from fabrouter import __version__, checker, features, github
+from fabrouter import __version__, checker, clock, features, github
 
 logging.getLogger("ezdxf").setLevel(logging.WARNING)  # it logs ~13 INFO lines per DXF it writes
 from fabrouter.drawing import DrawingInfo, make_pdf
@@ -276,7 +276,8 @@ def _guided(fn):
 
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
-        r = fn(*args, **kwargs)
+        with clock.limit(clock.HOSTED_SECONDS if HOSTED["on"] else None):
+            r = fn(*args, **kwargs)
         if isinstance(r, dict) and "error" not in r and "next_step" not in r:
             r["next_step"] = _FIX.format(tool=name) if _blocked(r) else _NEXT[name]()
             if name in _ONE_PART:
@@ -1215,7 +1216,9 @@ def _summary(name: str, process: str | None, report: dict | None, est: dict | No
         return f"{name}: could not be built."
     errs = [i["code"] for i in report["issues"] if i["severity"] == "error"]
     warns = [i["code"] for i in report["issues"] if i["severity"] == "warning"]
-    out = f"{name}: " + (f"blocked for {process} ({', '.join(sorted(set(errs)))})" if errs else f"ready for {process}")
+    out = f"{name}: " + (f"blocked for {process} ({', '.join(sorted(set(errs)))})" if errs else
+                         f"no problem found for {process}, but not every check finished" if "CHECK_INCOMPLETE" in warns
+                         else f"ready for {process}")
     if est:
         out += (f", about {_money(est['currency'], *est['unit_price'])} each, {_money(est['currency'], *est['total'])}"
                 f" for {est['quantity']} ({est['material']})")
@@ -1253,12 +1256,20 @@ def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: f
     kind = material_class or _material_kind(material)
     allowed = MATERIAL_PROCESSES.get(kind or "", set(checker.PROCESS_RULES))
     allowed = allowed & (processes_for(material) or allowed)  # e.g. PA12 is never FDM
-    table = {}
+    table, late = {}, []
     for proc in PROCESS_PREFERENCE:
         if proc not in allowed:
             continue
+        passed = any(t["ok"] and not t["report"]["facts"].get("not_checked") for t in table.values())
+        if passed and clock.gone(0.5):
+            late.append(proc)
+            continue
         th = thickness_mm if proc == "laser_cut_bend" else None
         r = checker.check(shape, proc, tolerance_mm, thickness=th, callouts=callouts, material=material)
+        # better left out than compared on half a check; and until it is shown to be sheet, a part is not sheet metal
+        if r["facts"].get("not_checked") and (passed or (proc == "laser_cut_bend" and len(allowed) > 1)):
+            late.append(proc)
+            continue
         est = _price(shape, proc, quantity, country, material, r, th, material_class=kind) if r["ok"] else None
         table[proc] = dict(
             ok=r["ok"],
@@ -1306,7 +1317,9 @@ def _rank_processes(shape: cq.Shape, tolerance_mm: float | None, thickness_mm: f
     if not best and table:
         why = (f"no process passes yet; {closest} is the closest (fewest errors, and the part's shape suits it): "
                "fix its errors, or see table for the others")
-    return dict(recommended=best, closest=closest, why=why, table=table)
+    if late and why:
+        why += f". Not compared, because this part took too long to check: {', '.join(late)}"
+    return dict(recommended=best, closest=closest, why=why, table=table, not_compared=late)
 
 
 def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, material: str = "unspecified",
@@ -1337,10 +1350,14 @@ def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, mate
         return files, report  # nothing to draw or unfold; the check already says why
     pdf = out / f"{name}.pdf"
     t = (thickness_mm or report["facts"].get("sheet_thickness_mm")) if process == "laser_cut_bend" else None
+    late = []  # what there was no time for
     try:
-        if mesh_part is None:
-            s = make_pdf(shape, str(pdf), DrawingInfo(name, material, finish, quantity, tolerance_mm, process,
-                                                      callouts=callouts or [], thickness_mm=t))
+        done, s = (True, {}) if mesh_part is not None else clock.attempt(0.8, lambda: make_pdf(
+            shape, str(pdf), DrawingInfo(name, material, finish, quantity, tolerance_mm, process,
+                                         callouts=callouts or [], thickness_mm=t)))
+        if not done:
+            late.append("drawing")
+        elif mesh_part is None:
             files["drawing_pdf"] = str(pdf)
             if s.get("sheet"):
                 report["facts"]["sheet"] = s["sheet"]
@@ -1350,18 +1367,29 @@ def _finish(shape: cq.Shape, name: str, process: str, out: pathlib.Path, *, mate
     try:
         from fabrouter.preview import write_png
 
-        if not png.exists():
-            write_png(shape, str(png))
-        files["preview_png"] = str(png)
+        if png.exists() or clock.attempt(0.9, lambda: write_png(shape, str(png)))[0]:
+            files["preview_png"] = str(png)
+        else:
+            late.append("picture")
     except Exception as e:  # a preview is a convenience; never fail the part for it
         report["facts"]["preview_error"] = f"{type(e).__name__}: {e}"
     if process == "laser_cut_bend":
-        dxf = _flat_plate_dxf(shape, out / f"{name}_flat.dxf", t)
-        if not dxf and t and not any(i["code"] in ("NOT_SHEET", "CLOSED_SECTION") for i in report["issues"]):
-            dxf, info = _unfolded_dxf(shape, out / f"{name}_flat.dxf", t)
-            report["facts"]["flat_pattern"] = info
-        if dxf:
+        path = out / f"{name}_flat.dxf"
+
+        def flat() -> str | None:
+            dxf = _flat_plate_dxf(shape, path, t)
+            if not dxf and t and not any(i["code"] in ("NOT_SHEET", "CLOSED_SECTION") for i in report["issues"]):
+                dxf, info = _unfolded_dxf(shape, path, t)
+                report["facts"]["flat_pattern"] = info
+            return dxf
+
+        done, dxf = clock.attempt(0.95, flat)
+        if not done:
+            late.append("flat pattern")
+        elif dxf:
             files["flat_dxf"] = dxf
+    if late:
+        report["facts"]["not_made"] = late
     return files, report
 
 
@@ -2764,7 +2792,7 @@ def plan_project(
     mfg_reqs: dict[str, list[dict]] = {}
     hw_total: dict[tuple, dict] = {}
     part_ctx: dict[str, dict] = {}  # per-part shape + pricing inputs, kept only to re-price budget-loop suggestions
-    for i, spec in enumerate(parts):
+    for i, spec in enumerate(clock.each(parts)):
         raw_name = spec.get("name") if isinstance(spec, dict) else None
         n = _safe_name(raw_name if isinstance(raw_name, str) else f"part_{i + 1}")
         base, k = n, 2
@@ -2777,6 +2805,9 @@ def plan_project(
             results.append(dict(name=n, quantity=1, status="error", error=serr))
             continue
         qty = spec["quantity"]
+        if i and clock.left() == 0:
+            results.append(dict(name=n, quantity=qty, status="error", error=OUT_OF_TIME))
+            continue
         proc = spec["process"]
         tol, th = spec["tolerance_mm"], spec["thickness_mm"]
         mclass = spec["material_class"] or material_class
@@ -2869,14 +2900,19 @@ def plan_project(
             material=material if material != "unspecified" else None,
             thickness_mm=th_sheet,
             quantity=qty,
-            needs_bending=proc == "laser_cut_bend" and _needs_bending(shape, th_sheet),
+            needs_bending=proc == "laser_cut_bend" and (clock.attempt(0.95, lambda: _needs_bending(shape, th_sheet))[1]
+                                                        or False),
         ))
         row.update(status="ok" if report["ok"] else "blocked", process=proc, material=material,
                    finish=finish, files=_publish(files, file_id), check=report)
+        late = report["facts"].pop("not_made", [])
         try:
             from fabrouter import hardware
 
-            for it in hardware.scale(hardware.bill(shape, proc, spec["callouts"])["items"], qty):
+            done, bill = clock.attempt(1.05, lambda: hardware.bill(shape, proc, spec["callouts"]))
+            if not done:
+                late.append("hardware list")
+            for it in hardware.scale(bill["items"], qty) if done else []:
                 k = (it["item"], it["size"], it.get("length_mm"))
                 agg = hw_total.setdefault(k, {kk: v for kk, v in it.items() if kk not in ("count", "per_part")}
                                           | dict(count=0, used_by=[]))
@@ -2884,8 +2920,15 @@ def plan_project(
                 agg["used_by"].append(n)
         except Exception:
             pass
-        est = _price(shape, proc, qty, c, material if material != "unspecified" else None, report,
-                     th if proc == "laser_cut_bend" else None, material_class=mclass)
+        # quick, and worth more than the drawing before it: it may run a little over
+        done, est = clock.attempt(1.1, lambda: _price(
+            shape, proc, qty, c, material if material != "unspecified" else None, report,
+            th if proc == "laser_cut_bend" else None, material_class=mclass))
+        if not done:
+            late.append("price")
+        if late:
+            row["not_made"] = late
+            row["not_made_note"] = f"No time left on this server for: {', '.join(late)}. The rest of the answer stands."
         if est:
             row["estimate"] = est
             if est.get("material_source") != "given":  # e.g. "unspecified" priced as an assumed default
@@ -2894,7 +2937,8 @@ def plan_project(
             th_arg = th if proc == "laser_cut_bend" else None
             breaks = {}
             for bq in sorted({1, 10, qty}):
-                e = est if bq == qty else _price(shape, proc, bq, c, mat_arg, report, th_arg, material_class=mclass)
+                e = est if bq == qty else clock.attempt(1.1, lambda: _price(
+                    shape, proc, bq, c, mat_arg, report, th_arg, material_class=mclass))[1]
                 if e:
                     breaks[str(bq)] = e["unit_price"]
             est["unit_price_by_quantity"] = breaks
@@ -3012,7 +3056,7 @@ def plan_project(
                           description=_text_or_none(proj.get("description")), city=city,
                           material_class=material_class) if len(to_save) == len(results) else {}
     return dict(
-        ready=not blocking,
+        ready=not blocking and not any(r["check"]["facts"].get("not_checked") for r in results if r.get("check")),
         country=c,
         estimated_cost=cost,
         parts=results,
@@ -3033,9 +3077,14 @@ def _text_or_none(v: Any) -> str | None:
     return v.strip()[:200] or None if isinstance(v, str) else None
 
 
+OUT_OF_TIME = "out of time before this part: the parts before it took too long to check"
+
+
 def _build_fix(error: str) -> str:
     """A concrete next step for a part plan_project could not build."""
     e = str(error)
+    if e == OUT_OF_TIME:
+        return "send this part again by itself, or fewer parts per call"
     if "hosted server" in e:
         return NO_CODE_FIX
     if "unknown template" in e:
