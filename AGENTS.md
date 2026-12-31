@@ -27,7 +27,7 @@ src/fabrouter/
   callouts.py      threads, fits, single-feature tolerances
   circles.py       full circles and hole walls, whole or split into pieces (holes from other CAD kernels)
   mesh.py          STL/3MF meshes as solids for the 3D-printing checks (numpy wall rays)
-  stl_step/        STL/3MF to STEP: surfaces.py + solid.py (exact), then vendored Refit; fit.py measures every result
+  stl_step/        STL/3MF to STEP: surfaces.py + ruled.py (lofts) + swept.py (walls along an outline) + patches.py (smooth areas) + solid.py (exact), then vendored Refit; fit.py measures every result
   _vendor/         third-party code, unchanged except where its README says so (Refit, MIT)
   parts/           templates: DEFAULTS, META, make(), rule checks
   makers.json      makers directory (public, sourced info only)
