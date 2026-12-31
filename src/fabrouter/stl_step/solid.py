@@ -746,6 +746,25 @@ def _halve(m, T, reg, surf, sgn):
     return True
 
 
+def _part(m, T, reg, surf, sgn):
+    """One smooth face as two, cut across its length: what is wrong with it is in one place. False if it is small."""
+    T = np.where(T)[0]
+    s = surf[reg[T[0]]]
+    if len(T) < 60 or getattr(s, "k", "") != "free":
+        return False
+    x = m.C[T] - m.C[T].mean(0)
+    x = x @ np.linalg.svd(x, full_matrices=False)[2][0]
+    side, one = sgn[reg[T[0]]], True
+    for h in (x > np.median(x), x <= np.median(x)):
+        for bit in _pieces(T[h], m.nb, lambda t, i: True):
+            if not one:  # the first keeps its number
+                reg[bit] = len(surf)
+                surf.append(s)
+                sgn.append(side)
+            one = False
+    return True
+
+
 def _flatten(m, reg, surf, sgn, T):
     """The triangles T as flat faces, those in one plane together."""
     todo = set(np.where(T)[0].tolist())
@@ -777,39 +796,49 @@ def convert(tris: np.ndarray, budget: float = 40.0) -> tuple[cq.Shape | None, di
         if not isinstance(s, tuple):
             T = reg == k
             room += float((np.abs(s.dist(m.C[T])) * m.A[T]).sum())
-    other, end = 0, time.process_time() + budget
-    flat, cut = np.zeros(len(reg), bool), np.zeros(len(reg), int)
-    for _ in range(12):
-        r2, s2, g2 = reg.copy(), list(surf), list(sgn)
-        r2 = split_wraps(m, r2, s2, g2, other)
-        sol, info = build(m, r2, s2, g2)
-        closed = sol.isValid() and not info["open"]
-        good = closed and whole(sol, m.diag)
-        if good and sound(_saved(sol), m.diag) or time.process_time() > end:
-            break
-        bad, cross = info["bad"], {}
-        if good:  # but not once it is saved: cut those faces in two
-            fs = [f for _, f in info["faces"]]
-            back = _saved(cq.Compound.makeCompound([cq.Shape.cast(f) for f in fs])).Faces()
-            bad = {r for (r, _), f in zip(info["faces"], back) if len(back) == len(fs) and not sound(f, m.diag)}
-            cross = {r: _crossing(f) for (r, _), f in zip(info["faces"], back) if r in bad and isinstance(s2[r], tuple)}
-            two = {r for r in bad if cut[r2 == r].max() < 3 and _halve(m, r2 == r, reg, surf, sgn)}
+    first, end = (reg, surf, sgn), time.process_time() + budget
+    for parts in (True, False):  # what is wrong with a smooth face, in ever smaller parts of it; or else all of it
+        reg, surf, sgn = first[0].copy(), list(first[1]), list(first[2])
+        flat, cut, other, halved = np.zeros(len(reg), bool), np.zeros(len(reg), int), 0, False
+        for _ in range(16):
+            r2, s2, g2 = reg.copy(), list(surf), list(sgn)
+            r2 = split_wraps(m, r2, s2, g2, other)
+            sol, info = build(m, r2, s2, g2)
+            closed = sol.isValid() and not info["open"]
+            good = closed and whole(sol, m.diag)
+            if good and sound(_saved(sol), m.diag) or time.process_time() > end:
+                break
+            bad, cross = info["bad"], {}
+            if good:  # but not once it is saved: cut those faces in two
+                fs = [f for _, f in info["faces"]]
+                back = _saved(cq.Compound.makeCompound([cq.Shape.cast(f) for f in fs])).Faces()
+                bad = {r for (r, _), f in zip(info["faces"], back) if len(back) == len(fs) and not sound(f, m.diag)}
+                cross = {r: _crossing(f) for (r, _), f in zip(info["faces"], back) if r in bad and isinstance(s2[r], tuple)}
+                two = {r for r in bad if cut[r2 == r].max() < 3 and _halve(m, r2 == r, reg, surf, sgn)}
+                for r in two:
+                    cut += r2 == r
+                bad -= two
+                if two and not bad:
+                    continue
+            elif not bad and closed:
+                bad = {r for r, f in info["faces"] if not whole(cq.Shape.cast(f), m.diag)}
+            out = _spoilt(m, r2, s2, bad, cross)
+            if not out and closed and other < 3:
+                other += 1
+                continue
+            two = {r for r in out if cut[r2 == r].max() < 3 and parts and _part(m, r2 == r, reg, surf, sgn)}
             for r in two:
                 cut += r2 == r
-            bad -= two
-            if two and not bad:
+                halved = True
+            if two and out == two:
                 continue
-        elif not bad and closed:
-            bad = {r for r, f in info["faces"] if not whole(cq.Shape.cast(f), m.diag)}
-        out = _spoilt(m, r2, s2, bad, cross)
-        if not out and closed and other < 3:
-            other += 1
-            continue
-        T = np.isin(r2, list(out))
-        if not T.any() or m.A[flat | T].sum() > FACETED * m.A.sum():
+            T = np.isin(r2, list(out - two))
+            if not T.any() or m.A[flat | T].sum() > FACETED * m.A.sum():
+                break
+            flat |= T
+            _flatten(m, reg, surf, sgn, T)
+        if not halved or sol.isValid() and not info["open"] or time.process_time() > end:
             break
-        flat |= T
-        _flatten(m, reg, surf, sgn, T)
     ff += float(m.A[flat].sum() / m.A.sum())
     why = None
     far, more = _coarse_by(m, reg, surf)

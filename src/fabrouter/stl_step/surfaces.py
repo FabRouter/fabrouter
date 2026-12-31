@@ -899,11 +899,14 @@ def segment(m: Welded, budget: float = 40.0):
     for T, path in swept.outlines(m, free, dirs, 1.5e-3, 3 * noise):
         if not free[T].all():
             continue
-        may = free.copy()
-        new = swept.rims(m, may, T, path, 1.5e-3, [])
-        for T2, _, _ in new:
-            may[T2] = False
-        wall = swept.along(m, may, T, path, 1.5e-3, first=True)
+        may, new, wall = free.copy(), [], []
+        for way in ("along", "rims") if path.closed else ("rims", "along"):
+            if way == "rims":
+                got = new = swept.rims(m, may, T, path, 1.5e-3, [])
+            else:
+                got = wall = swept.along(m, may, T, path, 1.5e-3, first=True)
+            for T2, _, _ in got:
+                may[T2] = False
         if sum(m.A[np.intersect1d(T, T2)].sum() for T2, _, _ in wall) < 0.9 * m.A[T].sum():
             continue
         for T2, sf, side in new + wall:
@@ -1250,6 +1253,8 @@ def segment(m: Welded, budget: float = 40.0):
             x = V[F[T]]
             near = {int(z) for z in reg[NB[T]].ravel() if z >= 0}
             for r in near:
+                if m.A[T].sum() > m.A[reg == r].sum():  # a flat end, with all its corners on the rounding about it
+                    continue
                 sf = surf[r]
                 d = np.abs(sf.dist(x.reshape(-1, 3))).reshape(-1, 3)
                 q = sf.normal(x.reshape(-1, 3)).reshape(-1, 3, 3)

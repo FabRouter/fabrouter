@@ -442,7 +442,8 @@ def in_flats(m, d):
     many = np.bincount(flat)[flat] >= 8
     for k in np.unique(flat[many & (np.abs(m.N @ d) < 0.1)]):
         T = np.where(flat == k)[0]
-        if len(np.unique((m.V[np.unique(m.F[T])] @ across(d)).round(2), axis=0)) <= 3:
+        side = np.sort(m.V[np.unique(m.F[T])] @ np.cross(m.N[T[0]], d))
+        if (np.diff(side) > 5e-3).sum() < 3:
             many[T] = False
     return many
 

@@ -236,13 +236,17 @@ def outlines(m, may, dirs, tol, plain=None):
         if any(abs(d @ q) > 1 - 1e-7 for q in lines):
             continue
         lines.append(d)
-        up = may & (np.abs(m.N @ d) < 0.2) & ~in_flats(m, d)
+        lean = may & (np.abs(m.N @ d) < 0.5) & ~in_flats(m, d)
+        up = lean & (np.abs(m.N @ d) < 0.2)
         z = m.V @ d
         todo = [(T, 0) for T in _pieces(np.where(up)[0], m.nb, lambda t, i: m.N[t] @ m.N[m.nb[t, i]] > 0.8)]
         while todo:
             T, cut = todo.pop()
             if len(T) < 20:
                 continue
+            c = np.zeros(len(m.V), bool)
+            c[m.F[T]] = True  # a long triangle across a bend leans over, with all its corners on the wall
+            T = np.union1d(T, np.where(lean & ~up & c[m.F].all(1))[0]) if not cut else T
             on = np.zeros(len(m.F), bool)
             on[T] = True
             nxt = {}  # its level edges: each a row of corners along the outline
@@ -250,7 +254,7 @@ def outlines(m, may, dirs, tol, plain=None):
                 a, b = int(m.F[T[t], i]), int(m.F[T[t], (i + 1) % 3])
                 if abs(z[a] - z[b]) < tol / 10:
                     nxt[a] = b
-            best, ring = [], False
+            best, ring, longest, flat = [], False, 0.0, m.V @ across(d)
             starts = [a for a in nxt if a not in set(nxt.values())]
             left = set(nxt)
             for a in starts + list(nxt):
@@ -261,8 +265,9 @@ def outlines(m, may, dirs, tol, plain=None):
                     left.discard(row[-1])
                     row.append(nxt[row[-1]])
                 closed = row[0] == row[-1]
-                if (closed, len(row)) > (ring, len(best)):  # one that goes all the way round, if there is one
-                    ring, best = closed, row[:-1] if closed else row
+                size = np.linalg.norm(np.diff(flat[row], axis=0), axis=1).sum()
+                if (closed, size) > (ring, longest):  # one that goes all the way round, if there is one
+                    ring, longest, best = closed, size, row[:-1] if closed else row
             if len(best) < 12:
                 continue
             P = m.V[best] @ across(d)
@@ -298,7 +303,10 @@ def outlines(m, may, dirs, tol, plain=None):
             usual = np.quantile(far[ok], 0.6) if ok.any() else 0.0  # a rounding above it starts almost upright
             fits[ids[ok & (far < np.clip(8 * usual, tol / 50, tol))]] = True
             T2 = T[fits[m.F[T]].all(1)]
-            if m.A[T2].sum() > 0.6 * m.A[T].sum() and len(T2) >= 20:
+            loose = np.zeros(len(m.V), bool)
+            loose[ids[ok & (far < tol)]] = True  # where the row has a long step, the path is not as sure
+            most = m.A[T[loose[m.F[T]].all(1)]].sum() > 0.6 * m.A[T].sum()
+            if most and m.A[T2].sum() > 0.3 * m.A[T].sum() and len(T2) >= 20:
                 out.append((T2, path))
     return sorted(out, key=lambda z: (not z[1].closed, -len(z[1].knots)))
 
@@ -338,14 +346,15 @@ def rims(m, may, T, path, tol, strips):
         r = round(r, 2) if abs(r - round(r, 2)) < 2 * tol else r
         if not 5 * tol < abs(r) < path.size:
             continue
-        ok = near & (np.abs(np.hypot(far - r, z - h) - abs(r)) < tol)
-        ok = ok[m.F].all(1)
+        off = np.abs(np.hypot(far - r, z - h) - abs(r))
+        sure = (near & (off < tol))[m.F].all(1)
+        ok = (near & (off < 4 * tol))[m.F].all(1)  # where the outline itself is not that well known
         may2 = may.copy()
         for q in strips:
             may2[q] |= ok[q].all()
         T2 = np.where(may2 & ~inside & ok)[0]
         parts = _pieces(T2, m.nb, lambda t, i: m.N[t] @ m.N[m.nb[t, i]] > 0.5)
-        T2 = np.array([t for p in parts if set(p) & set(first) for t in p], int)
+        T2 = np.array([t for p in parts if set(p) & set(first) and sure[p].mean() > 0.7 for t in p], int)
         if len(T2) < 8:
             continue
         ids = np.unique(m.F[T2])
@@ -354,8 +363,19 @@ def rims(m, may, T, path, tol, strips):
         has = np.unique(turn[ids])
         if not 0.1 < np.ptp(has) < 3 or np.diff(has).max() > 0.6 * np.ptp(has):  # nothing in between: a chamfer as well
             continue
-        out += _cover(m, T2, path, lambda w: np.stack([r - r * np.cos(w), h + abs(r) * np.sin(w)], 1), u, turn)
+        T2 = T2[~_ends(m, T2, d, turn)]
+        whole = path.hi - path.lo
+        x = np.sort(u[np.unique(m.F[T2])])
+        ring = path.closed and np.diff(np.r_[x, x[0] + whole]).max() < 0.25 * whole
+        out += _cover(m, T2, path, lambda w: np.stack([r - r * np.cos(w), h + abs(r) * np.sin(w)], 1), u, turn, ring)
     return out
+
+
+def _ends(m, T, d, w):
+    """Which of the triangles T belong to the flat where the profile ends: level, all corners at its first or last point."""
+    x = w[m.F[T]]
+    end = np.minimum(np.abs(x - x.min()), np.abs(x - x.max())).max(1) < 0.02 * np.ptp(x)
+    return end & (np.abs(m.N[T] @ d) > 1 - 1e-9)
 
 
 def _cuts(m, T, u, whole):
@@ -382,6 +402,11 @@ def _cover(m, T, path, prof, u, w, cut=False):
     if cuts:
         a = (path.near(m.C[T])[0] - cuts[0]) % whole
         half = a < (cuts[1] - cuts[0]) % whole
+        for h in (True, False):  # scraps that the cut leaves by themselves go with the other half
+            bits = [np.array(p) for p in _pieces(T[half == h], m.nb, lambda t, i: True)]
+            for p in bits:
+                if m.A[p].sum() < 0.05 * max(m.A[q].sum() for q in bits):
+                    half[np.isin(T, p)] = not h
         parts = [np.array(p) for h in (half, ~half) for p in _pieces(T[h], m.nb, lambda t, i: True)]
     out = []
     for p in parts:
@@ -457,6 +482,19 @@ def _profile(P, tol):
     e = np.diff(P, axis=0)
     e = e / np.maximum(np.linalg.norm(e, axis=1), 1e-30)[:, None]
     sharp = np.where((e[1:] * e[:-1]).sum(1) < math.cos(0.7))[0] + 1  # no single curve goes round these
+
+    def far(i, kind, least, most):
+        """(the furthest end of a curve of that kind from point i on, the curve), or None."""
+        lo, hi, got = i + least, most, None
+        while lo <= hi:
+            mid = hi if got is None and hi == most and lo == i + least else (lo + hi) // 2
+            new = kind(P[i:mid], tol / 3)
+            if new:
+                got, lo = (mid, new), mid + 1
+            else:
+                hi = mid - 1
+        return got
+
     while i < n - 1:
         best = None
         for j in range(min(n - 1, i + 40), i + 4, -1):  # a straight one, past a few corners of something else
@@ -468,20 +506,14 @@ def _profile(P, tol):
             if on.sum() >= max(5, 0.7 * (j + 1 - i)) and (np.diff(w[on]) > 0).all():
                 best = j + 1, (_line(P[[i, j]], tol)[0], np.where(on, w, np.nan))
                 break
+        turn = sharp[sharp > i]
         for kind, least in ((_line, 3), (_circle, 5), (_bez, 7)):
-            turn = sharp[sharp > i]
-            lo, hi, got = i + least, n, None  # the furthest end that still fits
-            if kind is _bez:
-                hi = min(n, i + 60, turn[0] + 1 if len(turn) else n)
-            most = hi
-            while lo <= hi:
-                mid = hi if got is None and hi == most and lo == i + least else (lo + hi) // 2
-                new = kind(P[i:mid], tol / 3)
-                if new:
-                    got, lo = (mid, new), mid + 1
-                else:
-                    hi = mid - 1
+            got = far(i, kind, least, min(n, i + 60, turn[0] + 1 if len(turn) else n) if kind is _bez else n)
             if got and (best is None or got[0] - i > 2 * (best[0] - i)):  # the simplest, unless another goes much further
+                if kind is _bez and best is not None:  # nor where a line and a circle do together
+                    more = [far(best[0] - 1, *q, n) for q in ((_line, 3), (_circle, 5))]
+                    if max((q[0] for q in more if q), default=0) >= got[0]:
+                        continue
                 best = got
         if best is None:
             best = i + 2, _line(P[i : i + 2], tol)
@@ -539,11 +571,12 @@ def along(m, may, T, path, tol, first=False):
         only = np.zeros(len(may), bool)
         only[T] = True
         return [] if len(band) == len(T) else along(m, only, T, path, tol, first)  # the wall by itself
+    whole, short = np.where(may & near[m.F].all(1))[0], np.zeros(0, int)
     if first:
         lo, hi = np.full(len(P), np.inf), np.full(len(P), -np.inf)
         np.minimum.at(lo, node, u[ids])
         np.maximum.at(hi, node, u[ids])
-        ok = (np.bincount(node) >= 6) & (hi - lo > 0.25 * (path.hi - path.lo))
+        ok = (np.bincount(node, minlength=len(P)) >= 6) & (hi - lo > 0.25 * (path.hi - path.lo))
         ok[node[np.isin(ids, m.F[T])]] = True
         if ok.sum() < 2:
             return []
@@ -551,6 +584,7 @@ def along(m, may, T, path, tol, first=False):
         band, ids, ix = band[t], ids, ix.reshape(-1, 3)[t]
         new = np.cumsum(ok) - 1
         used = np.where(ok[node])[0]
+        short = ids[~ok[node]]
         back = np.zeros(len(ids), int)
         back[used] = np.arange(len(used))
         ids, ix, node, P = ids[used], back[ix], new[node[used]], P[ok]
@@ -560,7 +594,14 @@ def along(m, may, T, path, tol, first=False):
     way = coo_matrix((np.linalg.norm(P[e[:, 0]] - P[e[:, 1]], axis=1), e.T), (len(P), len(P))).tocsr()
     far0 = dijkstra(way, directed=False, indices=0)
     far1 = dijkstra(way, directed=False, indices=int(np.argmax(far0)))
-    row = np.argsort(far1)
+    row = np.argsort(far1, kind="stable")
+    step = np.linalg.norm(np.diff(P[row], axis=0), axis=1)
+    same = np.empty(len(P), int)  # rows next to each other that are one and the same
+    same[row] = np.r_[0, np.cumsum(step > min(tol, 0.25 * np.median(step)))]
+    if same.max() < len(P) - 1:
+        n = np.bincount(node, minlength=len(P)).astype(float)
+        P = np.stack([np.bincount(same, n * P[:, k]) for k in (0, 1)], 1) / np.bincount(same, n)[:, None]
+        node, ix, row = same[node], same[ix], np.arange(len(P))
     at = np.empty(len(P), int)
     at[row] = np.arange(len(P))
     out, w = [], np.zeros(len(m.V))
@@ -576,5 +617,22 @@ def along(m, may, T, path, tol, first=False):
             continue
         i2 = np.unique(m.F[T2])
         w[i2] = ws[at[node[np.searchsorted(ids, i2)]] - a]
+        if len(short):  # corners in no long row, yet on the same curve
+            has = ws[np.isfinite(ws)]
+            t = np.linspace(has.min(), has.max(), 2001)
+            C, X = prof(t), np.c_[far[short], z[short]]
+            j = np.clip(cKDTree(C).query(X)[1], 1, len(t) - 2)
+            e = C[j + 1] - C[j - 1]
+            step = ((X - C[j]) * e).sum(1) / np.maximum((e * e).sum(1), 1e-30)
+            t = np.clip(t[j] + step * (t[2] - t[0]), t[0], t[-1])
+            on = np.linalg.norm(prof(t) - X, axis=1) < tol
+            here = np.zeros(len(m.V), bool)
+            here[i2] = here[short[on]] = True
+            w[short[on]] = t[on]
+            more = whole[here[m.F[whole]].all(1)]
+            own = np.zeros(len(m.F), bool)
+            own[T2] = True
+            more = more[own[more] | ~_ends(m, more, d, w)]
+            T2 = np.array(sorted(t for p in _pieces(more, m.nb, lambda t, i: True) if own[p].any() for t in p))
         out += _cover(m, T2, path, prof, u, w, path.closed)
     return out

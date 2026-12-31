@@ -333,17 +333,22 @@ def true_volume(shape):
     return np.einsum("ij,ij->i", x[:, 0], np.cross(x[:, 1], x[:, 2])).sum() / 6
 
 
-def rebuilt(shape, tol=0.02):
+def rebuilt(shape, tol=0.02, turn=0.2):
     """(the solid made from its mesh, the solid itself)."""
     s = shape.val() if hasattr(shape, "val") else shape
     s = cq.Shape.cast(s.copy().wrapped)
-    v, t = s.tessellate(tol, 0.2)
+    v, t = s.tessellate(tol, turn)
     got, info = solid.convert(np.array([p.toTuple() for p in v])[np.array(t)], 60)
     assert got is not None, info
     return got, s
 
 
-def test_a_wall_along_a_curve_and_its_rounded_edge():
+# The same shape meshed differently: where the triangles fall must not decide what comes back.
+MESHES = [(0.02, 0.2), (0.012, 0.25), (0.03, 0.15), (0.04, 0.28)]
+
+
+@pytest.mark.parametrize("mesh_as", MESHES)
+def test_a_wall_along_a_curve_and_its_rounded_edge(mesh_as):
     part = (
         cq.Workplane()
         .moveTo(0, 0)
@@ -356,19 +361,20 @@ def test_a_wall_along_a_curve_and_its_rounded_edge():
         .edges("%BSPLINE")
         .fillet(2)
     )
-    got, s = rebuilt(part)
+    got, s = rebuilt(part, *mesh_as)
     assert len(got.Faces()) <= len(s.Faces()) + 4  # not one flat for every triangle
     assert abs(true_volume(got) / true_volume(s) - 1) < 2e-4
 
 
+@pytest.mark.parametrize("mesh_as", MESHES)
 @pytest.mark.parametrize("top", ["fillet", "chamfer"])
-def test_what_runs_round_a_closed_outline(top):
+def test_what_runs_round_a_closed_outline(top, mesh_as):
     a = np.linspace(0, 2 * np.pi, 17)[:-1]
     r = 20 + 2.5 * np.cos(3 * a)
     part = cq.Workplane().spline([(x * np.cos(t), y) for x, t, y in zip(r, a, r * np.sin(a))], periodic=True).close()
     part = getattr(part.extrude(10).faces(">Z").edges(), top)(1.5)
-    got, s = rebuilt(part)
-    assert len(got.Faces()) <= 10
+    got, s = rebuilt(part, *mesh_as)
+    assert len(got.Faces()) <= 16  # 4 at best; a mesh this coarse can leave a few scraps, not a flat for every triangle
     assert abs(true_volume(got) / true_volume(s) - 1) < 1e-3  # the mesh is 0.55% off: it skips long stretches
 
 
