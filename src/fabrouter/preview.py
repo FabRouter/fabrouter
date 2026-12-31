@@ -12,6 +12,11 @@ import zlib
 
 import cadquery as cq
 import numpy as np
+from OCP.BRep import BRep_Tool
+from OCP.TopAbs import TopAbs_REVERSED
+from OCP.TopLoc import TopLoc_Location
+
+from fabrouter import occ  # noqa: F401 - makes Faces() and Edges() quick
 
 WIDTH, HEIGHT = 640, 480
 MARGIN = 24
@@ -57,11 +62,16 @@ def _mesh(shape: cq.Shape) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     face_ids: list[np.ndarray] = []
     offset = 0
     for i, face in enumerate(shape.Faces()):
-        vs, ts = face.tessellate(tol, 0.3)
-        if not ts:
+        face.mesh(tol, 0.3)
+        where = TopLoc_Location()
+        drawn = BRep_Tool.Triangulation_s(face.wrapped, where)
+        if drawn is None or not drawn.NbTriangles():
             continue
-        v = np.array([(p.x, p.y, p.z) for p in vs], dtype=np.float64)
-        t = np.array(ts, dtype=np.int64) + offset
+        move = where.Transformation()
+        v = np.array([drawn.Node(k).Transformed(move).Coord() for k in range(1, drawn.NbNodes() + 1)])
+        t = np.array([drawn.Triangle(k).Get() for k in range(1, drawn.NbTriangles() + 1)], dtype=np.int64) - 1 + offset
+        if face.wrapped.Orientation() == TopAbs_REVERSED:
+            t = t[:, [0, 2, 1]]
         verts.append(v)
         tris.append(t)
         face_ids.append(np.full(len(t), i + 1, dtype=np.int32))

@@ -1162,7 +1162,7 @@
         <div><div class="label">Part ${n} of ${total}</div><h2>${esc(p.name)}</h2></div>
         <div><div class="label">Process</div><div style="margin-top:6px">${esc(PROC[p.process] || p.process)}</div></div>
         <div><div class="label">Material</div><div style="margin-top:6px">${esc(p.material || "–")}</div></div>
-        <div><div class="label">Status</div><span class="badge ${p.status === "ok" ? "ok" : "blocked"}">${p.status === "ok" ? "Ready to quote" : "Needs changes"}</span></div>
+        <div><div class="label">Status</div><span class="badge ${p.status === "ok" ? "ok" : "blocked"}">${p.status !== "ok" ? "Needs changes" : (c.facts || {}).not_checked ? "Not fully checked" : "Ready to quote"}</span></div>
       </div>
       <div class="sheet-body">
         <div class="view">
@@ -1173,6 +1173,7 @@
             ${files.stl ? `<a href="${esc(files.stl)}" download>STL</a>` : ""}
             ${files.flat_dxf ? `<a href="${esc(files.flat_dxf)}" download>Flat pattern (DXF)</a>` : ""}
           </div>
+          ${p.not_made_note ? `<p class="small" style="margin:0">${esc(p.not_made_note)}</p>` : ""}
           ${f.mesh ? `<p class="small muted" style="margin:0">Checked as a ${esc(String(f.mesh.format).toUpperCase())} mesh, so for 3D printing only. For a drawing, or for metal and sheet parts, drop the STEP file.</p>` : ""}
           ${files.step ? `<button type="button" class="views-btn" data-step="${esc(files.step)}" data-name="${esc(p.name)}">All views and a cross-section</button><div class="views-out"></div>` : ""}
           <dl class="facts">

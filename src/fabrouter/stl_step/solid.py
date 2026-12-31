@@ -46,6 +46,7 @@ from OCP.TopoDS import (
 )
 from scipy.spatial import cKDTree
 
+from fabrouter import occ  # noqa: F401 - makes Faces() and Edges() quick
 from fabrouter.stl_step.patches import _pieces
 from fabrouter.stl_step.surfaces import (
     NotConvertible,

@@ -32,6 +32,8 @@ from dataclasses import dataclass, field
 
 import cadquery as cq
 from fabrouter.circles import wire_circle
+from fabrouter.occ import items
+from fabrouter.once import per_shape
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.ChFi3d import ChFi3d
 from OCP.ChFiDS import ChFiDS_TypeOfConcavity
@@ -172,7 +174,7 @@ def _emap_entries(shape: cq.Shape) -> list[tuple[cq.Edge, list[cq.Face]]]:
     out = []
     for i in range(1, m.Extent() + 1):
         e = cq.Edge(TopoDS.Edge_s(m.FindKey(i)))
-        fcs = [cq.Face(TopoDS.Face_s(x)) for x in m.FindFromIndex(i)]
+        fcs = [cq.Face(TopoDS.Face_s(x)) for x in items(m.FindFromIndex(i))]
         out.append((e, fcs))
     return out
 
@@ -496,6 +498,7 @@ def _shares_edge(entries, fa: cq.Face, fb: cq.Face) -> bool:
     return False
 
 
+@per_shape
 def find_bends(shape: cq.Shape, t: float) -> list[Bend]:
     """Every bend in `shape`: rounded (a coaxial inner/outer cylindrical face pair, offset ~t in
     radius), faceted (the same pair written as runs of flat facets, as IronStream writes it) and sharp (two broad planar faces meeting directly at an edge, with a matching inner
@@ -672,6 +675,7 @@ def _rect_face(
     return face
 
 
+@per_shape
 def unfold(
     shape: cq.Shape, t: float, k_factor: float = 0.44
 ) -> tuple[cq.Face | None, dict]:

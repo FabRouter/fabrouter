@@ -13,6 +13,9 @@ from dataclasses import dataclass, field
 
 import cadquery as cq
 from fabrouter.circles import wire_circle
+from fabrouter.clock import tick
+from fabrouter.occ import items
+from fabrouter.once import per_shape
 from OCP.Bnd import Bnd_Box
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
@@ -136,6 +139,7 @@ def _spec(diameter: float, callouts: list[dict]) -> str:
     return spec_for(diameter, callouts)
 
 
+@per_shape
 def find_holes(shape: cq.Shape) -> list[Hole]:
     """Round, axis-aligned holes and bores, one entry per hole: centre at the lowest end along the axis, depth
     from the hole wall itself. Works from the cylindrical wall faces, not their rim circles, so a hole that
@@ -143,6 +147,7 @@ def find_holes(shape: cq.Shape) -> list[Hole]:
     several faces (common in imported STEP) still counts as one hole."""
     groups: dict[tuple, dict] = {}
     for f in shape.Faces():
+        tick()
         if f.geomType() != "CYLINDER" or not _is_concave(f):
             continue
         cyl = BRepAdaptor_Surface(f.wrapped).Cylinder()
@@ -199,6 +204,7 @@ class Slot:
     thru: bool = True
 
 
+@per_shape
 def find_slots(shape: cq.Shape) -> list[Slot]:
     """Straight (stadium-shaped) slots: pair up the half-cylinder end caps find_holes discards (a span of
     ~180 degrees, not the ~360 degrees of a round hole) by matching radius, axis and depth, closest pair
@@ -266,6 +272,7 @@ class Cutout:
     center: tuple[float, float, float]
 
 
+@per_shape
 def find_cutouts(shape: cq.Shape) -> list[Cutout]:
     """Rectangular/polygon through-cutouts in flat walls (connector windows, cable ports), one entry per
     cutout even though it shows up as an inner wire on both skin faces of the wall."""
@@ -346,7 +353,7 @@ def _d_flat(walls: list[cq.Face], edge_map, i: int, axis_pt: tuple, r: float) ->
             idx = edge_map.FindIndex(e.wrapped)
             if not idx:
                 continue
-            for nb in edge_map.FindFromIndex(idx):
+            for nb in items(edge_map.FindFromIndex(idx)):
                 f = cq.Face(TopoDS.Face_s(nb))
                 if f.geomType() != "PLANE" or any(f.wrapped.IsSame(x.wrapped) for x in walls):
                     continue

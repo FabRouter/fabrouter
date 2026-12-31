@@ -11,6 +11,8 @@ from __future__ import annotations
 import math
 
 import cadquery as cq
+from fabrouter import occ  # noqa: F401 - makes Faces() and Edges() quick
+from fabrouter.once import per_shape
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepGProp import BRepGProp_Face
 from OCP.gp import gp_Pnt, gp_Vec
@@ -60,6 +62,7 @@ def wire_circle(w: cq.Wire) -> Circle | None:
     return found[0] if len(found) == 1 else None
 
 
+@per_shape
 def round_walls(shape: cq.Shape) -> list[list[cq.Face]]:
     """Every cylindrical wall that goes all the way round (a hole, bore, boss or shaft), as the faces it is made
     of: one face, or the halves or quarters many CAD exporters split it into. Faces belong together when they are

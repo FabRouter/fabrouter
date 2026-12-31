@@ -6,7 +6,18 @@ Returns JSON: {"ok": bool, "issues": [{"code", "severity", "message", "fix"}], "
 
 import argparse, json, sys
 import cadquery as cq
+from fabrouter import clock
 from fabrouter.circles import full_circles
+from fabrouter.once import per_shape, valid, volume
+
+CHECKS_SHARE = 0.6  # of a limited time (clock.py): the rest is for the price, the drawing and the picture
+CHECK_NAMES = {  # what a check that did not finish would have looked at
+    "voids": "sealed cavities", "sheet": "constant sheet thickness", "sheet_form": "sheet shape", "bends": "bends",
+    "narrow": "narrow features", "feature_webs": "material between features", "flat_pattern": "flat pattern",
+    "walls": "wall thickness", "corners": "inside corners", "access": "tool access", "pockets": "deep pockets",
+    "turning": "turning", "holes": "hole depth", "d_bores": "D-bores", "support": "print supports",
+    "moulding": "draft and undercuts", "webs": "material around holes", "callouts": "threads and fits",
+}
 
 PROCESS_RULES = {
     "cnc_milling": dict(min_hole=1.0, min_tol=0.025, envelope=(1000, 500, 300)),
@@ -104,6 +115,7 @@ def _flat_pattern_check(shape: cq.Shape, t: float) -> list[dict]:
     ]
 
 
+@per_shape
 def precise_bbox(shape: cq.Shape) -> cq.BoundBox:
     """Exact bounding box. The default one is padded by the shape's tolerance, so a 10 mm part imported from STEP
     reads 10.01 or more; this one uses the geometry itself."""
@@ -153,7 +165,7 @@ def check(
         )
     solids = shape.Solids()
     facts["solids"] = len(solids)
-    if not solids or shape.Volume() <= 1e-9:
+    if not solids or volume(shape) <= 1e-9:
         issues.append(
             issue(
                 "NO_SOLID",
@@ -183,7 +195,7 @@ def check(
             note="Advisory only; design responsibility stays with the customer.",
         )
     # a mesh is valid when it is closed (reported above); OCCT's full check takes minutes on one
-    facts["valid"] = True if mesh_facts else shape.isValid()
+    facts["valid"] = True if mesh_facts else valid(shape)
     if not facts["valid"]:
         issues.append(
             issue(
@@ -207,7 +219,7 @@ def check(
                 "SOLID_COUNT", "error", f"Expected 1 solid, found {len(solids)}.", fix
             )
         )
-    vol = shape.Volume()
+    vol = volume(shape)
     bb = precise_bbox(shape)
     box_vol = bb.xlen * bb.ylen * bb.zlen
     facts.update(
@@ -309,9 +321,10 @@ def check(
             from fabrouter import callouts as co
             from fabrouter.drawing import find_holes
 
-            more, ops = co.check(
-                callouts or [], find_holes(shape), process, rules["min_tol"], material
-            )
+            done, found = clock.attempt(CHECKS_SHARE, lambda: find_holes(shape))
+            if not done and callouts:
+                facts.setdefault("not_checked", []).append(CHECK_NAMES["callouts"])
+            more, ops = co.check(callouts or [], found, process, rules["min_tol"], material) if done else ([], {})
             issues += [
                 dict(location_mm=None, **i) if "location_mm" not in i else i
                 for i in more
@@ -322,6 +335,18 @@ def check(
             facts.setdefault("analysis_errors", []).append(
                 f"callouts: {type(e).__name__}: {e}"
             )
+    if facts.get("not_checked"):
+        issues.append(
+            dict(
+                code="CHECK_INCOMPLETE",
+                severity="warning",
+                location_mm=None,
+                message=f"This part is too detailed to check fully here in time. Not checked for {process}: "
+                f"{', '.join(facts['not_checked'])}.",
+                fix="Check it on your own computer, where there is no time limit (pip install fabrouter), or send a "
+                "simpler version (without text, threads or logos).",
+            )
+        )
     ok = not any(i["severity"] == "error" for i in issues)
     return dict(
         ok=ok,
@@ -345,7 +370,10 @@ def _geometry(
 
     def run(name, fn):
         try:
-            res = fn()
+            done, res = clock.attempt(CHECKS_SHARE, fn)
+            if not done:
+                facts.setdefault("not_checked", []).append(CHECK_NAMES.get(name, name))
+                return
         except Exception as e:
             errors.append(f"{name}: {type(e).__name__}: {e}")
             return
@@ -356,7 +384,8 @@ def _geometry(
             out.extend(res)
 
     tris = dfm.triangles(shape)
-    samples = dfm.wall_samples(shape, tris)
+    done, samples = clock.attempt(CHECKS_SHARE, lambda: dfm.samples_of(shape))
+    samples = samples if done else []  # every check below then finds no time left and says so
     if samples:
         facts["min_wall_mm"] = round(min(s for s, _ in dfm.walls(samples) or samples), 2)
     surface = sum(t.area for t in tris)
