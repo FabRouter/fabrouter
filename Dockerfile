@@ -1,5 +1,5 @@
 # FabRouter hosted MCP server: streamable HTTP at /mcp, files at /files/<id>/<name>, health at /healthz
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libgl1 libglu1-mesa libxrender1 libxext6 libsm6 \
