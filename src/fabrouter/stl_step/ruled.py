@@ -6,6 +6,7 @@ through far more corners than it has freedom for, a wrong one does not."""
 
 from __future__ import annotations
 
+import functools
 import heapq
 import itertools
 import math
@@ -20,11 +21,36 @@ from fabrouter.stl_step.patches import Free, _flatten, _pieces
 TOP = 6  # highest degree of the two curves: with more freedom, two neighbouring faces can pass for one
 
 
+@functools.lru_cache(None)
+def _ways(n):
+    return np.array([math.comb(n, k) for k in range(n + 1)], float)[:, None]
+
+
 def _bern(t, n, d=0):
-    if d == 0:
-        return np.stack([math.comb(n, k) * t**k * (1 - t) ** (n - k) for k in range(n + 1)], 1)
-    b, z = _bern(t, n - 1), np.zeros((len(t), 1))
-    return n * (np.c_[z, b] - np.c_[b, z])
+    """The n + 1 Bernstein polynomials (or their derivatives) at t, one per column."""
+    out = np.empty((n + 1, len(t)))
+    if d:
+        b = _bern(t, n - 1).T
+        out[0], out[1:] = 0.0, b
+        out[:-1] -= b
+        out *= n
+        return out.T
+    out[0] = 1.0
+    for k in range(1, n + 1):
+        np.multiply(out[k - 1], t, out[k])
+    s = p = 1 - t
+    for k in range(n - 1, -1, -1):
+        out[k] *= p
+        p = p * s
+    out *= _ways(n)
+    return out.T
+
+
+@functools.lru_cache(None)
+def _powers(n):
+    """Control points of a curve to its coefficients in powers of (t - 1/2): one table then gives point and slopes."""
+    x = np.cos(np.pi * (np.arange(n + 1) + 0.5) / (n + 1)) / 2
+    return np.linalg.solve(np.vander(x, n + 1, increasing=True), _bern(x + 0.5, n))
 
 
 def _raise(C):
@@ -385,16 +411,23 @@ def _curve(P, goal, top=TOP, least_spare=4):
     """(control points, u of each point, points to spare) of a smooth curve through the 2D points P, in order."""
     step = np.linalg.norm(np.diff(P, axis=0), axis=1)
     size = np.linalg.norm(np.ptp(P, axis=0))
+    px, py = P.T
 
     def foot(C, u):
         n = len(C) - 1
-        Q = np.diff(C, 2, axis=0) * n * (n - 1)
+        k, K = np.arange(1.0, n + 1), (_powers(n) @ C).T
+        K1 = K[:, 1:] * k
+        K2 = K1[:, 1:] * k[:-1]
+        W = np.ones((n + 1, len(u)))
         for _ in range(8):
-            b, d = _bern(u, n), _bern(u, n, 1) @ C
-            r, e = P - b @ C, (d * d).sum(1)
-            du = (r * d).sum(1) / np.maximum(e - (r * (_bern(u, n - 2) @ Q)).sum(1), 0.3 * e + 1e-30)
-            u = np.clip(u + np.clip(du, -0.1, 0.1), -0.2, 1.2)
-            if np.abs(du).max() < 1e-9:
+            w = u - 0.5
+            for j in range(1, n + 1):
+                np.multiply(W[j - 1], w, W[j])
+            (x, y), (dx, dy), (qx, qy) = K @ W, K1 @ W[:-1], K2 @ W[:-2]
+            rx, ry, e = px - x, py - y, dx * dx + dy * dy
+            du = (rx * dx + ry * dy) / np.maximum(e - (rx * qx + ry * qy), 0.3 * e + 1e-30)
+            u = np.minimum(np.maximum(u + np.minimum(np.maximum(du, -0.1), 0.1), -0.2), 1.2)
+            if max(du.max(), -du.min()) < 1e-9:
                 break
         b, d = _bern(u, n), _bern(u, n, 1) @ C
         d /= np.maximum(np.linalg.norm(d, axis=1), 1e-30)[:, None]

@@ -4,11 +4,14 @@ from __future__ import annotations
 import cadquery as cq
 import numpy as np
 from OCP.BRep import BRep_Tool
+from OCP.BRepGProp import BRepGProp
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepTools import BRepTools
+from OCP.GProp import GProp_GProps
 from OCP.TopLoc import TopLoc_Location
 
 SAMPLES = 600
+DENSE = 20000  # triangles for one face: finer than any viewer draws it, and slow
 
 
 def _to_triangles(points: np.ndarray, tris: np.ndarray) -> np.ndarray:
@@ -70,15 +73,19 @@ def draws(f: cq.Face) -> bool:
     if f.geomType() in ("PLANE", "BSPLINE"):
         return True
     f, area = cq.Shape.cast(f.copy().wrapped), f.Area()
-    for tol, angle in ((0.1, 0.3), (0.05, 0.2), (0.02, 0.1), (0.02, 0.04), (0.01, 0.12), (0.004, 0.04)):
+    n, was = 0, 1.0
+    for tol, angle in ((0.1, 0.3), (0.05, 0.2), (0.02, 0.1), (0.01, 0.12), (0.02, 0.04), (0.004, 0.04)):
+        if n * max(1.0, was / angle) ** 2 > DENSE:
+            continue
         BRepTools.Clean_s(f.wrapped)
         BRepMesh_IncrementalMesh(f.wrapped, tol, False, angle, False)
         t = BRep_Tool.Triangulation_s(f.wrapped, TopLoc_Location())
         if t is None or not t.NbTriangles():
             return False
-        v = np.array([t.Node(i).Coord() for i in range(1, t.NbNodes() + 1)])
-        x = v[np.array([t.Triangle(i).Get() for i in range(1, t.NbTriangles() + 1)], int) - 1]
-        if not 0.6 < _areas(x).sum() / area < 1.4:
+        n, was = t.NbTriangles(), angle
+        drawing = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(f.wrapped, drawing, False, True)  # the area of the triangles, not of the face
+        if not 0.6 < drawing.Mass() / area < 1.4:
             return False
     return True
 

@@ -50,6 +50,7 @@ from fabrouter import occ  # noqa: F401 - makes Faces() and Edges() quick
 from fabrouter.stl_step.patches import _pieces
 from fabrouter.stl_step.surfaces import (
     NotConvertible,
+    Sphere,
     Welded,
     circ2,
     perp,
@@ -787,6 +788,9 @@ def convert(tris: np.ndarray, budget: float = 40.0) -> tuple[cq.Shape | None, di
     """The solid and {"maybe_round"}, or None and {"refused"}: why there is no trustworthy answer."""
     m = Welded(tris)
     reg, surf, sgn, ff, _ = segment(m, budget)
+    flats = _meant_flat(m, reg, surf) | _balls(m, reg, surf)
+    if flats.any():
+        _flatten(m, reg, surf, sgn, flats)
     v = m.V[m.F]
     mv = float(np.einsum("ij,ij->i", v[:, 0], np.cross(v[:, 1], v[:, 2])).sum() / 6)
     if ff > FACETED:
@@ -855,6 +859,46 @@ def convert(tris: np.ndarray, budget: float = 40.0) -> tuple[cq.Shape | None, di
     if far > 0.05:
         info["sag"] = [round(far, 4), round(more, 3)]
     return sol, info
+
+
+def _balls(m, reg, surf):
+    """A ring whose large radius is next to nothing is a ball, and the CAD kernel takes no ring below zero. Changes those
+    in place; returns the triangles of any that are neither."""
+    lost = np.zeros(len(reg), bool)
+    for k, s in enumerate(surf):
+        if isinstance(s, tuple) or s.k != "torus" or s.R > 2 * m.tol:
+            continue
+        T = np.where(reg == k)[0]
+        if not len(T):
+            continue
+        x = m.V[np.unique(m.F[T])]
+        ball = Sphere(s.p, s.r)
+        ball = min((ball, ball.fit(x)), key=lambda b: np.abs(b.dist(x)).max())
+        if np.abs(ball.dist(x)).max() < max(0.003, 2 * m.tol, 1.5 * np.abs(s.dist(x)).max()):
+            surf[k] = ball
+        elif s.R <= 0:
+            lost[T] = True
+    return lost
+
+
+def _meant_flat(m, reg, surf):
+    """The triangles of cylinders that were flats to begin with. One file is drawn to one fineness: where it takes a
+    small hole in steps of 9 degrees, a large round face in steps of 30, standing off further too, was never round."""
+    steps = []
+    for k, s in enumerate(surf):
+        if isinstance(s, tuple) or s.k != "cylinder":
+            continue
+        T = np.where(reg == k)[0]
+        q = m.nb[T]
+        w = np.arccos(np.clip(np.einsum("ij,ikj->ik", m.N[T], m.N[q]), -1, 1))
+        w = w[np.isin(q, T) & (w > 1e-3)]
+        if len(w):
+            turn = float(np.median(w))
+            steps.append((k, len(w) // 2, turn, s.r * (1 - math.cos(turn / 2))))
+    fine = [(turn, off) for _, folds, turn, off in steps if folds >= 12]
+    coarse = [(k, turn, off) for k, _, turn, off in steps if turn > math.radians(14) and off > 0.05]
+    flat = [k for k, turn, off in coarse if any(turn > 2.5 * t and off > 2.5 * d for t, d in fine)]
+    return np.isin(reg, flat)
 
 
 def _coarse_by(m, reg, surf):

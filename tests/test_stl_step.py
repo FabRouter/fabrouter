@@ -492,3 +492,14 @@ def test_round_faces_draw_at_every_fineness(tmp_path):
     faces = cq.importers.importStep(str(out)).faces().vals()
     assert any(f.geomType() == "CONE" for f in faces)
     assert all(fit.draws(f) for f in faces)
+
+
+def test_flats_in_a_row_stay_flats_when_the_mesh_draws_its_holes_finely(tmp_path):
+    bar = cq.Workplane("XY").polyline([(0, 0), (40, 0), (40, 12), (38.66, 17), (35, 20.66), (30, 22), (0, 22)]).close()
+    part = bar.extrude(30).faces("<Y").workplane(centerOption="CenterOfBoundBox").hole(5.5)
+    path = tmp_path / "bar.stl"
+    cq.exporters.export(part, str(path), tolerance=0.01, angularTolerance=0.1)
+    shape, report = stl_step.convert(str(path), "mm", 60)
+    assert shape is not None, report
+    assert report["faces"] == {"flat": 9, "cylinder": 1}
+    assert abs(shape.Volume() / part.val().Volume() - 1) < 1e-4

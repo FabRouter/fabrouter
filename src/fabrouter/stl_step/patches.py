@@ -6,11 +6,13 @@ vertices, which a CAD export puts on the true surface. The fit is measured; what
 from __future__ import annotations
 
 import collections
+import functools
 import heapq
 import math
 
 import numpy as np
 from scipy.interpolate import BSpline
+from scipy.linalg import LinAlgError, solveh_banded
 from scipy.sparse import coo_matrix, csr_matrix, diags, eye, kron, vstack
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
@@ -54,6 +56,35 @@ def _knots(a, b, spans):
     return np.r_[[a] * DEG, np.linspace(a, b, spans + 1), [b] * DEG]
 
 
+@functools.lru_cache(256)
+def _pieces_of(spans):
+    """On evenly spaced knots: each span's four basis functions as cubics of the way through it, [span, function, power]."""
+    x = np.array([0.1, 0.35, 0.65, 0.9])
+    N = _four(_knots(0.0, float(spans), spans), (np.arange(spans)[:, None] + x).ravel())[1].reshape(spans, 4, 4)
+    return np.swapaxes(np.linalg.solve(np.broadcast_to(np.vander(x, 4, increasing=True), (spans, 4, 4)), N), 1, 2)
+
+
+def _even(t):
+    step = np.diff(t[DEG:-DEG])
+    return bool(np.ptp(step) < 1e-9 * step.max())
+
+
+def _evenly(t, x, slope):
+    """_four() on evenly spaced knots, several times faster: (first, functions, their derivatives or None)."""
+    n = len(t) - 2 * DEG - 1
+    h = (t[-1] - t[0]) / n
+    z = np.minimum(np.maximum((x - t[0]) / h, 0.0), n)
+    k = np.minimum(z.astype(int), n - 1)
+    w, M = z - k, _pieces_of(n)[k]
+    W = np.ones((len(x), 4, 1))
+    W[:, 1, 0], W[:, 2, 0], W[:, 3, 0] = w, w * w, w * w * w
+    if not slope:
+        return k, (M @ W)[:, :, 0], None
+    D = np.zeros((len(x), 4, 1))
+    D[:, 1, 0], D[:, 2, 0], D[:, 3, 0] = 1 / h, 2 * w / h, 3 * W[:, 2, 0] / h
+    return k, (M @ W)[:, :, 0], (M @ D)[:, :, 0]
+
+
 class Free:
     k = "free"
     a = None
@@ -61,6 +92,7 @@ class Free:
 
     def __init__(s, tu, tv, C, uv, F):
         s.tu, s.tv, s.C = tu, tv, C  # C[i, j] = control point
+        s.even = _even(tu) and _even(tv)
         s._seed(uv, F)
 
     def _seed(s, uv, F):
@@ -72,15 +104,20 @@ class Free:
         s.p = x.mean(0)
 
     def _all(s, uv, ways):
-        i, A = _four(s.tu, uv[:, 0])
-        j, B = _four(s.tv, uv[:, 1])
+        dA = dB = None
+        if s.even:
+            i, A, dA = _evenly(s.tu, uv[:, 0], any(du for du, _ in ways))
+            j, B, dB = _evenly(s.tv, uv[:, 1], any(dv for _, dv in ways))
+        else:
+            i, A = _four(s.tu, uv[:, 0])
+            j, B = _four(s.tv, uv[:, 1])
         nv = s.C.shape[1]
         near = np.add.outer(np.arange(DEG + 1) * nv, np.arange(DEG + 1)).ravel()
         P = np.take(s.C.reshape(-1, 3), (i * nv + j)[:, None] + near, axis=0)  # the 16 control points of each
         out = []
         for du, dv in ways:
-            a = _four(s.tu, uv[:, 0], 1)[1] if du else A
-            b = _four(s.tv, uv[:, 1], 1)[1] if dv else B
+            a = (dA if s.even else _four(s.tu, uv[:, 0], 1)[1]) if du else A
+            b = (dB if s.even else _four(s.tv, uv[:, 1], 1)[1]) if dv else B
             out.append((((a[:, :, None] * b[:, None, :]).reshape(-1, 1, len(near))) @ P)[:, 0])
         return out
 
@@ -161,7 +198,7 @@ def _flatten(V, F):
     M = A[:, keep]
     rhs = -A[:, pin] @ val
     try:
-        sol = splu((M.T @ M + 1e-14 * eye(len(keep))).tocsc()).solve(M.T @ rhs)
+        sol = _splu((M.T @ M + 1e-14 * eye(len(keep))).tocsc(), M.T @ rhs)
     except RuntimeError:
         return None
     z = np.zeros(2 * n)
@@ -185,6 +222,34 @@ def _h(a, b):
     from scipy.sparse import hstack
 
     return hstack([a, b])
+
+
+def _splu(S, y):
+    """x with S x = y, for S sparse, symmetric and positive."""
+    return splu(S, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options={"SymmetricMode": True}).solve(y)
+
+
+def _solve(S, y, ku, kv):
+    """The same for a grid of ku x kv unknowns, each tied to the nearest three either way: a band along the diagonal."""
+    S = S.tocoo()
+    i, j = S.row, S.col
+    order = np.arange(ku * kv)
+    if kv > ku:
+        order = order.reshape(ku, kv).T.ravel()
+        place = np.empty_like(order)
+        place[order] = np.arange(ku * kv)
+        i, j = place[i], place[j]
+    w = DEG * min(ku, kv) + DEG
+    up = j >= i
+    band = np.zeros((w + 1, ku * kv))
+    band[w + i[up] - j[up], j[up]] = S.data[up]
+    try:
+        x = solveh_banded(band, y[order], overwrite_ab=True, check_finite=False)
+    except LinAlgError:  # flat to within rounding
+        return _splu(S.tocsc(), y)
+    out = np.empty_like(x)
+    out[order] = x
+    return out
 
 
 def _bend(n, h):
@@ -259,10 +324,10 @@ def fit(V, F, N, good, most, cap=np.inf):
         Gv = diags([-1.0, 1.0], [0, 1], shape=(kv - 1, kv)) / hv
         P = kron(Du.T @ Du, eye(kv)) + kron(eye(ku), Dv.T @ Dv) + 2 * kron(Gu.T @ Gu, Gv.T @ Gv)
         MW = diags(W * W) @ M
+        G, y = M.T @ MW + 1e-13 * eye(ku * kv), MW.T @ X
         for stiff in (1e-7, 1e-5, 1e-3):
             lam = stiff * len(uv) / (ku * kv) * min(hu, hv) ** 4
-            lu = splu((M.T @ MW + lam * P + 1e-13 * eye(ku * kv)).tocsc())
-            C = lu.solve(MW.T @ X)
+            C = _solve(G + lam * P, y, ku, kv)
             off = np.linalg.norm((M @ C)[:n0] - V, axis=1)
             if not (off.max() < most and np.quantile(off, 0.95) < good):
                 break
