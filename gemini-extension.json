@@ -1,6 +1,6 @@
 {
   "name": "fabrouter",
-  "version": "0.3.32",
+  "version": "0.3.33",
   "description": "Find out if a part can be made, how, and roughly what it costs. Design a part or check a STEP file for CNC machining, 3D printing, sheet metal (laser cutting and bending) and injection moulding, or an STL/3MF for 3D printing. Says what to fix, estimates the price, makes shop drawings and quote requests, and lists shops that can make it. Bundles the hosted FabRouter MCP server (no sign-in).",
   "mcpServers": {
     "fabrouter": {

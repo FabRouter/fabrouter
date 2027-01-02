@@ -578,3 +578,73 @@ def test_a_countersink_lost_in_the_export_comes_back_in_the_step_and_is_said(tmp
     assert report["faces"]["cone"] and report["faces"]["cylinder"]
     assert report["faces_put_back"][0]["kind"] == "round"
     assert "Check there" in stl_step.summary(report)
+
+
+def test_a_long_straight_border_is_not_drawn_as_a_huge_arc():
+    """A hair's noise at the two ends of a long border: a circle metres wide goes through every point, and left the
+    faces by millimetres in between, so both were given up for flats."""
+    from fabrouter.stl_step import solid
+
+    part = cq.Workplane().box(355, 85, 3).edges(">Y and >Z").fillet(1.5).val()
+    v, t = part.tessellate(0.02, 0.1)
+    tris = np.array([p.toTuple() for p in v])[np.array(t)]
+    a, b = np.array([-177.5, 41.0, 1.5]), np.array([177.5, 41.0, 1.5])  # where the flat top meets the rounding
+    at = [a + [x, -0.005, 0] for x in (0.07, 354.93)]
+    out = []
+    for tri in tris:
+        i = [k for k in range(3) if min(np.abs(tri[k] - a).max(), np.abs(tri[k] - b).max()) < 1e-6]
+        if len(i) < 2:
+            out.append(tri)
+            continue
+        k = next(k for k in range(3) if k not in i)
+        p, q, top = tri[(k + 1) % 3], tri[(k + 2) % 3], tri[k]
+        line = [p, *(at if p[0] < q[0] else at[::-1]), q]
+        out += [np.array([top, x, y]) for x, y in zip(line, line[1:])]
+    assert len(out) == len(tris) + 4
+    shape, info = solid.convert(np.array(out), 30)
+    assert shape is not None, info
+    assert shape.isValid() and len(shape.Faces()) == 7
+    assert abs(shape.Volume() / part.Volume() - 1) < 1e-4
+    assert max(e.Length() for e in shape.Edges()) < 355.01
+
+
+def test_a_result_has_to_last_through_both_saves(monkeypatch):
+    """A face whose border was allowed an 11 mm gap was valid once saved, and fell apart the next time."""
+    box = cq.Workplane().box(60, 40, 8).val()
+    assert solid.lasts(box, 72) == 2
+    saves, saved = [], solid._saved
+
+    def second_fails(shape):
+        saves.append(shape)
+        bow_tie = cq.Wire.makePolygon([cq.Vector(*p) for p in ((0, 0), (9, 9), (9, 0), (0, 9))], close=True)
+        return saved(shape) if len(saves) == 1 else cq.Face.makeFromWires(bow_tie)
+
+    monkeypatch.setattr(solid, "_saved", second_fails)
+    assert solid.lasts(box, 72) == 1 and len(saves) == 2
+
+
+def test_the_face_with_the_loosest_border_is_the_one_to_rebuild():
+    from OCP.BRep import BRep_Builder
+
+    faces = cq.Workplane().box(60, 40, 8).val().Faces()
+    BRep_Builder().UpdateEdge(faces[3].Edges()[0].wrapped, 2.0)
+    shared = [i for i, f in enumerate(faces) if any(e.isSame(faces[3].Edges()[0]) for e in f.Edges())]
+    assert solid._loosest(faces) == shared and 3 in shared and len(shared) == 2
+
+
+def test_what_falls_apart_once_saved_goes_to_the_next_converter(tmp_path, monkeypatch):
+    box = cq.Workplane().box(60, 40, 8)
+
+    def made(tris, out, seconds):
+        cq.exporters.export(box, str(out))
+        return out, {}
+
+    monkeypatch.setattr(stl_step, "_exact", made)
+    monkeypatch.setattr(stl_step, "_refit", made)
+    saves = stl_step._saves
+    monkeypatch.setattr(stl_step, "_saves", lambda shape, path: path.parent.name != "exact" and saves(shape, path))
+    shape, r = stl_step.convert(str(stl(tmp_path, box)))
+    assert shape is not None and r["converter"] == "refit"
+    assert "once saved" in r["tried"][0]["result"]
+    open_box = cq.Shell.makeShell(box.val().Faces()[:5])
+    assert not saves(open_box, tmp_path / "open.step")

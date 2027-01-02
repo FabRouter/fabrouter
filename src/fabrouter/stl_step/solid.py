@@ -373,6 +373,13 @@ def build(m, reg, surf, sgn):
             return None
         return s.p + s.a * z.mean(), s.a, float(rho.mean())
 
+    def strays(z, X, closed, s1, s2):
+        """Whether an arc leaves the two faces between the border's points, far more than straight lines would: a huge
+        circle goes through points that all lie near the two ends of a long straight border."""
+        off = lambda x: max(float(np.abs((x - s[1]) @ s[2] if isinstance(s, tuple) else s.dist(x)).max()) for s in (s1, s2))
+        on = np.array([z[0].Value(t).Coord() for t in np.linspace(z[1], z[2], 17)])
+        return off(on) > max(0.02, 10 * tolv, 3 * off((X + np.roll(X, -1, 0))[: None if closed else -1] / 2))
+
     def curve(X, closed, r1, r2):
         """(Geom curve, t0, t1) through the border points X, using what the two surfaces allow."""
         s1, s2 = surf[r1], surf[r2]
@@ -435,6 +442,8 @@ def build(m, reg, surf, sgn):
                 xd = unit(xd - (xd @ nn) * nn)
                 g = Geom_Circle(gp_Ax2(P(co), D(nn), D(xd)), r)
                 z = arc((g, lambda a, b: math.atan2(b, a)), co, nn, xd)
+                if z and strays(z, X, closed, s1, s2):
+                    break
                 if z:
                     stats["circle"] += 1
                     return z
@@ -698,6 +707,19 @@ def sound(shape, diag):
     return _undrawn(shape).isValid() and whole(shape, diag)
 
 
+def lasts(sol, diag):
+    """How many saves a shape comes through, of the two it has before it: a face whose border needed an 11 mm gap to
+    close was valid in the first file and fell apart in the second, the one that is handed over."""
+    back = _saved(sol)
+    return 0 if not sound(back, diag) else 2 if _undrawn(_saved(back)).isValid() else 1
+
+
+def _loosest(faces):
+    """Which of these faces have the border that needs the widest gap to close."""
+    gap = [max(BRep_Tool.Tolerance_s(e.wrapped) for e in f.Edges()) for f in faces]
+    return [i for i, g in enumerate(gap) if g == max(gap)]
+
+
 FACETED = 0.08  # the most of the surface that may stay as the mesh's own flats; what does is reported
 
 
@@ -833,13 +855,19 @@ def convert(tris: np.ndarray, budget: float = 40.0) -> tuple[cq.Shape | None, di
             sol, info = build(m, r2, s2, g2)
             closed = sol.isValid() and not info["open"]
             good = closed and whole(sol, m.diag)
-            if good and sound(_saved(sol), m.diag) or time.process_time() > end:
+            saves = lasts(sol, m.diag) if good else 0
+            if saves == 2 or time.process_time() > end:
                 break
             bad, cross = info["bad"], {}
             if good:  # but not once it is saved: cut those faces in two
                 fs = [f for _, f in info["faces"]]
-                back = _saved(cq.Compound.makeCompound([cq.Shape.cast(f) for f in fs])).Faces()
-                bad = {r for (r, _), f in zip(info["faces"], back) if len(back) == len(fs) and not sound(f, m.diag)}
+                once = _saved(cq.Compound.makeCompound([cq.Shape.cast(f) for f in fs]))
+                back, twice, bad = once.Faces(), _saved(once).Faces(), set()
+                if len(back) == len(twice) == len(fs):
+                    bad = {r for (r, _), f, g in zip(info["faces"], back, twice)
+                           if not sound(f, m.diag) or not _undrawn(g).isValid()}
+                    if saves == 1 and not bad:  # each face lasts on its own, but not all of them together
+                        bad = {info["faces"][i][0] for i in _loosest(back)}
                 cross = {r: _crossing(f) for (r, _), f in zip(info["faces"], back) if r in bad and isinstance(s2[r], tuple)}
                 two = {r for r in bad if cut[r2 == r].max() < 3 and _halve(m, r2 == r, reg, surf, sgn)}
                 for r in two:
