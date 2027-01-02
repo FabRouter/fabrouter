@@ -21,6 +21,7 @@ import cadquery as cq
 import numpy as np
 
 from fabrouter import mesh
+from fabrouter.stl_step.repair import repair
 
 UNITS = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "inch": 25.4}
 LOCAL_SECONDS, HOSTED_SECONDS = 900.0, 90.0
@@ -115,6 +116,8 @@ def convert(path: str, units: str = "mm", seconds: float = LOCAL_SECONDS) -> tup
                       "fix": "an STL file does not say its units: pass units, \"m\" if it was drawn in metres"}
     if _signed(tris) < 0:
         tris = tris[:, ::-1]
+    count = len(tris)
+    tris, put_back = repair(tris)
     spare, tried, left = None, [], lambda: seconds - (time.monotonic() - start)
     with tempfile.TemporaryDirectory(prefix="fabrouter_stl_") as td:
         for name, run, share in (("exact", _exact, min(150.0, 0.6 * seconds)), ("refit", _refit, None)):
@@ -133,8 +136,10 @@ def convert(path: str, units: str = "mm", seconds: float = LOCAL_SECONDS) -> tup
                 continue
             kinds = collections.Counter(KINDS.get(f.geomType(), "free-form") for f in shape.Faces())
             report = {"converter": name, "bodies": len(shape.Solids()), "faces": dict(kinds.most_common()),
-                      "triangles": len(tris), "size_mm": [round(float(x), 3) for x in size], "fit": fit,
+                      "triangles": count, "size_mm": [round(float(x), 3) for x in size], "fit": fit,
                       "tried": tried, "seconds": round(time.monotonic() - start, 1)}
+            if put_back:
+                report["faces_put_back"] = put_back
             if info.get("maybe_round"):
                 report["maybe_round"] = info["maybe_round"]
             if info.get("sag"):
@@ -167,6 +172,11 @@ def summary(report: dict) -> str:
     if cuts:
         note += (f" The mesh is coarse: between its corners it cuts across the curved faces by up to {cuts:g} mm. The STEP "
                  "follows the curves, so its volume differs a little from the mesh's.")
+    lost = report.get("faces_put_back")
+    if lost:
+        where = "; ".join("{} at {:g}, {:g}, {:g}".format(f["kind"], *f["location_mm"]) for f in lost[:4])
+        note += (f" The mesh had {'a hole' if len(lost) == 1 else f'{len(lost)} holes'} where a face was missing, closed with "
+                 f"the simplest face that fits ({where}{' ...' if len(lost) > 4 else ''}, in mm). Check there.")
     return (f"{report['triangles']} triangles became {n} CAD faces ({kinds}). The corners of the mesh lie within {off:.3f} mm of the "
             f"new surface, checked at up to {_samples()} points.{note}")
 

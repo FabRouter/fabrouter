@@ -1,4 +1,5 @@
 import itertools
+import re
 
 import cadquery as cq
 import pytest
@@ -104,7 +105,7 @@ def test_hole_table_has_no_noise_after_meshing(name, tmp_path):
         assert h.center[{"X": 0, "Y": 1, "Z": 2}[h.axis]] - (bb.xmin, bb.ymin, bb.zmin)["XYZ".index(h.axis)] >= 0
     make_pdf(shape, str(tmp_path / "p.pdf"), DrawingInfo(name))
     text = _pdf_text(tmp_path / "p.pdf")
-    table = text[text.index("HOLE TABLE"):]
+    table = re.sub(r"\d{4}-\d\d-\d\d", "", text[text.index("HOLE TABLE"):])  # the drawing's date: 2027-01-02
     assert "-0" not in table and "0.01" not in table
 
 

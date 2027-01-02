@@ -1,3 +1,5 @@
+import copy
+
 import pytest
 
 from fabrouter import custom, server
@@ -127,3 +129,38 @@ def test_every_part_gets_a_preview_png(tmp_path):
     assert len(raw) == 480 * (1 + 640 * 3)
     # the part is drawn: not every pixel is background
     assert raw.count(bytes([247, 247, 245])) < 640 * 480 * 0.95
+
+
+PLATE = {"shape": "rect", "w_mm": 80, "h_mm": 40}
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"profile": PLATE, "extrude": 3},
+        {"profile": PLATE, "extrude": {"distance_mm": 3}},
+        {"extrude": {"profile": {"w_mm": 80, "h_mm": 40}, "height_mm": 3}},
+        {"profile": [[0, 0], [80, 0], [80, 40], [0, 40]], "extrude": {"height": 3}},
+        {"base": {"profile": PLATE, "thickness_mm": 3}},
+    ],
+)
+def test_the_same_plate_said_other_ways(spec):
+    asked = copy.deepcopy(spec)
+    shape, report, errors, fatal = custom.build(spec)
+    assert not fatal and not errors and spec == asked
+    assert report["base"]["type"] == "extrude" and report["bbox_mm"] == [80, 40, 3]
+    assert shape.Volume() == pytest.approx(80 * 40 * 3)
+
+
+def test_a_revolve_without_its_type_and_what_stays_refused():
+    outline = [[0, 0], [5, 0], [5, 20], [0, 20]]
+    assert custom.build({"revolve": outline})[1]["base"]["type"] == "revolve"
+    assert custom.build({"base": {"points": outline}})[1]["base"]["type"] == "revolve"
+    for spec in (
+        {"profile": PLATE, "extrude": 3, "revolve": outline},  # two parts in one
+        {"profile": PLATE, "extrude": {"height": 3, "depth": 4}},  # which of them?
+        {"profile": PLATE, "extrude": 3, "holes": []},
+        {"profile": PLATE},
+    ):
+        assert custom.build(spec)[3]
+    assert custom.EXAMPLE in custom.build({"extrude": 3, "revolve": outline})[3]

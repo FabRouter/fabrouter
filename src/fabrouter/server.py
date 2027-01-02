@@ -1829,7 +1829,7 @@ def custom_part(
     shape, report, build_errors, fatal = custom.build(spec)
     if fatal:
         return {"error": fatal, "fix": "see the spec description: base.type extrude (plane, profile, height_mm) or "
-                                       "revolve (points [[r, z], ...])"}
+                                       f"revolve (points [[r, z], ...]), e.g. {custom.EXAMPLE}"}
     shape, feat_applied, feat_errors, extra_callouts, ferr = _edit_features(shape, features)
     if ferr:
         return ferr

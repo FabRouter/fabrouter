@@ -30,6 +30,67 @@ MAX_POINTS = 100
 SHAPES = ("rect", "circle", "slot", "polygon")
 EDGE_GROUPS = {"vertical": "|Z", "top": ">Z", "bottom": "<Z", "all": None}
 PLANES = ("XY", "XZ", "YZ")
+HEIGHTS = ("height", "distance_mm", "distance", "depth_mm", "depth", "thickness_mm", "thickness")
+EXAMPLE = (
+    '{"base": {"type": "extrude", "profile": {"shape": "rect", "w_mm": 80, "h_mm": 40}, "height_mm": 3}}'
+)
+
+
+def _profile(raw: Any) -> Any:
+    """A profile given as its points, or without its shape's name, when what it has can only mean one shape."""
+    if isinstance(raw, list):
+        return {"shape": "polygon", "points": raw}
+    if not isinstance(raw, dict) or "shape" in raw:
+        return raw
+    for shape, keys in (
+        ("circle", {"dia_mm"}),
+        ("rect", {"w_mm", "h_mm"}),
+        ("slot", {"length_mm", "width_mm"}),
+        ("polygon", {"points"}),
+    ):
+        if keys <= set(raw):
+            return {"shape": shape, **raw}
+    return raw
+
+
+def _plainly(spec: dict) -> dict:
+    """The spec with its base where build() looks for it. Agents also write {"profile": ..., "extrude": 3}: the same
+    thing said another way is read, and anything that could mean two things is left to be refused."""
+    spec = dict(spec)
+    if "base" not in spec:
+        kinds = [k for k in ("extrude", "revolve") if k in spec]
+        if len(kinds) > 1:
+            return spec
+        base = {k: spec.pop(k) for k in ("type", "plane", "profile", "height_mm", "points") if k in spec}
+        for kind in kinds:
+            how = spec.pop(kind)
+            if isinstance(how, dict):
+                base.update(how)
+            elif isinstance(how, list):
+                base["points"] = how
+            elif not isinstance(how, bool):
+                base["height_mm"] = how
+            base["type"] = kind
+        if base:
+            spec["base"] = base
+    base = spec.get("base")
+    if isinstance(base, dict):
+        base = dict(base)
+        if "type" not in base:
+            if "profile" in base:
+                base["type"] = "extrude"
+            elif "points" in base and not any(k in base for k in ("height_mm", *HEIGHTS)):
+                base["type"] = "revolve"
+        if base.get("type") == "extrude":
+            said = [k for k in HEIGHTS if k in base]
+            if "height_mm" not in base and len(said) == 1:
+                base["height_mm"] = base.pop(said[0])
+            if "profile" not in base and "points" in base:
+                base["profile"] = base.pop("points")
+            if "profile" in base:
+                base["profile"] = _profile(base["profile"])
+        spec["base"] = base
+    return spec
 
 
 def _points(raw: Any, name: str, lo: tuple[float, float]) -> list[tuple[float, float]]:
@@ -196,13 +257,14 @@ def build(spec: Any) -> tuple[cq.Shape | None, dict, list[dict], str | None]:
             errors,
             "spec must be an object with base (and optionally add, edges)",
         )
+    spec = _plainly(spec)
     unknown = set(spec) - {"base", "add", "edges"}
     if unknown:
         return (
             None,
             {},
             errors,
-            f"unknown spec keys {sorted(unknown)}; use base, add and edges",
+            f"unknown spec keys {sorted(unknown)}; use base, add and edges, e.g. {EXAMPLE}",
         )
     try:
         shape, base_info = _base(spec.get("base"))
