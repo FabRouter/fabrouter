@@ -606,3 +606,31 @@ def test_a_long_straight_border_is_not_drawn_as_a_huge_arc():
     assert shape.isValid() and len(shape.Faces()) == 7
     assert abs(shape.Volume() / part.Volume() - 1) < 1e-4
     assert max(e.Length() for e in shape.Edges()) < 355.01
+
+
+def test_a_border_held_together_only_by_its_gap_is_not_sound():
+    """A face whose edge was allowed 11 mm passed as valid, and fell apart the next time it was saved."""
+    from OCP.BRep import BRep_Builder
+
+    box = cq.Workplane().box(60, 40, 8).val()
+    assert solid.sound(box, 72) and solid.lasts(box, 72)
+    BRep_Builder().UpdateEdge(box.Edges()[0].wrapped, 2.0)
+    assert box.isValid() and not solid.sound(box, 72)
+
+
+def test_what_falls_apart_once_saved_goes_to_the_next_converter(tmp_path, monkeypatch):
+    box = cq.Workplane().box(60, 40, 8)
+
+    def made(tris, out, seconds):
+        cq.exporters.export(box, str(out))
+        return out, {}
+
+    monkeypatch.setattr(stl_step, "_exact", made)
+    monkeypatch.setattr(stl_step, "_refit", made)
+    saves = stl_step._saves
+    monkeypatch.setattr(stl_step, "_saves", lambda shape, path: path.parent.name != "exact" and saves(shape, path))
+    shape, r = stl_step.convert(str(stl(tmp_path, box)))
+    assert shape is not None and r["converter"] == "refit"
+    assert "once saved" in r["tried"][0]["result"]
+    open_box = cq.Shell.makeShell(box.val().Faces()[:5])
+    assert not saves(open_box, tmp_path / "open.step")

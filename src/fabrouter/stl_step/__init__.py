@@ -98,6 +98,13 @@ def _read(path: pathlib.Path) -> cq.Shape | None:
     return shape
 
 
+def _saves(shape: cq.Shape, path: pathlib.Path) -> bool:
+    """Whether the shape is still valid in the file that is handed over: its curves are written anew there."""
+    cq.exporters.export(cq.Workplane(obj=shape), str(path))
+    back = _read(path)
+    return back is not None and back.isValid()
+
+
 def convert(path: str, units: str = "mm", seconds: float = LOCAL_SECONDS) -> tuple[cq.Shape | None, dict]:
     """(solid, report), or (None, {error, fix}). report: converter, faces by kind, fit, size_mm, seconds, tried."""
     if units not in UNITS:
@@ -129,6 +136,8 @@ def convert(path: str, units: str = "mm", seconds: float = LOCAL_SECONDS) -> tup
                 try:
                     shape = _read(made)
                     fit, why = _measure(shape, tris, info.get("sag", (0.0, 0.0)))
+                    if not why and not _saves(shape, work / "again.step"):
+                        why = "the result does not hold together once saved"
                 except Exception as e:  # noqa: BLE001 - an unreadable result is no result
                     why = f"the result could not be read back ({type(e).__name__})"
             tried.append({"converter": name, "result": why or "converted", "seconds": round(time.monotonic() - t, 1)})
