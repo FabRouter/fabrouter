@@ -503,3 +503,78 @@ def test_flats_in_a_row_stay_flats_when_the_mesh_draws_its_holes_finely(tmp_path
     assert shape is not None, report
     assert report["faces"] == {"flat": 9, "cylinder": 1}
     assert abs(shape.Volume() / part.val().Volume() - 1) < 1e-4
+
+
+def _without(part, tmp_path, *lost):
+    """The mesh of a part with some of its faces left out, as a failed export leaves it."""
+    tris = []
+    for k, f in enumerate(part.faces().vals()):
+        if k not in lost:
+            x, t = f.tessellate(0.01, 0.1)
+            tris.append(np.array([p.toTuple() for p in x])[np.array(t)])
+    return np.concatenate(tris)
+
+
+def _volume(tris):
+    return float(np.einsum("ij,ij->i", tris[:, 0], np.cross(tris[:, 1], tris[:, 2])).sum() / 6)
+
+
+def _which(part, kind, area=None):
+    return [k for k, f in enumerate(part.faces().vals())
+            if f.geomType() == kind and (area is None or abs(f.Area() - area) < 0.5)]
+
+
+PLATE = cq.Workplane("XY").box(40, 30, 8)
+SUNK = PLATE.faces(">Z").workplane().cskHole(5, 10, 90)
+BORED = PLATE.faces(">Z").workplane().cboreHole(5, 10, 3)
+SHAFT = cq.Workplane("XY").circle(6).extrude(10)
+
+
+@pytest.mark.parametrize("part,lost,kinds", [
+    (SUNK, _which(SUNK, "CONE"), ["round"]),  # a countersink, not a plug
+    (SUNK, _which(SUNK, "CYLINDER"), ["round"]),
+    (BORED, _which(BORED, "PLANE", np.pi * (25 - 6.25)), ["flat"]),  # the ring at the bottom of a counterbore
+    (PLATE, _which(PLATE, "PLANE", 1200)[:1], ["flat"]),
+    (SHAFT, _which(SHAFT, "PLANE"), ["flat", "flat"]),  # both ends of a shaft whose side is there
+])
+def test_a_face_the_export_left_out_is_put_back(tmp_path, part, lost, kinds):
+    from fabrouter.stl_step.repair import repair
+
+    assert lost
+    whole, holed = _without(part, tmp_path), _without(part, tmp_path, *lost)
+    surfaces.Welded(whole)
+    with pytest.raises(surfaces.NotConvertible):
+        surfaces.Welded(holed)
+    mended, put = repair(holed)
+    surfaces.Welded(mended)
+    assert [f["kind"] for f in put] == kinds
+    assert _volume(mended) == pytest.approx(_volume(whole), rel=1e-4)
+
+
+def test_a_hole_that_is_not_plain_stays_open_and_a_closed_mesh_is_left_alone(tmp_path):
+    from fabrouter.stl_step.repair import repair
+
+    bent = PLATE.edges("|Z and >X and >Y").fillet(8)
+    whole = _without(bent, tmp_path)
+    assert repair(whole)[0] is whole
+    slot = PLATE.faces(">Z").workplane().slot2D(16, 6).cutThruAll()
+    stepped = cq.Workplane("XY").circle(8).extrude(3).faces(">Z").workplane().circle(5).extrude(3)
+    for part, lost in [
+        (bent, [*_which(bent, "CYLINDER"), _which(bent, "PLANE", 30 * 8)[0]]),  # two faces side by side
+        (slot, [k for k, f in enumerate(slot.faces().vals()) if f.BoundingBox().xlen < 17 and f.BoundingBox().ylen < 7]),
+        (stepped, [_which(stepped, "PLANE", np.pi * 64)[0], _which(stepped, "PLANE", np.pi * 25)[0]]),  # or a lost cone?
+    ]:
+        holed = _without(part, tmp_path, *lost)
+        mended, put = repair(holed)
+        assert mended is holed and put == []
+
+
+def test_a_countersink_lost_in_the_export_comes_back_in_the_step_and_is_said(tmp_path):
+    path = tmp_path / "sunk.stl"
+    mesh._write_stl(_without(SUNK, tmp_path, *_which(SUNK, "CONE")), str(path))
+    shape, report = stl_step.convert(str(path), "mm", 60)
+    assert shape is not None, report
+    assert shape.Volume() == pytest.approx(SUNK.val().Volume(), rel=1e-4)
+    assert report["faces"]["cone"] and report["faces"]["cylinder"]
+    assert report["faces_put_back"][0]["kind"] == "round"
+    assert "Check there" in stl_step.summary(report)
