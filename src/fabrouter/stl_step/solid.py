@@ -10,10 +10,10 @@ import time
 
 import cadquery as cq
 import numpy as np
-from OCP.BRep import BRep_Builder
+from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing
-from OCP.BRepCheck import BRepCheck_Analyzer, BRepCheck_Wire
+from OCP.BRepCheck import BRepCheck_Analyzer, BRepCheck_Status, BRepCheck_Wire
 from OCP.BRepLib import BRepLib
 from OCP.BRepTools import BRepTools
 from OCP.Geom import (
@@ -602,7 +602,7 @@ def build(m, reg, surf, sgn):
         if not BRepCheck_Analyzer(f).IsValid() or not BRepCheck_Analyzer(g).IsValid():
             bad.add(r)
     info = {"open": sew.NbFreeEdges(), "edges": dict(stats), "bad": bad, "faces": sewn}
-    if len(sol.Solids()) == 1:
+    if len(sol.Solids()) == 1 and not info["open"]:  # with gaps it is built again anyway
         try:
             u2 = _undrawn(_merge(sol, tolv, m.diag))
             if u2.isValid() and abs(u2.Volume() - sol.Volume()) < 1e-4 * abs(sol.Volume()) + 1e-6:
@@ -711,15 +711,37 @@ def _crossing(f):
     return []
 
 
-def _spoilt(m, reg, surf, bad, cross):
+def _faulty(f):
+    """The ends of each edge of a flat face that the kernel finds fault with, or that misses the surface beyond it."""
+    an, out = BRepCheck_Analyzer(f.wrapped), []
+    for e in f.Edges():
+        wrong = BRep_Tool.Tolerance_s(e.wrapped) > 0.06  # a border is fitted to 0.05 at worst
+        res = an.Result(e.wrapped)
+        res.InitContextIterator()
+        while res.MoreShapeInContext() and not wrong:
+            if res.ContextualShape().IsSame(f.wrapped):
+                wrong = any(x != BRepCheck_Status.BRepCheck_NoError for x in res.StatusOnShape())
+            res.NextShapeInContext()
+        if wrong:
+            out.append([p.toTuple() for p in (e.startPoint(), e.endPoint())])
+    return out
+
+
+def _spoilt(m, reg, surf, bad, cross, faulty):
     """Which curved surfaces to give up for the mesh's own triangles: those whose face came out wrong or, where only
-    flats did, the smallest one next to each (of those along its edges that cross, when they do)."""
+    flats did, the one along each of their faulty edges; else the smallest one next to each flat (of those along its
+    edges that cross, when they do)."""
     curved = {r for r in bad if not isinstance(surf[r], tuple)}
     if curved:
         return curved
     out = set()
     for r in bad:
         near = [int(q) for q in np.unique(reg[m.nb[reg == r]]) if not isinstance(surf[q], tuple)]
+        at = {q: cKDTree(m.V[m.F[reg == q]].reshape(-1, 3)) for q in near} if faulty.get(r) else {}
+        named = {q for ends in faulty.get(r, ()) for q in near if at[q].query(ends)[0].max() < 1e-3}
+        if named:
+            out |= named
+            continue
         for ends in cross.get(r, ()):
             along = [q for q in near if cKDTree(m.V[m.F[reg == q]].reshape(-1, 3)).query(ends)[0].max() < 1e-3]
             near = along or near
@@ -827,7 +849,9 @@ def convert(tris: np.ndarray, budget: float = 40.0) -> tuple[cq.Shape | None, di
                     continue
             elif not bad and closed:
                 bad = {r for r, f in info["faces"] if not whole(cq.Shape.cast(f), m.diag)}
-            out = _spoilt(m, r2, s2, bad, cross)
+            shapes = {} if closed else dict(info["faces"])
+            faulty = {r: _faulty(cq.Shape.cast(shapes[r])) for r in bad if r in shapes and isinstance(s2[r], tuple)}
+            out = _spoilt(m, r2, s2, bad, cross, faulty)
             if not out and closed and other < 3:
                 other += 1
                 continue
