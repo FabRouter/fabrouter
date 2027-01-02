@@ -703,17 +703,21 @@ def whole(sol, diag):
 
 
 def sound(shape, diag):
-    """Whether a shape read back from a file is valid, every face can be drawn and no border is held together only by
-    the gap it is allowed: good parts stay under 0.5 mm, and a face with more falls apart the next time it is saved."""
-    shape = _undrawn(shape)
-    loose = max((BRep_Tool.Tolerance_s(e.wrapped) for e in shape.Edges()), default=0.0)
-    return loose < max(0.5, 1e-3 * diag) and shape.isValid() and whole(shape, diag)
+    """Whether a shape read back from a file is valid and every face can be drawn."""
+    return _undrawn(shape).isValid() and whole(shape, diag)
 
 
 def lasts(sol, diag):
-    """Whether a shape is still sound once saved, and valid once saved again, as the file that is handed over is."""
+    """How many saves a shape comes through, of the two it has before it: a face whose border needed an 11 mm gap to
+    close was valid in the first file and fell apart in the second, the one that is handed over."""
     back = _saved(sol)
-    return sound(back, diag) and _undrawn(_saved(back)).isValid()
+    return 0 if not sound(back, diag) else 2 if _undrawn(_saved(back)).isValid() else 1
+
+
+def _loosest(faces):
+    """Which of these faces have the border that needs the widest gap to close."""
+    gap = [max(BRep_Tool.Tolerance_s(e.wrapped) for e in f.Edges()) for f in faces]
+    return [i for i, g in enumerate(gap) if g == max(gap)]
 
 
 FACETED = 0.08  # the most of the surface that may stay as the mesh's own flats; what does is reported
@@ -851,16 +855,19 @@ def convert(tris: np.ndarray, budget: float = 40.0) -> tuple[cq.Shape | None, di
             sol, info = build(m, r2, s2, g2)
             closed = sol.isValid() and not info["open"]
             good = closed and whole(sol, m.diag)
-            if good and lasts(sol, m.diag) or time.process_time() > end:
+            saves = lasts(sol, m.diag) if good else 0
+            if saves == 2 or time.process_time() > end:
                 break
             bad, cross = info["bad"], {}
             if good:  # but not once it is saved: cut those faces in two
                 fs = [f for _, f in info["faces"]]
                 once = _saved(cq.Compound.makeCompound([cq.Shape.cast(f) for f in fs]))
-                back, twice = once.Faces(), _saved(once).Faces()
+                back, twice, bad = once.Faces(), _saved(once).Faces(), set()
                 if len(back) == len(twice) == len(fs):
                     bad = {r for (r, _), f, g in zip(info["faces"], back, twice)
                            if not sound(f, m.diag) or not _undrawn(g).isValid()}
+                    if saves == 1 and not bad:  # each face lasts on its own, but not all of them together
+                        bad = {info["faces"][i][0] for i in _loosest(back)}
                 cross = {r: _crossing(f) for (r, _), f in zip(info["faces"], back) if r in bad and isinstance(s2[r], tuple)}
                 two = {r for r in bad if cut[r2 == r].max() < 3 and _halve(m, r2 == r, reg, surf, sgn)}
                 for r in two:

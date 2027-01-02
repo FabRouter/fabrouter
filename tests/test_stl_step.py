@@ -608,14 +608,28 @@ def test_a_long_straight_border_is_not_drawn_as_a_huge_arc():
     assert max(e.Length() for e in shape.Edges()) < 355.01
 
 
-def test_a_border_held_together_only_by_its_gap_is_not_sound():
-    """A face whose edge was allowed 11 mm passed as valid, and fell apart the next time it was saved."""
+def test_a_result_has_to_last_through_both_saves(monkeypatch):
+    """A face whose border was allowed an 11 mm gap was valid once saved, and fell apart the next time."""
+    box = cq.Workplane().box(60, 40, 8).val()
+    assert solid.lasts(box, 72) == 2
+    saves, saved = [], solid._saved
+
+    def second_fails(shape):
+        saves.append(shape)
+        bow_tie = cq.Wire.makePolygon([cq.Vector(*p) for p in ((0, 0), (9, 9), (9, 0), (0, 9))], close=True)
+        return saved(shape) if len(saves) == 1 else cq.Face.makeFromWires(bow_tie)
+
+    monkeypatch.setattr(solid, "_saved", second_fails)
+    assert solid.lasts(box, 72) == 1 and len(saves) == 2
+
+
+def test_the_face_with_the_loosest_border_is_the_one_to_rebuild():
     from OCP.BRep import BRep_Builder
 
-    box = cq.Workplane().box(60, 40, 8).val()
-    assert solid.sound(box, 72) and solid.lasts(box, 72)
-    BRep_Builder().UpdateEdge(box.Edges()[0].wrapped, 2.0)
-    assert box.isValid() and not solid.sound(box, 72)
+    faces = cq.Workplane().box(60, 40, 8).val().Faces()
+    BRep_Builder().UpdateEdge(faces[3].Edges()[0].wrapped, 2.0)
+    shared = [i for i, f in enumerate(faces) if any(e.isSame(faces[3].Edges()[0]) for e in f.Edges())]
+    assert solid._loosest(faces) == shared and 3 in shared and len(shared) == 2
 
 
 def test_what_falls_apart_once_saved_goes_to_the_next_converter(tmp_path, monkeypatch):
