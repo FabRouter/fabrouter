@@ -578,3 +578,31 @@ def test_a_countersink_lost_in_the_export_comes_back_in_the_step_and_is_said(tmp
     assert report["faces"]["cone"] and report["faces"]["cylinder"]
     assert report["faces_put_back"][0]["kind"] == "round"
     assert "Check there" in stl_step.summary(report)
+
+
+def test_a_long_straight_border_is_not_drawn_as_a_huge_arc():
+    """A hair's noise at the two ends of a long border: a circle metres wide goes through every point, and left the
+    faces by millimetres in between, so both were given up for flats."""
+    from fabrouter.stl_step import solid
+
+    part = cq.Workplane().box(355, 85, 3).edges(">Y and >Z").fillet(1.5).val()
+    v, t = part.tessellate(0.02, 0.1)
+    tris = np.array([p.toTuple() for p in v])[np.array(t)]
+    a, b = np.array([-177.5, 41.0, 1.5]), np.array([177.5, 41.0, 1.5])  # where the flat top meets the rounding
+    at = [a + [x, -0.005, 0] for x in (0.07, 354.93)]
+    out = []
+    for tri in tris:
+        i = [k for k in range(3) if min(np.abs(tri[k] - a).max(), np.abs(tri[k] - b).max()) < 1e-6]
+        if len(i) < 2:
+            out.append(tri)
+            continue
+        k = next(k for k in range(3) if k not in i)
+        p, q, top = tri[(k + 1) % 3], tri[(k + 2) % 3], tri[k]
+        line = [p, *(at if p[0] < q[0] else at[::-1]), q]
+        out += [np.array([top, x, y]) for x, y in zip(line, line[1:])]
+    assert len(out) == len(tris) + 4
+    shape, info = solid.convert(np.array(out), 30)
+    assert shape is not None, info
+    assert shape.isValid() and len(shape.Faces()) == 7
+    assert abs(shape.Volume() / part.Volume() - 1) < 1e-4
+    assert max(e.Length() for e in shape.Edges()) < 355.01

@@ -373,6 +373,13 @@ def build(m, reg, surf, sgn):
             return None
         return s.p + s.a * z.mean(), s.a, float(rho.mean())
 
+    def strays(z, X, closed, s1, s2):
+        """Whether an arc leaves the two faces between the border's points, far more than straight lines would: a huge
+        circle goes through points that all lie near the two ends of a long straight border."""
+        off = lambda x: max(float(np.abs((x - s[1]) @ s[2] if isinstance(s, tuple) else s.dist(x)).max()) for s in (s1, s2))
+        on = np.array([z[0].Value(t).Coord() for t in np.linspace(z[1], z[2], 17)])
+        return off(on) > max(0.02, 10 * tolv, 3 * off((X + np.roll(X, -1, 0))[: None if closed else -1] / 2))
+
     def curve(X, closed, r1, r2):
         """(Geom curve, t0, t1) through the border points X, using what the two surfaces allow."""
         s1, s2 = surf[r1], surf[r2]
@@ -435,6 +442,8 @@ def build(m, reg, surf, sgn):
                 xd = unit(xd - (xd @ nn) * nn)
                 g = Geom_Circle(gp_Ax2(P(co), D(nn), D(xd)), r)
                 z = arc((g, lambda a, b: math.atan2(b, a)), co, nn, xd)
+                if z and strays(z, X, closed, s1, s2):
+                    break
                 if z:
                     stats["circle"] += 1
                     return z
