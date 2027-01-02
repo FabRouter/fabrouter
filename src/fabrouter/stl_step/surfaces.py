@@ -1297,7 +1297,8 @@ def segment(m: Welded, budget: float = 40.0):
             ]
 
         # A part designed in facets: most of it lies in flats of three triangles and more, whose folds run in several
-        # directions. The triangles of a smooth face lie in one plane by twos, or in strips with their folds side by side.
+        # directions. The triangles of a smooth face lie in one plane by twos, or in strips with their folds side by side;
+        # where a coarse mesh has larger flats of it, they meet at a few degrees, not at the angles somebody draws.
         many = np.bincount(fac[free & ~SL], minlength=len(planes)) >= 3
         lines = collections.defaultdict(list)
         for _, t, q, a, b in folds:
@@ -1306,14 +1307,24 @@ def segment(m: Welded, budget: float = 40.0):
                     if many[f]:
                         lines[f].append(unit(V[b] - V[a]))
         sided = [f for f, d in lines.items() if np.abs(np.array(d) @ d[0]).min() < math.cos(math.radians(20))]
-        for T in runs(free):
-            if m.A[T[np.isin(fac[T], sided)]].sum() > 0.5 * m.A[T].sum():
-                for f in np.unique(fac[T]).tolist():
-                    g = T[fac[T] == f]
-                    reg[g] = len(surf)
-                    free[g] = False
-                    surf.append(("plane", *planes[f]))
-                    sgn.append(1)
+        drawn = [T for T in runs(free) if m.A[T[np.isin(fac[T], sided)]].sum() > 0.5 * m.A[T].sum()]
+        run, steep, area = np.full(n, -1), 0.0, 0.0
+        for i, T in enumerate(drawn):
+            run[T] = i
+        turns = collections.defaultdict(list)
+        for _, t, q, _, _ in folds:
+            if run[t] >= 0 and run[t] == run[q] and fac[t] != fac[q]:
+                turns[int(run[t])].append(float(N[t] @ N[q]))
+        for i, T in enumerate(drawn):
+            area += m.A[T].sum()
+            steep += m.A[T].sum() * (np.median(turns[i] or [1.0]) < math.cos(math.radians(9)))
+        for T in drawn if steep > 0.5 * area else ():
+            for f in np.unique(fac[T]).tolist():
+                g = T[fac[T] == f]
+                reg[g] = len(surf)
+                free[g] = False
+                surf.append(("plane", *planes[f]))
+                sgn.append(1)
 
         # first lofted faces, exactly; only where the mesh is coarse, elsewhere a smooth patch is as good
         rough = [T for T in runs(free) if _coarse(m, T) > 0.03]
