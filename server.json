@@ -3,7 +3,7 @@
   "name": "io.github.FabRouter/fabrouter",
   "title": "FabRouter",
   "description": "Design and check CAD parts for CNC machining, 3D printing, sheet metal. Cost, drawings, quote packs.",
-  "version": "0.3.32",
+  "version": "0.3.33",
   "websiteUrl": "https://github.com/FabRouter/fabrouter",
   "repository": {
     "url": "https://github.com/FabRouter/fabrouter",
@@ -14,7 +14,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "fabrouter",
-      "version": "0.3.32",
+      "version": "0.3.33",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
